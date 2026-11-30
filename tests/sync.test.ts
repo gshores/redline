@@ -1,0 +1,106 @@
+import { HocuspocusProvider } from "@hocuspocus/provider";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import * as Y from "yjs";
+import { readDeck, updateElement } from "../src/shared/deck";
+import { addProposal, listProposals } from "../src/shared/proposals";
+import { createSync } from "../src/server/sync";
+
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+async function startSync(dataDir: string) {
+  const sync = createSync(dataDir);
+  const server = createServer();
+  sync.attach(server);
+  server.listen(0);
+  await new Promise((resolve) => server.once("listening", resolve));
+  const port = (server.address() as AddressInfo).port;
+  let stopped = false;
+  const stop = async () => {
+    if (stopped) return;
+    stopped = true;
+    sync.hocuspocus.flushPendingStores();
+    await new Promise((resolve) => server.close(resolve));
+  };
+  cleanups.push(stop);
+  return { sync, url: `ws://127.0.0.1:${port}/collab`, stop };
+}
+
+async function openEditor(url: string, deck = "demo") {
+  const doc = new Y.Doc();
+  const provider = new HocuspocusProvider({ url, name: deck, document: doc });
+  cleanups.push(() => provider.destroy());
+  await new Promise<void>((resolve) => provider.on("synced", () => resolve()));
+  return { doc, provider };
+}
+
+async function until(check: () => boolean) {
+  for (let i = 0; i < 200 && !check(); i++)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(check()).toBe(true);
+}
+
+function tempDir() {
+  const dir = mkdtempSync(join(tmpdir(), "redline-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+describe("live sync", () => {
+  it("shows one editor's change in another", async () => {
+    const { url } = await startSync(tempDir());
+    const { doc: a } = await openEditor(url);
+    const { doc: b } = await openEditor(url);
+    const title = readDeck(a).slides[0].elements[0];
+    expect(readDeck(b).slides[0].elements[0].text).toBe(title.text);
+
+    updateElement(a, title.id, { text: "Changed in A" });
+    await until(
+      () => readDeck(b).slides[0].elements[0].text === "Changed in A",
+    );
+  });
+
+  it("delivers an agent's proposal to open editors without changing the deck", async () => {
+    const { sync, url } = await startSync(tempDir());
+    const { doc: editor } = await openEditor(url);
+    const before = JSON.stringify(readDeck(editor));
+
+    await sync.decks.withDeck("demo", (doc) =>
+      addProposal(doc, { name: "Claude", color: "#f97316" }, "Add slide", {
+        kind: "addSlide",
+      }),
+    );
+    await until(() => listProposals(editor).length === 1);
+    expect(JSON.stringify(readDeck(editor))).toBe(before);
+  });
+
+  it("keeps a deck after the server restarts", async () => {
+    const dir = tempDir();
+    const first = await startSync(dir);
+    const { doc: editor, provider } = await openEditor(first.url);
+    const title = readDeck(editor).slides[0].elements[0];
+    updateElement(editor, title.id, { text: "Saved" });
+    await until(() => !provider.hasUnsyncedChanges);
+    provider.destroy();
+    await first.stop();
+
+    const second = await startSync(dir);
+    const text = await second.sync.decks.withDeck(
+      "demo",
+      (doc) => readDeck(doc).slides[0].elements[0].text,
+    );
+    expect(text).toBe("Saved");
+  });
+
+  it("refuses deck names that aren't plain ids", async () => {
+    const { sync } = await startSync(tempDir());
+    await expect(sync.decks.withDeck("../evil", () => null)).rejects.toThrow();
+  });
+});

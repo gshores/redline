@@ -1,0 +1,47 @@
+import express from "express";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { createServer as createVite } from "vite";
+import { mcpRouter } from "./mcp";
+import { createSync } from "./sync";
+import { addToken, readTokens } from "./tokens";
+
+const PORT = Number(process.env.PORT ?? 4321);
+const DATA_DIR = process.env.REDLINE_DATA ?? join(process.cwd(), "data");
+const TOKENS_FILE = join(DATA_DIR, "tokens.json");
+const origin = `http://localhost:${PORT}`;
+
+const app = express();
+const httpServer = createServer(app);
+const sync = createSync(DATA_DIR);
+
+app.use(mcpRouter(() => readTokens(TOKENS_FILE), sync.decks));
+
+// Lets someone in the editor make a token for their own Claude.
+app.post("/api/tokens", express.json(), (req, res) => {
+  const name =
+    String(req.body?.name ?? "")
+      .trim()
+      .slice(0, 40) || "Claude";
+  const { token } = addToken(TOKENS_FILE, name);
+  res.json({ name, command: mcpAddCommand(token) });
+});
+
+function mcpAddCommand(token: string) {
+  return `claude mcp add --transport http redline ${origin}/mcp --header "Authorization: Bearer ${token}"`;
+}
+
+sync.attach(httpServer);
+
+const vite = await createVite({
+  server: { middlewareMode: true, hmr: { server: httpServer } },
+  appType: "spa",
+});
+app.use(vite.middlewares);
+
+httpServer.listen(PORT, () => {
+  console.log(`Redline is running at ${origin}`);
+  const tokens = readTokens(TOKENS_FILE);
+  const token = tokens[0] ?? addToken(TOKENS_FILE, "Claude");
+  console.log(`Connect Claude Code:\n  ${mcpAddCommand(token.token)}`);
+});

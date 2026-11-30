@@ -133,7 +133,7 @@ export function acceptProposal(
 }
 
 // Overriding only makes sense when the target still exists.
-function canOverride(doc: Y.Doc, op: ProposalOp): boolean {
+export function canOverride(doc: Y.Doc, op: ProposalOp): boolean {
   if (op.kind === "updateElement" || op.kind === "deleteElement")
     return getElement(doc, op.elementId) !== null;
   if (op.kind === "addElement") return findSlide(doc, op.slideId) !== null;

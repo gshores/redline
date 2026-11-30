@@ -1,0 +1,120 @@
+import type * as Y from "yjs";
+import { type Deck, getElement } from "../shared/deck";
+import {
+  acceptProposal,
+  canOverride,
+  type Proposal,
+  rejectProposal,
+  staleReason,
+} from "../shared/proposals";
+
+interface Props {
+  doc: Y.Doc;
+  deck: Deck;
+  proposals: Proposal[];
+  me: string;
+  onPreview: (proposal: Proposal | null) => void;
+  onShow: (proposal: Proposal) => void;
+}
+
+function describe(doc: Y.Doc, deck: Deck, p: Proposal): string[] {
+  const op = p.op;
+  switch (op.kind) {
+    case "updateElement": {
+      const before = getElement(doc, op.elementId);
+      return Object.entries(op.changes).map(([key, value]) => {
+        const old = before?.[key as keyof typeof before];
+        return `${key}: ${JSON.stringify(old)} → ${JSON.stringify(value)}`;
+      });
+    }
+    case "addElement": {
+      const number = deck.slides.findIndex((s) => s.id === op.slideId) + 1;
+      const text = op.element.text ? `: "${op.element.text}"` : "";
+      return [`Add a ${op.element.type} to slide ${number || "?"}${text}`];
+    }
+    case "deleteElement": {
+      const text = getElement(doc, op.elementId)?.text;
+      return [`Delete the box${text ? ` "${text}"` : ""}`];
+    }
+    case "addSlide":
+      return [
+        `Add a slide at position ${(op.index ?? deck.slides.length) + 1}`,
+      ];
+  }
+}
+
+export function ReviewPanel(props: Props) {
+  const { doc, deck, proposals, me } = props;
+  const pending = proposals.filter((p) => p.status === "pending");
+  const decided = proposals.filter((p) => p.status !== "pending").reverse();
+
+  return (
+    <section className="panel review">
+      <h3>
+        Suggestions <span className="count">{pending.length}</span>
+      </h3>
+      {pending.length === 0 && (
+        <p className="hint">
+          Nothing waiting. Suggestions from Claude show up here.
+        </p>
+      )}
+      {pending.map((p) => {
+        const stale = staleReason(doc, p.op);
+        return (
+          <div
+            key={p.id}
+            className={`proposal${stale ? " stale" : ""}`}
+            style={{ borderLeftColor: p.agent.color }}
+            onMouseEnter={() => props.onPreview(p)}
+            onMouseLeave={() => props.onPreview(null)}
+            onClick={() => props.onShow(p)}
+          >
+            <div className="who" style={{ color: p.agent.color }}>
+              {p.agent.name}
+            </div>
+            <div className="summary">{p.summary}</div>
+            <ul className="changes">
+              {describe(doc, deck, p).map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+            {stale && <div className="stale-note">Held: {stale}</div>}
+            <div className="actions">
+              {!stale && (
+                <button
+                  className="accept"
+                  onClick={() => acceptProposal(doc, p.id, me)}
+                >
+                  Accept
+                </button>
+              )}
+              {stale && canOverride(doc, p.op) && (
+                <button
+                  onClick={() =>
+                    acceptProposal(doc, p.id, me, { overrideStale: true })
+                  }
+                >
+                  Apply anyway
+                </button>
+              )}
+              <button onClick={() => rejectProposal(doc, p.id, me)}>
+                Reject
+              </button>
+            </div>
+          </div>
+        );
+      })}
+      {decided.length > 0 && (
+        <details>
+          <summary>History ({decided.length})</summary>
+          {decided.map((p) => (
+            <div key={p.id} className="decided">
+              <span style={{ color: p.agent.color }}>{p.agent.name}</span>{" "}
+              {p.summary} — {p.status} by {p.decidedBy}
+            </div>
+          ))}
+        </details>
+      )}
+    </section>
+  );
+}
