@@ -58,12 +58,20 @@ function renderShape(el: SlideElement): string {
   return "";
 }
 
-// Text boxes read top-left; text inside a shape is centered, like PowerPoint.
+// Where the text in a box goes. The SVG and the .pptx export both use this, so
+// lines break in the same places in both. Text boxes read top-left; text
+// inside a shape is centered, like PowerPoint.
+export function layoutText(el: SlideElement) {
+  return {
+    lines: el.text ? wrapText(el.text, el.w, el.fontSize) : [],
+    centered: el.type !== "text",
+  };
+}
+
 function renderText(el: SlideElement): string {
-  if (!el.text) return "";
-  const lines = wrapText(el.text, el.w, el.fontSize);
+  const { lines, centered } = layoutText(el);
+  if (lines.length === 0) return "";
   const lineHeight = el.fontSize * LINE_HEIGHT;
-  const centered = el.type !== "text";
   const x = centered ? el.x + el.w / 2 : el.x + TEXT_PADDING;
   const top = centered
     ? el.y + (el.h - lines.length * lineHeight) / 2

@@ -2,8 +2,10 @@ import express from "express";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { createServer as createVite } from "vite";
+import { readDeck } from "../shared/deck";
+import { exportPptx } from "./export";
 import { mcpRouter } from "./mcp";
-import { createSync } from "./sync";
+import { createSync, DECK_ID } from "./sync";
 import { addToken, readTokens } from "./tokens";
 
 const PORT = Number(process.env.PORT ?? 4321);
@@ -25,6 +27,21 @@ app.post("/api/tokens", express.json(), (req, res) => {
       .slice(0, 40) || "Claude";
   const { token } = addToken(TOKENS_FILE, name);
   res.json({ name, command: mcpAddCommand(token) });
+});
+
+app.get("/api/decks/:deck/export.pptx", async (req, res) => {
+  const deckId = req.params.deck;
+  if (!DECK_ID.test(deckId)) {
+    res.status(400).send("Bad deck id");
+    return;
+  }
+  const deck = await sync.decks.withDeck(deckId, readDeck);
+  res
+    .type(
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    )
+    .attachment(`${deckId}.pptx`)
+    .send(await exportPptx(deck));
 });
 
 function mcpAddCommand(token: string) {

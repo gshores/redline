@@ -7,15 +7,19 @@ import {
   type ElementType,
   readDeck,
 } from "../shared/deck";
+import { lintDeck } from "../shared/lint";
 import { listProposals } from "../shared/proposals";
 import { renderSlideSvg } from "../shared/render";
 import { ConnectClaude } from "./ConnectClaude";
 import { Inspector } from "./Inspector";
+import { LintPanel } from "./LintPanel";
 import { previewSlide, slideOf, targetId } from "./preview";
 import { ReviewPanel } from "./ReviewPanel";
 import { SlideCanvas } from "./SlideCanvas";
+import { TablesPanel } from "./TablesPanel";
 import { type Connection, type Person, useDeck } from "./useDeck";
 
+const LINT_COLOR = "#dc2626";
 const PEOPLE_COLORS = ["#2563eb", "#059669", "#dc2626", "#7c3aed", "#0891b2"];
 
 function loadMe(): Person {
@@ -60,6 +64,9 @@ export function App() {
             title="Your name"
           />
         </div>
+        <a className="button" href={`/api/decks/${deckId}/export.pptx`}>
+          Export .pptx
+        </a>
         <ConnectClaude me={me.name} />
       </header>
       {connection ? (
@@ -114,7 +121,9 @@ function Editor({
   // Once decided, a proposal's card goes away without a mouseleave, so only
   // preview it while it's still pending.
   const previewing = pending.find((p) => p.id === previewId) ?? null;
+  const issues = lintDeck(deck);
   const highlights: Record<string, string> = {};
+  for (const issue of issues) highlights[issue.elementId] = LINT_COLOR;
   for (const p of pending) {
     const id = targetId(p.op);
     if (id) highlights[id] = p.agent.color;
@@ -136,6 +145,7 @@ function Editor({
       <aside className="slides">
         {deck.slides.map((s, i) => {
           const waiting = pending.filter((p) => slideOf(deck, p.op) === s.id);
+          const flagged = issues.filter((issue) => issue.slideId === s.id);
           return (
             <div
               key={s.id}
@@ -144,6 +154,14 @@ function Editor({
             >
               <span className="number">{i + 1}</span>
               <div dangerouslySetInnerHTML={{ __html: renderSlideSvg(s) }} />
+              {flagged.length > 0 && (
+                <span
+                  className="flag"
+                  title={flagged.map((x) => x.message).join("\n")}
+                >
+                  !
+                </span>
+              )}
               {waiting.length > 0 && (
                 <span
                   className="badge"
@@ -219,7 +237,7 @@ function Editor({
       </main>
 
       <aside className="side">
-        {selected && <Inspector doc={doc} el={selected} />}
+        {selected && <Inspector doc={doc} el={selected} tables={deck.tables} />}
         <ReviewPanel
           doc={doc}
           deck={deck}
@@ -231,6 +249,15 @@ function Editor({
             if (id) setSlideId(id);
           }}
         />
+        <LintPanel
+          doc={doc}
+          issues={issues}
+          onShow={(issue) => {
+            setSlideId(issue.slideId);
+            setSelectedId(issue.elementId);
+          }}
+        />
+        <TablesPanel doc={doc} tables={deck.tables} />
       </aside>
     </div>
   );

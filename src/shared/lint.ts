@@ -1,6 +1,7 @@
 import {
   cellName,
   type Deck,
+  findNumber,
   formatNumber,
   getCell,
   SLIDE_HEIGHT,
@@ -14,7 +15,8 @@ export interface LintIssue {
   slideNumber: number;
   elementId: string;
   message: string;
-  // For number issues: what the slide should say instead.
+  // For number issues: which link, and what the slide should say instead.
+  linkIndex?: number;
   expected?: string;
 }
 
@@ -23,7 +25,7 @@ export function lintDeck(deck: Deck): LintIssue[] {
   deck.slides.forEach((slide, i) => {
     for (const el of slide.elements) {
       const at = { slideId: slide.id, slideNumber: i + 1, elementId: el.id };
-      for (const link of el.links) {
+      el.links.forEach((link, linkIndex) => {
         const table = deck.tables.find((t) => t.id === link.tableId);
         const cell = getCell(deck, link.tableId, link.row, link.col);
         const source = `${table?.name ?? "a deleted table"} ${cellName(link.row, link.col)}`;
@@ -31,21 +33,24 @@ export function lintDeck(deck: Deck): LintIssue[] {
           issues.push({
             ...at,
             kind: "number",
+            linkIndex,
             message: `"${link.shown}" is linked to ${source}, which no longer exists.`,
           });
-          continue;
+          return;
         }
         const expected = formatNumber(cell, link.format);
-        if (el.text.includes(expected)) continue;
+        if (findNumber(el.text, expected) >= 0) return;
         issues.push({
           ...at,
           kind: "number",
+          linkIndex,
           expected,
-          message: el.text.includes(link.shown)
-            ? `"${link.shown}" is out of date: ${source} is now ${expected}.`
-            : `The number linked to ${source} was edited; it should be ${expected}.`,
+          message:
+            findNumber(el.text, link.shown) >= 0
+              ? `"${link.shown}" is out of date: ${source} is now ${expected}.`
+              : `The number linked to ${source} was edited; it should be ${expected}.`,
         });
-      }
+      });
       if (
         el.x < 0 ||
         el.y < 0 ||

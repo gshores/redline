@@ -295,6 +295,75 @@ export function getCell(
   return table.cells[row][col];
 }
 
+// Where `value` appears in `text` as a whole number, or -1. Plain `indexOf`
+// would find "2%" inside "62%".
+export function findNumber(text: string, value: string): number {
+  if (!value) return -1;
+  const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.search(new RegExp(`(?<![\\d.,])${escaped}(?![\\d]|[.,]\\d)`));
+}
+
+// Ties a number in a box to a cell. The cell's formatted value is added to the
+// box's text unless the text already shows it.
+export function linkNumber(
+  doc: Y.Doc,
+  elementId: string,
+  link: Omit<NumberLink, "shown">,
+): void {
+  doc.transact(() => {
+    const el = getElement(doc, elementId);
+    const cell = getCell(readDeck(doc), link.tableId, link.row, link.col);
+    if (!el || cell === null) return;
+    const shown = formatNumber(cell, link.format);
+    updateElement(doc, elementId, {
+      text:
+        findNumber(el.text, shown) >= 0
+          ? el.text
+          : `${el.text} ${shown}`.trim(),
+      links: [...el.links, { ...link, shown }],
+    });
+  });
+}
+
+export function unlinkNumber(
+  doc: Y.Doc,
+  elementId: string,
+  index: number,
+): void {
+  doc.transact(() => {
+    const el = getElement(doc, elementId);
+    if (!el) return;
+    updateElement(doc, elementId, {
+      links: el.links.filter((_, i) => i !== index),
+    });
+  });
+}
+
+// Puts the cell's current value back on the slide where the old one was.
+export function refreshNumber(
+  doc: Y.Doc,
+  elementId: string,
+  index: number,
+): void {
+  doc.transact(() => {
+    const el = getElement(doc, elementId);
+    const link = el?.links[index];
+    if (!el || !link) return;
+    const cell = getCell(readDeck(doc), link.tableId, link.row, link.col);
+    if (cell === null) return;
+    const shown = formatNumber(cell, link.format);
+    const at = findNumber(el.text, link.shown);
+    const text =
+      at >= 0
+        ? el.text.slice(0, at) + shown + el.text.slice(at + link.shown.length)
+        : `${el.text} ${shown}`.trim();
+    updateElement(doc, elementId, {
+      text,
+      links: el.links.map((l, i) => (i === index ? { ...l, shown } : l)),
+    });
+  });
+}
+
 // "B3"-style name for a cell, the way spreadsheets show it.
 export function cellName(row: number, col: number): string {
   let letters = "";

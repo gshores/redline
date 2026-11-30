@@ -36,8 +36,16 @@ const boxFields = {
   y: z.number().optional().describe("Top edge in px; slide is 540 tall."),
   w: z.number().positive().optional(),
   h: z.number().positive().optional(),
-  fill: z.string().optional().describe('CSS color, or "none".'),
-  color: z.string().optional().describe("Text color."),
+  fill: z
+    .string()
+    .regex(/^(#[0-9a-fA-F]{6}|none)$/)
+    .optional()
+    .describe('Hex color like "#4f7cff", or "none".'),
+  color: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .optional()
+    .describe('Text color, hex like "#1f2937".'),
   fontSize: z.number().positive().optional(),
 };
 

@@ -3,12 +3,22 @@ import {
   deleteElement,
   type ElementFields,
   type SlideElement,
+  type SourceTable,
   updateElement,
 } from "../shared/deck";
+import { LinkNumbers } from "./LinkNumbers";
 
 const NAMES = { text: "Text box", rect: "Rectangle", ellipse: "Ellipse" };
 
-export function Inspector({ doc, el }: { doc: Y.Doc; el: SlideElement }) {
+export function Inspector({
+  doc,
+  el,
+  tables,
+}: {
+  doc: Y.Doc;
+  el: SlideElement;
+  tables: SourceTable[];
+}) {
   const set = (changes: Partial<ElementFields>) =>
     updateElement(doc, el.id, changes);
   const number = (key: "x" | "y" | "w" | "h" | "fontSize") => (
@@ -64,6 +74,7 @@ export function Inspector({ doc, el }: { doc: Y.Doc; el: SlideElement }) {
         {number("fontSize")}
       </div>
       <p className="hint">Double-click a box to edit its text.</p>
+      <LinkNumbers doc={doc} el={el} tables={tables} />
       <button className="danger" onClick={() => deleteElement(doc, el.id)}>
         Delete box
       </button>
