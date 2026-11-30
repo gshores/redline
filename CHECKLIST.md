@@ -16,7 +16,7 @@ test, or a manual run that's noted in the Notes column).
 | Tool: render a slide                                      | [x]   | [x]      | `render_slide` returns SVG. `tests/mcp.test.ts`.                                                                                                              |
 | Tool: lint                                                | [x]   | [x]      | `lint_deck`; clean demo deck returns `[]`. `tests/mcp.test.ts`.                                                                                               |
 | Tools: propose edits (update, add, delete box; add slide) | [x]   | [x]      | `propose_update_box`, `propose_add_box`, `propose_delete_box`, `propose_add_slide`, plus `list_proposals`. `tests/mcp.test.ts`.                               |
-| No tool edits the deck                                    | [x]   | [ ]      | MCP test checks the deck is unchanged after 4 proposals; full safety suite still to come.                                                                     |
+| No tool edits the deck                                    | [x]   | [x]      | `tests/safety.test.ts`: 1,500 random and hostile calls from two agents, 0 deck changes; every tool is read-only or `propose_*`.                               |
 
 ## Slide model and live sync (spec §5, §6)
 
@@ -25,22 +25,22 @@ test, or a manual run that's noted in the Notes column).
 | Each deck is one Yjs document                     | [x]   | [x]      | `src/shared/deck.ts`: `slides`, `tables`, `proposals` in one doc per deck. `tests/sync.test.ts`.                                                     |
 | Hocuspocus sync server                            | [x]   | [x]      | `src/server/sync.ts`, WebSocket at `/collab`. `tests/sync.test.ts` and two browser tabs (11/29).                                                     |
 | Decks persist across server restarts              | [x]   | [x]      | Saved to `data/decks/<id>.ydoc`. `tests/sync.test.ts`; also restarted the dev server and read the deck back over MCP.                                |
-| Every deck change goes through a Yjs transaction  | [x]   | [ ]      | Every mutator in `src/shared/deck.ts` and `proposals.ts` wraps `doc.transact`.                                                                       |
+| Every deck change goes through a Yjs transaction  | [x]   | [x]      | Every mutator in `src/shared/deck.ts` and `proposals.ts` wraps `doc.transact`; the editor and accept/reject only call those.                         |
 | Two browser tabs edit the same deck live          | [x]   | [x]      | Checked in two tabs: text edit, drag, add/delete box and slide all showed up in the other tab. `tests/sync.test.ts` covers it with two Node clients. |
 | Other people's cursors and selections are visible | [x]   | [x]      | Awareness: name chips, pointer, selection outline, dot on the slide thumbnail. Checked in two tabs.                                                  |
 
 ## Editor (spec §3, §6)
 
-| Feature                                 | Built | Verified | Notes                                                                                                  |
-| --------------------------------------- | ----- | -------- | ------------------------------------------------------------------------------------------------------ |
-| Slide list: add, select, delete slides  | [x]   | [x]      | Checked in the browser.                                                                                |
-| Add text boxes                          | [x]   | [x]      | Checked in the browser.                                                                                |
-| Add shapes (rectangle, ellipse)         | [x]   | [x]      | Ellipse added in the browser; rectangle uses the same code path.                                       |
-| Select, move and resize boxes           | [x]   | [x]      | Drag to move, corner handle to resize. Checked in the browser.                                         |
-| Edit text in a box                      | [x]   | [x]      | Double-click to edit. Checked in the browser.                                                          |
-| Change fill, text color and font size   | [x]   | [ ]      | Inspector panel. Only the x field was tried in the browser so far.                                     |
-| Delete boxes                            | [x]   | [x]      | Delete key and the inspector button. Delete key checked in the browser.                                |
-| One renderer used for editor and export | [ ]   | [ ]      | Editor canvas, thumbnails, previews and `render_slide` all use `renderSlideSvg`. Export not built yet. |
+| Feature                                 | Built | Verified | Notes                                                                                                                                                                         |
+| --------------------------------------- | ----- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Slide list: add, select, delete slides  | [x]   | [x]      | Checked in the browser.                                                                                                                                                       |
+| Add text boxes                          | [x]   | [x]      | Checked in the browser.                                                                                                                                                       |
+| Add shapes (rectangle, ellipse)         | [x]   | [x]      | Ellipse added in the browser; rectangle uses the same code path.                                                                                                              |
+| Select, move and resize boxes           | [x]   | [x]      | Drag to move, corner handle to resize. Checked in the browser.                                                                                                                |
+| Edit text in a box                      | [x]   | [x]      | Double-click to edit. Checked in the browser.                                                                                                                                 |
+| Change fill, text color and font size   | [x]   | [x]      | Inspector. Changed fill, text color and font size in the browser and read them back over MCP, then undid them.                                                                |
+| Delete boxes                            | [x]   | [x]      | Delete key and the inspector button. Delete key checked in the browser.                                                                                                       |
+| One renderer used for editor and export | [x]   | [x]      | Editor, thumbnails, previews and `render_slide` use `renderSlideSvg`; the .pptx export uses the same `layoutText` line breaks. `tests/export.test.ts` checks the lines match. |
 
 ## Proposals and review (spec §3, §4)
 
@@ -50,44 +50,44 @@ test, or a manual run that's noted in the Notes column).
 | Proposals show in the agent's own color               | [x]   | [x]      | Card border, dashed outline on the box, thumbnail badge, hover preview. Checked in the browser with two agents.                                                    |
 | A person accepts a proposal: it's applied to the deck | [x]   | [x]      | Accept button. `tests/proposals.test.ts` and checked in the browser.                                                                                               |
 | A person rejects a proposal: it's discarded           | [x]   | [x]      | Reject button. `tests/proposals.test.ts` and checked in the browser.                                                                                               |
-| Everyone keeps editing while proposals wait           | [x]   | [ ]      | Nothing locks the deck while proposals wait; the conflicts suite will check it.                                                                                    |
+| Everyone keeps editing while proposals wait           | [x]   | [x]      | Nothing locks the deck. `tests/conflicts.test.ts` has two people editing throughout while proposals wait.                                                          |
 | Stale edits held: box changed after the agent read it | [x]   | [x]      | Box fingerprint (`elementVersion`) checked on propose and on accept. `tests/proposals.test.ts`; in the browser, accepting one agent's title edit held the other's. |
-| Stale edits are never applied silently                | [x]   | [x]      | Accepting a stale edit fails unless the person picks "apply anyway". `tests/proposals.test.ts`.                                                                    |
+| Stale edits are never applied silently                | [x]   | [x]      | Accepting a stale edit fails unless the person picks "Apply anyway". `tests/proposals.test.ts`, `tests/conflicts.test.ts`.                                         |
 
 ## Source tables and number linter (spec §2, §4)
 
-| Feature                                                | Built | Verified | Notes                                                                  |
-| ------------------------------------------------------ | ----- | -------- | ---------------------------------------------------------------------- |
-| Source tables stored with the deck                     | [x]   | [ ]      | `tables` map in the deck doc.                                          |
-| Edit source table cells in the editor                  | [ ]   | [ ]      |                                                                        |
-| Link a number on a slide to a cell                     | [ ]   | [ ]      |                                                                        |
-| Changing a cell flags every slide that uses it         | [ ]   | [ ]      |                                                                        |
-| Linter flags a linked number edited away from its cell | [ ]   | [ ]      |                                                                        |
-| Layout lint (box off the slide)                        | [x]   | [ ]      | Off-slide boxes and text that overflows its box. `src/shared/lint.ts`. |
-| Linter results shown in the editor                     | [ ]   | [ ]      |                                                                        |
+| Feature                                                | Built | Verified | Notes                                                                                                     |
+| ------------------------------------------------------ | ----- | -------- | --------------------------------------------------------------------------------------------------------- |
+| Source tables stored with the deck                     | [x]   | [x]      | `tables` map in the deck doc; synced and saved with it. Checked in two tabs.                              |
+| Edit source table cells in the editor                  | [x]   | [x]      | Source tables panel (+ Row, + Column, + Table). Changed Revenue FY2026 in the browser.                    |
+| Link a number on a slide to a cell                     | [x]   | [x]      | Inspector, Linked numbers. Linked and unlinked a cell in the browser; `tests/links.test.ts`.              |
+| Changing a cell flags every slide that uses it         | [x]   | [x]      | Changing Revenue FY2026 flagged slides 2 and 3 in both tabs and in `lint_deck`; `tests/links.test.ts`.    |
+| Linter flags a linked number edited away from its cell | [x]   | [x]      | `tests/links.test.ts`, `tests/linter.test.ts`.                                                            |
+| Layout lint (box off the slide)                        | [x]   | [x]      | Off-slide boxes and text that overflows its box. `tests/links.test.ts`.                                   |
+| Linter results shown in the editor                     | [x]   | [x]      | Checks panel with a one-click fix, red dot on thumbnails, red outline on the box. Checked in the browser. |
 
 ## Renderer and export (spec §5, §6)
 
-| Feature                                   | Built | Verified | Notes                                                                          |
-| ----------------------------------------- | ----- | -------- | ------------------------------------------------------------------------------ |
-| Render a slide to SVG                     | [x]   | [x]      | `src/shared/render.ts`. Checked through `render_slide` in `tests/mcp.test.ts`. |
-| Export a deck to .pptx                    | [ ]   | [ ]      |                                                                                |
-| .pptx opens in PowerPoint and looks right | [ ]   | [ ]      |                                                                                |
+| Feature                                   | Built | Verified | Notes                                                                                                                     |
+| ----------------------------------------- | ----- | -------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Render a slide to SVG                     | [x]   | [x]      | `src/shared/render.ts`. Checked through `render_slide` in `tests/mcp.test.ts`.                                            |
+| Export a deck to .pptx                    | [x]   | [x]      | Export .pptx button, `GET /api/decks/<id>/export.pptx`. `tests/export.test.ts`.                                           |
+| .pptx opens in PowerPoint and looks right | [x]   | [x]      | Opened the demo export in PowerPoint 16 (COM): 3 slides at 16:9, text intact; its rendered slide images match the editor. |
 
 ## Test suites (spec §7)
 
-| Suite                                                              | Built | Verified | Notes |
-| ------------------------------------------------------------------ | ----- | -------- | ----- |
-| Convergence fuzzing: 1,000 seeds × 10,000 ops, 2–16 clients        | [ ]   | [ ]      |       |
-| Suggestion safety: agents change the deck 0 times                  | [ ]   | [ ]      |       |
-| Conflicts: 0 silent overwrites                                     | [ ]   | [ ]      |       |
-| Number linter: ≥95% planted errors caught, ≤1 false alarm per deck | [ ]   | [ ]      |       |
-| .pptx export: files open and look right                            | [ ]   | [ ]      |       |
+| Suite                                                              | Built | Verified | Notes                                                                                                                                  |
+| ------------------------------------------------------------------ | ----- | -------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Convergence fuzzing: 1,000 seeds × 10,000 ops, 2–16 clients        | [ ]   | [ ]      |                                                                                                                                        |
+| Suggestion safety: agents change the deck 0 times                  | [x]   | [x]      | `tests/safety.test.ts`: 1,500 agent calls, 0 deck changes by agents (the counter is checked to work first).                            |
+| Conflicts: 0 silent overwrites                                     | [x]   | [x]      | `tests/conflicts.test.ts`: 400 rounds, two people and two agents over MCP with sync delays; 22 applied, 236 held, 0 silent overwrites. |
+| Number linter: ≥95% planted errors caught, ≤1 false alarm per deck | [x]   | [x]      | `tests/linter.test.ts`: 200 random decks, caught 732/742 planted errors (98.7%), 0 false alarms on every deck.                         |
+| .pptx export: files open and look right                            | [x]   | [x]      | `tests/export.test.ts` checks shapes, positions, colors and line breaks for 21 decks; opened in PowerPoint by hand.                    |
 
 ## Project setup
 
-| Item                                          | Built | Verified | Notes                                                                                                                                                                        |
-| --------------------------------------------- | ----- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run dev` serves the app on :4321         | [x]   | [x]      | Serves editor, `/collab` and `/mcp` on :4321. (The preview pane uses `node --import tsx` because `tsx watch` hangs under its runner; `npm run dev` works in a normal shell.) |
-| `npm test` passes                             | [x]   | [x]      | 16 tests after phase 2.                                                                                                                                                      |
-| `npm run lint` passes (Prettier, ESLint, tsc) | [x]   | [x]      | Passes after phase 2.                                                                                                                                                        |
+| Item                                          | Built | Verified | Notes                                                                                                                                                                                |
+| --------------------------------------------- | ----- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `npm run dev` serves the app on :4321         | [x]   | [x]      | Serves editor, `/collab`, `/mcp` and export on :4321. (The preview pane uses `node --import tsx` because `tsx watch` hangs under its runner; `npm run dev` works in a normal shell.) |
+| `npm test` passes                             | [x]   | [x]      | 16 tests after phase 2.                                                                                                                                                              |
+| `npm run lint` passes (Prettier, ESLint, tsc) | [x]   | [x]      | Passes after phase 2.                                                                                                                                                                |

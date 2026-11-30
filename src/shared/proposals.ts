@@ -52,7 +52,7 @@ export function proposalsMap(doc: Y.Doc): Y.Map<Proposal> {
 
 export function listProposals(doc: Y.Doc): Proposal[] {
   return [...proposalsMap(doc).values()].sort(
-    (a, b) => a.createdAt - b.createdAt,
+    (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id),
   );
 }
 

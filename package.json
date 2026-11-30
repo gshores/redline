@@ -4,6 +4,7 @@
   "scripts": {
     "dev": "tsx watch --clear-screen=false src/server/index.ts",
     "test": "vitest run",
+    "test:fuzz": "vitest run --mode fuzz tests/convergence.test.ts",
     "lint": "prettier --check . && eslint . && tsc"
   },
   "license": "MIT",

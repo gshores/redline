@@ -99,9 +99,14 @@ function elementsOf(slide: Y.Map<unknown>): Y.Array<Y.Map<unknown>> {
   return slide.get("elements") as Y.Array<Y.Map<unknown>>;
 }
 
+// Fields in a fixed order, so every client reads the same JSON no matter the
+// order the fields arrived in.
 function elementToJSON(el: Y.Map<unknown>): SlideElement {
   const json = el.toJSON() as SlideElement;
-  return { ...json, links: json.links ?? [] };
+  const fields = Object.fromEntries(
+    ELEMENT_KEYS.map((key) => [key, json[key]]),
+  );
+  return { id: json.id, ...fields, links: json.links ?? [] } as SlideElement;
 }
 
 function tableToJSON(table: Y.Map<unknown>): SourceTable {
@@ -131,7 +136,7 @@ export function readDeck(doc: Y.Doc): Deck {
     })),
     tables: [...tablesMap(doc).values()]
       .map(tableToJSON)
-      .sort((a, b) => a.name.localeCompare(b.name)),
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
   };
 }
 
