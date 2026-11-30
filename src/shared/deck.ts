@@ -1,0 +1,326 @@
+import * as Y from "yjs";
+
+export const SLIDE_WIDTH = 960;
+export const SLIDE_HEIGHT = 540;
+
+export type ElementType = "text" | "rect" | "ellipse";
+
+export type NumberFormat =
+  "plain" | "number" | "currency" | "millions" | "percent";
+
+// A number on a slide that came from a source-table cell. `shown` is the text
+// that was on the slide when the link was made, so the linter can tell which
+// part of the box to check.
+export interface NumberLink {
+  tableId: string;
+  row: number;
+  col: number;
+  format: NumberFormat;
+  shown: string;
+}
+
+export interface SlideElement {
+  id: string;
+  type: ElementType;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  text: string;
+  fill: string;
+  color: string;
+  fontSize: number;
+  links: NumberLink[];
+}
+
+export type ElementFields = Omit<SlideElement, "id">;
+
+export interface Slide {
+  id: string;
+  elements: SlideElement[];
+}
+
+export interface SourceTable {
+  id: string;
+  name: string;
+  rows: number;
+  cols: number;
+  // cells[row][col]; row 0 holds column headers.
+  cells: string[][];
+}
+
+export interface Deck {
+  slides: Slide[];
+  tables: SourceTable[];
+}
+
+const ELEMENT_KEYS: (keyof ElementFields)[] = [
+  "type",
+  "x",
+  "y",
+  "w",
+  "h",
+  "text",
+  "fill",
+  "color",
+  "fontSize",
+  "links",
+];
+
+export function newId(): string {
+  return crypto.randomUUID().replace(/-/g, "").slice(0, 10);
+}
+
+export function defaultElement(type: ElementType): ElementFields {
+  const shape = type !== "text";
+  return {
+    type,
+    x: 80,
+    y: 80,
+    w: shape ? 200 : 360,
+    h: shape ? 140 : 60,
+    text: shape ? "" : "Text",
+    fill: shape ? "#4f7cff" : "none",
+    color: shape ? "#ffffff" : "#1f2937",
+    fontSize: 24,
+    links: [],
+  };
+}
+
+export function slidesArray(doc: Y.Doc): Y.Array<Y.Map<unknown>> {
+  return doc.getArray<Y.Map<unknown>>("slides");
+}
+
+export function tablesMap(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
+  return doc.getMap<Y.Map<unknown>>("tables");
+}
+
+function elementsOf(slide: Y.Map<unknown>): Y.Array<Y.Map<unknown>> {
+  return slide.get("elements") as Y.Array<Y.Map<unknown>>;
+}
+
+function elementToJSON(el: Y.Map<unknown>): SlideElement {
+  const json = el.toJSON() as SlideElement;
+  return { ...json, links: json.links ?? [] };
+}
+
+function tableToJSON(table: Y.Map<unknown>): SourceTable {
+  const rows = table.get("rows") as number;
+  const cols = table.get("cols") as number;
+  const cellMap = table.get("cells") as Y.Map<string>;
+  const cells: string[][] = [];
+  for (let r = 0; r < rows; r++) {
+    const row: string[] = [];
+    for (let c = 0; c < cols; c++) row.push(cellMap.get(`${r}:${c}`) ?? "");
+    cells.push(row);
+  }
+  return {
+    id: table.get("id") as string,
+    name: table.get("name") as string,
+    rows,
+    cols,
+    cells,
+  };
+}
+
+export function readDeck(doc: Y.Doc): Deck {
+  return {
+    slides: slidesArray(doc).map((slide) => ({
+      id: slide.get("id") as string,
+      elements: elementsOf(slide).map(elementToJSON),
+    })),
+    tables: [...tablesMap(doc).values()]
+      .map(tableToJSON)
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+export function findSlide(doc: Y.Doc, slideId: string) {
+  const slides = slidesArray(doc);
+  for (let i = 0; i < slides.length; i++) {
+    if (slides.get(i).get("id") === slideId)
+      return { slide: slides.get(i), index: i };
+  }
+  return null;
+}
+
+export function findElement(doc: Y.Doc, elementId: string) {
+  for (const slide of slidesArray(doc)) {
+    const elements = elementsOf(slide);
+    for (let i = 0; i < elements.length; i++) {
+      if (elements.get(i).get("id") === elementId)
+        return { slide, element: elements.get(i), index: i };
+    }
+  }
+  return null;
+}
+
+export function getElement(doc: Y.Doc, elementId: string) {
+  const found = findElement(doc, elementId);
+  return found ? elementToJSON(found.element) : null;
+}
+
+// A short fingerprint of a box. Agents get it when they read the deck and
+// send it back with their edit, so we can tell if a person changed the box in
+// between.
+export function elementVersion(el: SlideElement): string {
+  const text = JSON.stringify(ELEMENT_KEYS.map((key) => el[key]));
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+export function addSlide(
+  doc: Y.Doc,
+  options: { id?: string; index?: number; elements?: SlideElement[] } = {},
+): string {
+  const id = options.id ?? newId();
+  doc.transact(() => {
+    const slides = slidesArray(doc);
+    const slide = new Y.Map<unknown>();
+    slide.set("id", id);
+    const elements = new Y.Array<Y.Map<unknown>>();
+    elements.push((options.elements ?? []).map(elementToYMap));
+    slide.set("elements", elements);
+    const index = Math.min(options.index ?? slides.length, slides.length);
+    slides.insert(Math.max(0, index), [slide]);
+  });
+  return id;
+}
+
+export function deleteSlide(doc: Y.Doc, slideId: string): void {
+  doc.transact(() => {
+    const found = findSlide(doc, slideId);
+    if (found) slidesArray(doc).delete(found.index, 1);
+  });
+}
+
+function elementToYMap(el: SlideElement): Y.Map<unknown> {
+  const map = new Y.Map<unknown>();
+  map.set("id", el.id);
+  for (const key of ELEMENT_KEYS) map.set(key, el[key]);
+  return map;
+}
+
+export function addElement(
+  doc: Y.Doc,
+  slideId: string,
+  fields: Partial<ElementFields> & { type: ElementType; id?: string },
+): string | null {
+  const id = fields.id ?? newId();
+  let added = false;
+  doc.transact(() => {
+    const found = findSlide(doc, slideId);
+    if (!found) return;
+    const el = { ...defaultElement(fields.type), ...fields, id };
+    elementsOf(found.slide).push([elementToYMap(el)]);
+    added = true;
+  });
+  return added ? id : null;
+}
+
+export function updateElement(
+  doc: Y.Doc,
+  elementId: string,
+  changes: Partial<ElementFields>,
+): boolean {
+  let updated = false;
+  doc.transact(() => {
+    const found = findElement(doc, elementId);
+    if (!found) return;
+    for (const key of ELEMENT_KEYS) {
+      if (changes[key] !== undefined) found.element.set(key, changes[key]);
+    }
+    updated = true;
+  });
+  return updated;
+}
+
+export function deleteElement(doc: Y.Doc, elementId: string): void {
+  doc.transact(() => {
+    const found = findElement(doc, elementId);
+    if (found) elementsOf(found.slide).delete(found.index, 1);
+  });
+}
+
+export function addTable(
+  doc: Y.Doc,
+  name: string,
+  cells: string[][],
+  id = newId(),
+): string {
+  doc.transact(() => {
+    const table = new Y.Map<unknown>();
+    table.set("id", id);
+    table.set("name", name);
+    table.set("rows", cells.length);
+    table.set("cols", Math.max(0, ...cells.map((row) => row.length)));
+    const cellMap = new Y.Map<string>();
+    cells.forEach((row, r) =>
+      row.forEach((value, c) => cellMap.set(`${r}:${c}`, value)),
+    );
+    table.set("cells", cellMap);
+    tablesMap(doc).set(id, table);
+  });
+  return id;
+}
+
+export function setCell(
+  doc: Y.Doc,
+  tableId: string,
+  row: number,
+  col: number,
+  value: string,
+): void {
+  doc.transact(() => {
+    const table = tablesMap(doc).get(tableId);
+    if (!table) return;
+    (table.get("cells") as Y.Map<string>).set(`${row}:${col}`, value);
+    if (row >= (table.get("rows") as number)) table.set("rows", row + 1);
+    if (col >= (table.get("cols") as number)) table.set("cols", col + 1);
+  });
+}
+
+export function getCell(
+  deck: Deck,
+  tableId: string,
+  row: number,
+  col: number,
+): string | null {
+  const table = deck.tables.find((t) => t.id === tableId);
+  if (!table || row >= table.rows || col >= table.cols) return null;
+  return table.cells[row][col];
+}
+
+// "B3"-style name for a cell, the way spreadsheets show it.
+export function cellName(row: number, col: number): string {
+  let letters = "";
+  for (let n = col + 1; n > 0; n = Math.floor((n - 1) / 26)) {
+    letters = String.fromCharCode(65 + ((n - 1) % 26)) + letters;
+  }
+  return `${letters}${row + 1}`;
+}
+
+export function formatNumber(value: string, format: NumberFormat): string {
+  const n = Number(value.replace(/[$,%\s]/g, ""));
+  if (format === "plain" || value.trim() === "" || !Number.isFinite(n))
+    return value.trim();
+  const grouped = (x: number, digits: number) =>
+    x.toLocaleString("en-US", {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: digits,
+    });
+  switch (format) {
+    case "number":
+      return grouped(n, 2);
+    case "currency":
+      return `$${grouped(n, 2)}`;
+    case "millions":
+      return `$${grouped(n / 1_000_000, 1)}M`;
+    case "percent":
+      return `${grouped(n, 1)}%`;
+  }
+}
