@@ -58,5 +58,7 @@ value in.
 
 - `npm test` runs every suite, with a smaller convergence fuzzing sample.
 - `npm run test:fuzz` runs the spec's full target: 1,000 seeds of 10,000
-  operations with 2 to 16 clients, spread over worker threads.
+  operations with 2 to 16 clients, spread over worker threads (about 45
+  minutes on 16 cores). To run a slice, set `FUZZ_FIRST` and `FUZZ_SEEDS`,
+  e.g. `FUZZ_FIRST=101 FUZZ_SEEDS=100` for seeds 101 to 200.
 - `npm run lint` checks formatting, lint rules and types.
