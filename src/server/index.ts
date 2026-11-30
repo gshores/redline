@@ -35,7 +35,11 @@ app.get("/api/decks/:deck/export.pptx", async (req, res) => {
     res.status(400).send("Bad deck id");
     return;
   }
-  const deck = await sync.decks.withDeck(deckId, readDeck);
+  const deck = await sync.decks.withDeck(deckId, readDeck).catch(() => null);
+  if (!deck) {
+    res.status(404).send("No such deck");
+    return;
+  }
   res
     .type(
       "application/vnd.openxmlformats-officedocument.presentationml.presentation",

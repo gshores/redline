@@ -42,6 +42,18 @@ value in.
 
 **Export .pptx** downloads the deck as a PowerPoint file.
 
+## Known limits
+
+- **No sign-in for people yet.** OAuth is planned for later, so anyone who can
+  reach the server can open the editor and make an agent token. Run it on a
+  network you trust.
+- **Stale checks see what the accepting person sees.** If someone else's edit
+  to a box is still on its way over the network at the moment a suggestion is
+  accepted, Yjs keeps one of the two, just as when two people type into the
+  same box at once.
+- Agents (and export) can only reach decks that already exist. A new deck is
+  made by opening a new `?deck=` in the editor.
+
 ## Tests
 
 - `npm test` runs every suite, with a smaller convergence fuzzing sample.

@@ -32,6 +32,8 @@ function shapes(xml: string) {
     fill: /<a:solidFill><a:srgbClr val="(\w+)"/.exec(
       /<p:spPr>([\s\S]*?)<\/p:spPr>/.exec(sp)?.[1] ?? "",
     )?.[1],
+    textColor: /<a:rPr[^>]*><a:solidFill><a:srgbClr val="(\w+)"/.exec(sp)?.[1],
+    size: /<a:rPr[^>]* sz="(\d+)"/.exec(sp)?.[1],
     lines: [...sp.matchAll(/<a:t>([\s\S]*?)<\/a:t>/g)].map((m) =>
       m[1]
         .replace(/&lt;/g, "<")
@@ -59,6 +61,10 @@ function expectMatches(xml: string, elements: SlideElement[]) {
     expect(shape.fill).toBe(
       el.fill === "none" ? undefined : el.fill.slice(1).toUpperCase(),
     );
+    if (el.text.trim()) {
+      expect(shape.textColor).toBe(el.color.slice(1).toUpperCase());
+      expect(Number(shape.size)).toBe(Math.round(el.fontSize * 75));
+    }
     // Same line breaks as the editor's renderer.
     expect(shape.lines.filter((l) => l !== "")).toEqual(
       layoutText(el).lines.filter((l) => l !== ""),

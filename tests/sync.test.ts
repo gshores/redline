@@ -1,5 +1,6 @@
 import { HocuspocusProvider } from "@hocuspocus/provider";
-import { mkdtempSync, rmSync } from "node:fs";
+import express from "express";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -8,7 +9,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { readDeck, updateElement } from "../src/shared/deck";
 import { addProposal, listProposals } from "../src/shared/proposals";
+import { mcpRouter } from "../src/server/mcp";
 import { createSync } from "../src/server/sync";
+import { CLAUDE, connectAgent } from "./helpers";
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -102,5 +105,29 @@ describe("live sync", () => {
   it("refuses deck names that aren't plain ids", async () => {
     const { sync } = await startSync(tempDir());
     await expect(sync.decks.withDeck("../evil", () => null)).rejects.toThrow();
+  });
+});
+
+describe("decks agents can reach", () => {
+  it("doesn't create a deck for an id nobody has opened", async () => {
+    const dir = tempDir();
+    const { sync } = await startSync(dir);
+    const app = express();
+    app.use(mcpRouter(() => [CLAUDE], sync.decks));
+    const server = app.listen(0);
+    cleanups.push(() => new Promise<void>((r) => server.close(() => r())));
+    await new Promise((resolve) => server.once("listening", resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+
+    const agent = await connectAgent(url);
+    cleanups.push(() => agent.close());
+    const result = await agent.callTool({
+      name: "read_deck",
+      arguments: { deck: "ghost" },
+    });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("no deck called");
+    expect(existsSync(join(dir, "decks", "ghost.ydoc"))).toBe(false);
+    await expect(sync.decks.withDeck("ghost", () => null)).rejects.toThrow();
   });
 });

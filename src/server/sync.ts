@@ -33,8 +33,12 @@ export function createSync(dataDir: string) {
     },
   });
 
+  // For agents and export, which may only reach decks people have opened.
+  // Opening a new ?deck= in the editor is how a deck gets made.
   const decks: DeckSource = {
     async withDeck(deckId, fn) {
+      if (!existsSync(fileFor(deckId)) && !hocuspocus.documents.has(deckId))
+        throw new Error(`There is no deck called "${deckId}".`);
       const connection = await hocuspocus.openDirectConnection(deckId);
       try {
         let result!: ReturnType<typeof fn>;
