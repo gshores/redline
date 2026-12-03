@@ -17,6 +17,11 @@ import {
   addProposal,
   rejectProposal,
 } from "../src/shared/proposals";
+import {
+  deleteVersion,
+  restoreVersion,
+  saveVersion,
+} from "../src/shared/versions";
 
 // Each change to a deck should be one Yjs transaction, so other editors see
 // it whole and never half-applied. A change made outside `doc.transact`
@@ -35,6 +40,7 @@ describe("every deck change is one Yjs transaction", () => {
   let slideId = "";
   let boxId = "";
   let tableId = "";
+  let versionId = "";
   // Proposals to decide, made before anything is counted.
   const toAccept = addProposal(doc, claude, "s", { kind: "addSlide" }).id;
   const toReject = addProposal(doc, claude, "s", { kind: "addSlide" }).id;
@@ -61,6 +67,9 @@ describe("every deck change is one Yjs transaction", () => {
     ["addProposal", () => addProposal(doc, claude, "s", { kind: "addSlide" })],
     ["acceptProposal", () => acceptProposal(doc, toAccept, "Jordan")],
     ["rejectProposal", () => rejectProposal(doc, toReject, "Jordan")],
+    ["saveVersion", () => (versionId = saveVersion(doc, "v", "Jordan"))],
+    ["restoreVersion", () => restoreVersion(doc, versionId, "Jordan")],
+    ["deleteVersion", () => deleteVersion(doc, versionId)],
     ["deleteElement", () => deleteElement(doc, boxId)],
     ["deleteSlide", () => deleteSlide(doc, slideId)],
   ];

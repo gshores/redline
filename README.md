@@ -38,6 +38,15 @@ numbers** in the inspector to tie a number to a cell. When a cell changes,
 every slide using it is flagged in **Checks**, with a button to put the new
 value in.
 
+## Versions
+
+The **Versions** panel saves a named copy of the deck: its slides and source
+tables. Open a version to see its slides (the ones that differ from now are
+outlined) and restore it. Redline also saves a version before each accepted
+suggestion and before each restore, so both can be undone. It keeps the 20
+latest automatic versions and every named one. Agents can't save or restore
+versions.
+
 ## Export
 
 **Export .pptx** downloads the deck as a PowerPoint file.
@@ -51,6 +60,9 @@ value in.
   to a box is still on its way over the network at the moment a suggestion is
   accepted, Yjs keeps one of the two, just as when two people type into the
   same box at once.
+- **A restore replaces the whole deck.** An edit someone makes while a restore
+  is still on its way to them is lost, and a pending suggestion for a box the
+  restore changed is held as stale.
 - Agents (and export) can only reach decks that already exist. A new deck is
   made by opening a new `?deck=` in the editor.
 

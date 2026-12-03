@@ -496,3 +496,68 @@ a.button {
 .tables .actions {
   margin-top: 4px;
 }
+
+.save-version {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.save-version input {
+  flex: 1;
+}
+
+.version-list {
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.version {
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+}
+
+.version-head {
+  cursor: pointer;
+}
+
+.version-name {
+  font-size: 13px;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.version.auto .version-name {
+  font-weight: 400;
+  color: #374151;
+}
+
+.version-meta {
+  font-size: 11px;
+  color: #6b7280;
+}
+
+.version-slides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin: 6px 0;
+}
+
+.version-slides .mini {
+  border: 2px solid #e5e7eb;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.version-slides .mini.changed {
+  border-color: #f59e0b;
+}
+
+.version-slides svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}

@@ -10,6 +10,7 @@ import {
 import { lintDeck } from "../shared/lint";
 import { listProposals } from "../shared/proposals";
 import { renderSlideSvg } from "../shared/render";
+import { listVersions } from "../shared/versions";
 import { ConnectClaude } from "./ConnectClaude";
 import { Inspector } from "./Inspector";
 import { LintPanel } from "./LintPanel";
@@ -18,6 +19,7 @@ import { ReviewPanel } from "./ReviewPanel";
 import { SlideCanvas } from "./SlideCanvas";
 import { TablesPanel } from "./TablesPanel";
 import { type Connection, type Person, useDeck } from "./useDeck";
+import { VersionsPanel } from "./VersionsPanel";
 
 const LINT_COLOR = "#dc2626";
 const PEOPLE_COLORS = ["#2563eb", "#059669", "#dc2626", "#7c3aed", "#0891b2"];
@@ -258,6 +260,12 @@ function Editor({
           }}
         />
         <TablesPanel doc={doc} tables={deck.tables} />
+        <VersionsPanel
+          doc={doc}
+          deck={deck}
+          versions={listVersions(doc)}
+          me={me.name}
+        />
       </aside>
     </div>
   );

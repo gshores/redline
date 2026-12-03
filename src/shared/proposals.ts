@@ -11,6 +11,7 @@ import {
   newId,
   updateElement,
 } from "./deck";
+import { saveVersion } from "./versions";
 
 export interface Agent {
   name: string;
@@ -120,6 +121,13 @@ export function acceptProposal(
       result = { ok: false, reason: stale };
       return;
     }
+    // So an accepted suggestion can be undone from the version history.
+    saveVersion(
+      doc,
+      `Before ${proposal.agent.name}'s suggestion: ${proposal.summary}`,
+      decidedBy,
+      { auto: true },
+    );
     const createdId = applyOp(doc, proposal.op);
     proposalsMap(doc).set(proposalId, {
       ...proposal,

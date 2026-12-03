@@ -13,6 +13,7 @@ import {
   listProposals,
   rejectProposal,
 } from "../src/shared/proposals";
+import { versionsMap } from "../src/shared/versions";
 import {
   CLAUDE,
   connectAgent,
@@ -118,12 +119,16 @@ describe("suggestion safety", () => {
     await decks.withDeck("demo", () => null);
     const doc = decks.docs.get("demo")!;
 
-    // Count every transaction that touched slides or tables while an agent
-    // call was running.
+    // Count every transaction that touched slides, tables or saved versions
+    // while an agent call was running.
     let agentCalling = false;
     let deckChangesByAgents = 0;
     doc.on("afterTransaction", (tr: Y.Transaction) => {
-      const deckTypes: unknown[] = [slidesArray(doc), tablesMap(doc)];
+      const deckTypes: unknown[] = [
+        slidesArray(doc),
+        tablesMap(doc),
+        versionsMap(doc),
+      ];
       const touched = [...tr.changedParentTypes.keys()].some((type) =>
         deckTypes.includes(type),
       );

@@ -19,6 +19,12 @@ import {
   proposalsMap,
   rejectProposal,
 } from "../src/shared/proposals";
+import {
+  listVersions,
+  restoreVersion,
+  saveVersion,
+  versionsMap,
+} from "../src/shared/versions";
 import { type Rng, rng } from "./random";
 
 interface Client {
@@ -81,7 +87,12 @@ function randomOp(r: Rng, doc: Y.Doc) {
       baseVersion: "00000000",
       changes: { text: `p${r.int(1000)}` },
     });
-  else {
+  else if (roll < 0.93)
+    saveVersion(doc, `v${r.int(1000)}`, "fuzz", { auto: r.chance(0.8) });
+  else if (roll < 0.935) {
+    const versions = [...versionsMap(doc).keys()];
+    if (versions.length > 0) restoreVersion(doc, r.pick(versions), "fuzz");
+  } else {
     const pending = [...proposalsMap(doc).values()].filter(
       (p) => p.status === "pending",
     );
@@ -113,7 +124,11 @@ function deliver(
 }
 
 function state(doc: Y.Doc) {
-  return JSON.stringify({ deck: readDeck(doc), proposals: listProposals(doc) });
+  return JSON.stringify({
+    deck: readDeck(doc),
+    proposals: listProposals(doc),
+    versions: listVersions(doc),
+  });
 }
 
 export function runSeed(seed: number, ops: number) {
