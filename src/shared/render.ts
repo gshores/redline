@@ -40,6 +40,8 @@ export function wrapText(text: string, width: number, fontSize: number) {
 }
 
 function escapeXml(text: string): string {
+  // Most text has nothing to escape, so skip the four replaces for it.
+  if (!/[&<>"]/.test(text)) return text;
   return text
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")

@@ -1,5 +1,5 @@
 import type * as Y from "yjs";
-import { type Deck, getElement } from "../shared/deck";
+import type { Deck, SlideElement } from "../shared/deck";
 import {
   acceptProposal,
   canOverride,
@@ -17,11 +17,25 @@ interface Props {
   onShow: (proposal: Proposal) => void;
 }
 
-function describe(doc: Y.Doc, deck: Deck, p: Proposal): string[] {
+// The first box with each id, as getElement finds it, read once per render
+// instead of searching the document once per suggestion.
+function boxesById(deck: Deck) {
+  const boxes = new Map<string, SlideElement>();
+  for (const slide of deck.slides)
+    for (const el of slide.elements)
+      if (!boxes.has(el.id)) boxes.set(el.id, el);
+  return boxes;
+}
+
+function describe(
+  boxes: Map<string, SlideElement>,
+  deck: Deck,
+  p: Proposal,
+): string[] {
   const op = p.op;
   switch (op.kind) {
     case "updateElement": {
-      const before = getElement(doc, op.elementId);
+      const before = boxes.get(op.elementId);
       return Object.entries(op.changes).map(([key, value]) => {
         const old = before?.[key as keyof typeof before];
         return `${key}: ${JSON.stringify(old)} → ${JSON.stringify(value)}`;
@@ -33,7 +47,7 @@ function describe(doc: Y.Doc, deck: Deck, p: Proposal): string[] {
       return [`Add a ${op.element.type} to slide ${number || "?"}${text}`];
     }
     case "deleteElement": {
-      const text = getElement(doc, op.elementId)?.text;
+      const text = boxes.get(op.elementId)?.text;
       return [`Delete the box${text ? ` "${text}"` : ""}`];
     }
     case "addSlide":
@@ -47,6 +61,7 @@ export function ReviewPanel(props: Props) {
   const { doc, deck, proposals, me } = props;
   const pending = proposals.filter((p) => p.status === "pending");
   const decided = proposals.filter((p) => p.status !== "pending").reverse();
+  const boxes = boxesById(deck);
 
   return (
     <section className="panel review">
@@ -74,7 +89,7 @@ export function ReviewPanel(props: Props) {
             </div>
             <div className="summary">{p.summary}</div>
             <ul className="changes">
-              {describe(doc, deck, p).map((line) => (
+              {describe(boxes, deck, p).map((line) => (
                 <li key={line}>{line}</li>
               ))}
             </ul>

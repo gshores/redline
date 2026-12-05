@@ -1,0 +1,92 @@
+[
+  {
+    "name": "readDeck",
+    "before_ms": 2.842,
+    "after_ms": 0.7377
+  },
+  {
+    "name": "lintDeck",
+    "before_ms": 12.4987,
+    "after_ms": 1.8824
+  },
+  {
+    "name": "renderSlideSvg (every slide)",
+    "before_ms": 3.32,
+    "after_ms": 2.6901
+  },
+  {
+    "name": "getElement (last box)",
+    "before_ms": 0.178,
+    "after_ms": 0.1249
+  },
+  {
+    "name": "elementVersion (every box)",
+    "before_ms": 1.3789,
+    "after_ms": 1.2543
+  },
+  {
+    "name": "updateElement (last box)",
+    "before_ms": 0.2081,
+    "after_ms": 0.1678
+  },
+  {
+    "name": "setCell",
+    "before_ms": 0.0044,
+    "after_ms": 0.0046
+  },
+  {
+    "name": "refreshNumber",
+    "before_ms": 3.4668,
+    "after_ms": 0.0168
+  },
+  {
+    "name": "listProposals",
+    "before_ms": 0.0082,
+    "after_ms": 0.0071
+  },
+  {
+    "name": "listVersions",
+    "before_ms": 0.0033,
+    "after_ms": 0.003
+  },
+  {
+    "name": "versionDifferences (every version)",
+    "before_ms": 42.2357,
+    "after_ms": 2.5579
+  },
+  {
+    "name": "editor update (all of the above it needs)",
+    "before_ms": 66.7751,
+    "after_ms": 9.8172
+  },
+  {
+    "name": "MCP read_deck payload",
+    "before_ms": 7.663,
+    "after_ms": 3.0637
+  },
+  {
+    "name": "saveVersion (auto, at the cap)",
+    "before_ms": 3.8609,
+    "after_ms": 0.8171
+  },
+  {
+    "name": "addProposal + acceptProposal",
+    "before_ms": 4.9702,
+    "after_ms": 1.3141
+  },
+  {
+    "name": "restoreVersion",
+    "before_ms": 25.1993,
+    "after_ms": 21.6108
+  },
+  {
+    "name": "exportPptx",
+    "before_ms": 138.9239,
+    "after_ms": 139.4162
+  },
+  {
+    "name": "fuzz: 6 seeds x 2,000 ops",
+    "before_ms": 9685.9783,
+    "after_ms": 9370.4128
+  }
+]

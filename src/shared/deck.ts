@@ -102,11 +102,10 @@ function elementsOf(slide: Y.Map<unknown>): Y.Array<Y.Map<unknown>> {
 // Fields in a fixed order, so every client reads the same JSON no matter the
 // order the fields arrived in.
 function elementToJSON(el: Y.Map<unknown>): SlideElement {
-  const json = el.toJSON() as SlideElement;
-  const fields = Object.fromEntries(
-    ELEMENT_KEYS.map((key) => [key, json[key]]),
-  );
-  return { id: json.id, ...fields, links: json.links ?? [] } as SlideElement;
+  const json: Record<string, unknown> = { id: el.get("id") };
+  for (const key of ELEMENT_KEYS) json[key] = el.get(key);
+  json.links ??= [];
+  return json as unknown as SlideElement;
 }
 
 function tableToJSON(table: Y.Map<unknown>): SourceTable {
@@ -141,21 +140,17 @@ export function readDeck(doc: Y.Doc): Deck {
 }
 
 export function findSlide(doc: Y.Doc, slideId: string) {
-  const slides = slidesArray(doc);
-  for (let i = 0; i < slides.length; i++) {
-    if (slides.get(i).get("id") === slideId)
-      return { slide: slides.get(i), index: i };
-  }
-  return null;
+  const slides = slidesArray(doc).toArray();
+  const index = slides.findIndex((slide) => slide.get("id") === slideId);
+  return index >= 0 ? { slide: slides[index], index } : null;
 }
 
 export function findElement(doc: Y.Doc, elementId: string) {
   for (const slide of slidesArray(doc)) {
-    const elements = elementsOf(slide);
-    for (let i = 0; i < elements.length; i++) {
-      if (elements.get(i).get("id") === elementId)
-        return { slide, element: elements.get(i), index: i };
-    }
+    // One toArray is about twice as fast as calling get(i) for each box.
+    const elements = elementsOf(slide).toArray();
+    const index = elements.findIndex((el) => el.get("id") === elementId);
+    if (index >= 0) return { slide, element: elements[index], index };
   }
   return null;
 }
@@ -289,6 +284,23 @@ export function setCell(
   });
 }
 
+// The same as getCell(readDeck(doc), ...), without reading the whole deck.
+function readCell(
+  doc: Y.Doc,
+  tableId: string,
+  row: number,
+  col: number,
+): string | null {
+  const table = tablesMap(doc).get(tableId);
+  if (
+    !table ||
+    row >= (table.get("rows") as number) ||
+    col >= (table.get("cols") as number)
+  )
+    return null;
+  return (table.get("cells") as Y.Map<string>).get(`${row}:${col}`) ?? "";
+}
+
 export function getCell(
   deck: Deck,
   tableId: string,
@@ -317,7 +329,7 @@ export function linkNumber(
 ): void {
   doc.transact(() => {
     const el = getElement(doc, elementId);
-    const cell = getCell(readDeck(doc), link.tableId, link.row, link.col);
+    const cell = readCell(doc, link.tableId, link.row, link.col);
     if (!el || cell === null) return;
     const shown = formatNumber(cell, link.format);
     updateElement(doc, elementId, {
@@ -354,7 +366,7 @@ export function refreshNumber(
     const el = getElement(doc, elementId);
     const link = el?.links[index];
     if (!el || !link) return;
-    const cell = getCell(readDeck(doc), link.tableId, link.row, link.col);
+    const cell = readCell(doc, link.tableId, link.row, link.col);
     if (cell === null) return;
     const shown = formatNumber(cell, link.format);
     const at = findNumber(el.text, link.shown);
@@ -378,15 +390,20 @@ export function cellName(row: number, col: number): string {
   return `${letters}${row + 1}`;
 }
 
+// toLocaleString builds a new formatter on every call, which made the linter
+// slow on big decks. These give the same output and are built once.
+const upTo = (digits: number) =>
+  new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: digits,
+  });
+const UP_TO_DIGITS = { 1: upTo(1), 2: upTo(2) };
+
 export function formatNumber(value: string, format: NumberFormat): string {
   const n = Number(value.replace(/[$,%\s]/g, ""));
   if (format === "plain" || value.trim() === "" || !Number.isFinite(n))
     return value.trim();
-  const grouped = (x: number, digits: number) =>
-    x.toLocaleString("en-US", {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: digits,
-    });
+  const grouped = (x: number, digits: 1 | 2) => UP_TO_DIGITS[digits].format(x);
   switch (format) {
     case "number":
       return grouped(n, 2);

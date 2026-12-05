@@ -74,3 +74,6 @@ versions.
   minutes on 16 cores). To run a slice, set `FUZZ_FIRST` and `FUZZ_SEEDS`,
   e.g. `FUZZ_FIRST=101 FUZZ_SEEDS=100` for seeds 101 to 200.
 - `npm run lint` checks formatting, lint rules and types.
+- `npm run bench` times the core parts on a large deck, and
+  `npm run bench:compare -- <git ref>` checks that the code at that ref and
+  the working copy behave the same. See `PERFORMANCE.md`.

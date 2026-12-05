@@ -7,6 +7,7 @@ import {
   restoreVersion,
   saveVersion,
   type Version,
+  versionDifferences,
 } from "../shared/versions";
 
 function when(time: number): string {
@@ -16,31 +17,6 @@ function when(time: number): string {
     hour: "numeric",
     minute: "2-digit",
   });
-}
-
-// What a restore would change, so people can tell versions apart at a glance.
-function differences(version: Deck, now: Deck) {
-  const current = new Map(now.slides.map((s) => [s.id, JSON.stringify(s)]));
-  const changed = new Set(
-    version.slides
-      .filter((s) => current.get(s.id) !== JSON.stringify(s))
-      .map((s) => s.id),
-  );
-  const slideCountDiffers = version.slides.length !== now.slides.length;
-  const tablesDiffer =
-    JSON.stringify(version.tables) !== JSON.stringify(now.tables);
-  const parts: string[] = [];
-  if (changed.size > 0)
-    parts.push(
-      changed.size === 1 ? "1 slide differs" : `${changed.size} slides differ`,
-    );
-  if (slideCountDiffers)
-    parts.push(`${version.slides.length} slides vs ${now.slides.length} now`);
-  if (tablesDiffer) parts.push("source tables differ");
-  return {
-    changed,
-    summary: parts.length ? parts.join(", ") : "Same as now",
-  };
 }
 
 export function VersionsPanel({
@@ -91,7 +67,7 @@ export function VersionsPanel({
       <div className="version-list">
         {versions.map((v) => {
           const open = v.id === openId;
-          const diff = differences(v.deck, deck);
+          const diff = versionDifferences(v.deck, deck);
           return (
             <div key={v.id} className={`version${v.auto ? " auto" : ""}`}>
               <div

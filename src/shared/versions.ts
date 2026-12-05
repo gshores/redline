@@ -91,3 +91,50 @@ export function restoreVersion(
   });
   return restored;
 }
+
+// Each slide and the tables as strings, to compare decks by. Saved versions
+// never change, and a deck isn't changed after it's read, so each deck is
+// turned into strings once instead of once per version on every render.
+const fingerprints = new WeakMap<
+  Deck,
+  { slides: string[]; byId: Map<string, string>; tables: string }
+>();
+
+function fingerprint(deck: Deck) {
+  let found = fingerprints.get(deck);
+  if (!found) {
+    const slides = deck.slides.map((s) => JSON.stringify(s));
+    found = {
+      slides,
+      byId: new Map(deck.slides.map((s, i) => [s.id, slides[i]])),
+      tables: JSON.stringify(deck.tables),
+    };
+    fingerprints.set(deck, found);
+  }
+  return found;
+}
+
+// What a restore would change, so people can tell versions apart at a glance.
+export function versionDifferences(version: Deck, now: Deck) {
+  const then = fingerprint(version);
+  const current = fingerprint(now);
+  const changed = new Set(
+    version.slides
+      .filter((s, i) => current.byId.get(s.id) !== then.slides[i])
+      .map((s) => s.id),
+  );
+  const slideCountDiffers = version.slides.length !== now.slides.length;
+  const tablesDiffer = then.tables !== current.tables;
+  const parts: string[] = [];
+  if (changed.size > 0)
+    parts.push(
+      changed.size === 1 ? "1 slide differs" : `${changed.size} slides differ`,
+    );
+  if (slideCountDiffers)
+    parts.push(`${version.slides.length} slides vs ${now.slides.length} now`);
+  if (tablesDiffer) parts.push("source tables differ");
+  return {
+    changed,
+    summary: parts.length ? parts.join(", ") : "Same as now",
+  };
+}

@@ -1,0 +1,98 @@
+{
+  "label": "before-2",
+  "date": "2026-12-05T13:47:10.129Z",
+  "node": "v22.14.0",
+  "cpu": "AMD Ryzen 9 8945HS w/ Radeon 780M Graphics",
+  "results": [
+    {
+      "name": "readDeck",
+      "ms": 2.841987500000016,
+      "runs": 104
+    },
+    {
+      "name": "lintDeck",
+      "ms": 12.498699999999872,
+      "runs": 22
+    },
+    {
+      "name": "renderSlideSvg (every slide)",
+      "ms": 3.3199749999999995,
+      "runs": 88
+    },
+    {
+      "name": "getElement (last box)",
+      "ms": 0.17804843749999932,
+      "runs": 1664
+    },
+    {
+      "name": "elementVersion (every box)",
+      "ms": 1.3789250000000095,
+      "runs": 224
+    },
+    {
+      "name": "updateElement (last box)",
+      "ms": 0.20814999999999984,
+      "runs": 1408
+    },
+    {
+      "name": "setCell",
+      "ms": 0.00443940429687506,
+      "runs": 65536
+    },
+    {
+      "name": "refreshNumber",
+      "ms": 3.4667500000000473,
+      "runs": 88
+    },
+    {
+      "name": "listProposals",
+      "ms": 0.008386328125000064,
+      "runs": 36864
+    },
+    {
+      "name": "listVersions",
+      "ms": 0.0033225097656249813,
+      "runs": 98304
+    },
+    {
+      "name": "versionDifferences (every version)",
+      "ms": 42.23570000000018,
+      "runs": 8
+    },
+    {
+      "name": "editor update (all of the above it needs)",
+      "ms": 66.77509999999984,
+      "runs": 5
+    },
+    {
+      "name": "MCP read_deck payload",
+      "ms": 7.6630250000000615,
+      "runs": 40
+    },
+    {
+      "name": "saveVersion (auto, at the cap)",
+      "ms": 3.860937500000091,
+      "runs": 80
+    },
+    {
+      "name": "addProposal + acceptProposal",
+      "ms": 4.9701749999999265,
+      "runs": 68
+    },
+    {
+      "name": "restoreVersion",
+      "ms": 32.8779999999997,
+      "runs": 10
+    },
+    {
+      "name": "exportPptx",
+      "ms": 140.97650000000067,
+      "runs": 1
+    },
+    {
+      "name": "fuzz: 6 seeds x 2,000 ops",
+      "ms": 9685.978299999999,
+      "runs": 1
+    }
+  ]
+}
