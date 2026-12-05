@@ -198,6 +198,48 @@ export function deleteSlide(doc: Y.Doc, slideId: string): void {
   });
 }
 
+// Puts a copy of the slide, with new ids, right after it.
+export function duplicateSlide(doc: Y.Doc, slideId: string): string | null {
+  let id: string | null = null;
+  doc.transact(() => {
+    const found = findSlide(doc, slideId);
+    if (!found) return;
+    id = addSlide(doc, {
+      index: found.index + 1,
+      elements: elementsOf(found.slide).map((el) =>
+        copyElement(elementToJSON(el), newId()),
+      ),
+    });
+  });
+  return id;
+}
+
+// A Yjs map can't be put back once it's removed, so a move removes the slide
+// and puts in a copy with the same ids. Suggestions for its boxes still apply.
+export function moveSlide(
+  doc: Y.Doc,
+  slideId: string,
+  toIndex: number,
+): boolean {
+  let moved = false;
+  doc.transact(() => {
+    const found = findSlide(doc, slideId);
+    if (!found) return;
+    const slides = slidesArray(doc);
+    const index = Math.max(0, Math.min(toIndex, slides.length - 1));
+    if (index === found.index) return;
+    const elements = elementsOf(found.slide).map(elementToJSON);
+    slides.delete(found.index, 1);
+    addSlide(doc, { id: slideId, index, elements });
+    moved = true;
+  });
+  return moved;
+}
+
+function copyElement(el: SlideElement, id: string): SlideElement {
+  return { ...el, id, links: el.links.map((link) => ({ ...link })) };
+}
+
 function elementToYMap(el: SlideElement): Y.Map<unknown> {
   const map = new Y.Map<unknown>();
   map.set("id", el.id);
@@ -237,6 +279,22 @@ export function updateElement(
     updated = true;
   });
   return updated;
+}
+
+// Puts a copy of the box, with a new id, a little below and to the right of
+// it on the same slide.
+export function duplicateElement(doc: Y.Doc, elementId: string): string | null {
+  let id: string | null = null;
+  doc.transact(() => {
+    const found = findElement(doc, elementId);
+    if (!found) return;
+    const el = elementToJSON(found.element);
+    id = newId();
+    elementsOf(found.slide).push([
+      elementToYMap({ ...copyElement(el, id), x: el.x + 20, y: el.y + 20 }),
+    ]);
+  });
+  return id;
 }
 
 export function deleteElement(doc: Y.Doc, elementId: string): void {

@@ -5,8 +5,11 @@ import {
   addSlide,
   deleteElement,
   deleteSlide,
+  duplicateElement,
+  duplicateSlide,
   type ElementType,
   getElement,
+  moveSlide,
   readDeck,
   updateElement,
 } from "../shared/deck";
@@ -121,6 +124,7 @@ function Editor({
   const slide =
     deck.slides.find((s) => s.id === slideId) ?? deck.slides[0] ?? null;
   const selected = slide?.elements.find((el) => el.id === selectedId) ?? null;
+  const slideIndex = slide ? deck.slides.indexOf(slide) : -1;
 
   useEffect(() => {
     provider.setAwarenessField("user", me);
@@ -151,6 +155,10 @@ function Editor({
       if (e.key === "Escape") setSelectedId(null);
       const box = selectedId ? getElement(doc, selectedId) : null;
       if (!box) return;
+      if ((e.ctrlKey || e.metaKey) && key === "d") {
+        e.preventDefault();
+        setSelectedId(duplicateElement(doc, box.id));
+      }
       if (e.key === "Delete" || e.key === "Backspace") {
         deleteElement(doc, box.id);
         setSelectedId(null);
@@ -242,7 +250,7 @@ function Editor({
           onClick={() =>
             setSlideId(
               addSlide(doc, {
-                index: slide ? deck.slides.indexOf(slide) + 1 : undefined,
+                index: slide ? slideIndex + 1 : undefined,
               }),
             )
           }
@@ -271,6 +279,33 @@ function Editor({
             Redo
           </button>
           <span className="spacer" />
+          {slide && (
+            <>
+              <button
+                onClick={() => {
+                  moveSlide(doc, slide.id, slideIndex - 1);
+                  setSlideId(slide.id);
+                }}
+                disabled={slideIndex === 0}
+                title="Move this slide up"
+              >
+                Move up
+              </button>
+              <button
+                onClick={() => {
+                  moveSlide(doc, slide.id, slideIndex + 1);
+                  setSlideId(slide.id);
+                }}
+                disabled={slideIndex === deck.slides.length - 1}
+                title="Move this slide down"
+              >
+                Move down
+              </button>
+              <button onClick={() => setSlideId(duplicateSlide(doc, slide.id))}>
+                Duplicate slide
+              </button>
+            </>
+          )}
           {slide && deck.slides.length > 1 && (
             <button
               className="danger"
@@ -305,7 +340,14 @@ function Editor({
       </main>
 
       <aside className="side">
-        {selected && <Inspector doc={doc} el={selected} tables={deck.tables} />}
+        {selected && (
+          <Inspector
+            doc={doc}
+            el={selected}
+            tables={deck.tables}
+            onSelect={setSelectedId}
+          />
+        )}
         <ReviewPanel
           doc={doc}
           deck={deck}

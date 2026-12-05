@@ -21,8 +21,10 @@ deck). Decks and tokens are saved in `data/`.
 - **Undo** and **Redo** in the toolbar, or Ctrl+Z and Ctrl+Shift+Z (or
   Ctrl+Y), take back and redo your own changes: edits, accepts and rejects.
   Other people's edits are never undone, and saved versions stay saved.
-- Arrow keys move the selected box by 1 px, or 10 px with Shift. Delete
-  removes it, and Escape deselects it.
+- Arrow keys move the selected box by 1 px, or 10 px with Shift. Ctrl+D
+  duplicates it, Delete removes it, and Escape deselects it.
+- **Move up**, **Move down** and **Duplicate slide** in the toolbar arrange
+  slides.
 
 ## Connect Claude Code
 
@@ -71,6 +73,10 @@ versions.
 - **A restore replaces the whole deck.** An edit someone makes while a restore
   is still on its way to them is lost, and a pending suggestion for a box the
   restore changed is held as stale.
+- **Moving a slide puts in a copy of it.** Yjs lists can't move items, so
+  an edit someone makes to that slide while the move is on its way to them is
+  lost, and if two people move the same slide at the same moment it shows up
+  twice (delete one).
 - Agents (and export) can only reach decks that already exist. A new deck is
   made by opening a new `?deck=` in the editor.
 

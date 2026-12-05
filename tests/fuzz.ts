@@ -6,6 +6,9 @@ import {
   addTable,
   deleteElement,
   deleteSlide,
+  duplicateElement,
+  duplicateSlide,
+  moveSlide,
   readDeck,
   setCell,
   slidesArray,
@@ -64,7 +67,10 @@ function randomOp(r: Rng, doc: Y.Doc) {
       y: r.int(500),
       text: `t${r.int(1000)}`,
     });
-  else if (roll < 0.33) deleteElement(doc, element);
+  else if (roll < 0.31) deleteElement(doc, element);
+  else if (roll < 0.32) duplicateElement(doc, element);
+  else if (roll < 0.325) duplicateSlide(doc, slide);
+  else if (roll < 0.33) moveSlide(doc, slide, r.int(slideCount));
   else if (roll < 0.75)
     updateElement(
       doc,

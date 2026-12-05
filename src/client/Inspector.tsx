@@ -1,6 +1,7 @@
 import type * as Y from "yjs";
 import {
   deleteElement,
+  duplicateElement,
   type ElementFields,
   type SlideElement,
   type SourceTable,
@@ -14,10 +15,12 @@ export function Inspector({
   doc,
   el,
   tables,
+  onSelect,
 }: {
   doc: Y.Doc;
   el: SlideElement;
   tables: SourceTable[];
+  onSelect: (id: string | null) => void;
 }) {
   const set = (changes: Partial<ElementFields>) =>
     updateElement(doc, el.id, changes);
@@ -75,9 +78,17 @@ export function Inspector({
       </div>
       <p className="hint">Double-click a box to edit its text.</p>
       <LinkNumbers doc={doc} el={el} tables={tables} />
-      <button className="danger" onClick={() => deleteElement(doc, el.id)}>
-        Delete box
-      </button>
+      <div className="actions">
+        <button
+          onClick={() => onSelect(duplicateElement(doc, el.id))}
+          title="Duplicate (Ctrl+D)"
+        >
+          Duplicate
+        </button>
+        <button className="danger" onClick={() => deleteElement(doc, el.id)}>
+          Delete box
+        </button>
+      </div>
     </section>
   );
 }
