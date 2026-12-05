@@ -29,7 +29,8 @@ import { type Connection, type Person, useDeck } from "./useDeck";
 import { VersionsPanel } from "./VersionsPanel";
 
 const LINT_COLOR = "#dc2626";
-const PEOPLE_COLORS = ["#2563eb", "#059669", "#dc2626", "#7c3aed", "#0891b2"];
+// Dark enough for white names on them to be readable.
+const PEOPLE_COLORS = ["#2563eb", "#047857", "#dc2626", "#7c3aed", "#0e7490"];
 
 function loadMe(): Person {
   const saved = sessionStorage.getItem("redline-me");
@@ -53,8 +54,13 @@ export function App() {
   return (
     <div className="app">
       <header>
-        <strong className="logo">Redline</strong>
-        <span className="deck-name">{deckId}</span>
+        <div className="brand">
+          <img src="/logo.svg" alt="" width={26} height={26} />
+          <strong>Redline</strong>
+        </div>
+        <span className="deck-name" title="Deck">
+          {deckId}
+        </span>
         <div className="people">
           {peers.map((p) => (
             <span
@@ -247,6 +253,7 @@ function Editor({
           );
         })}
         <button
+          className="add-slide"
           onClick={() =>
             setSlideId(
               addSlide(doc, {
@@ -264,6 +271,7 @@ function Editor({
           <button onClick={() => add("text")}>Text</button>
           <button onClick={() => add("rect")}>Rectangle</button>
           <button onClick={() => add("ellipse")}>Ellipse</button>
+          <span className="divider" />
           <button
             onClick={() => undo?.undo()}
             disabled={!undo?.canUndo()}
@@ -281,6 +289,7 @@ function Editor({
           <span className="spacer" />
           {slide && (
             <>
+              <span className="group-label">Slide</span>
               <button
                 onClick={() => {
                   moveSlide(doc, slide.id, slideIndex - 1);
@@ -301,8 +310,11 @@ function Editor({
               >
                 Move down
               </button>
-              <button onClick={() => setSlideId(duplicateSlide(doc, slide.id))}>
-                Duplicate slide
+              <button
+                onClick={() => setSlideId(duplicateSlide(doc, slide.id))}
+                title="Duplicate this slide"
+              >
+                Duplicate
               </button>
             </>
           )}
@@ -313,8 +325,9 @@ function Editor({
                 deleteSlide(doc, slide.id);
                 setSlideId(null);
               }}
+              title="Delete this slide"
             >
-              Delete slide
+              Delete
             </button>
           )}
         </div>

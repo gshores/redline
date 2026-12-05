@@ -17,7 +17,9 @@ export function ConnectClaude({ me }: { me: string }) {
 
   return (
     <div className="connect">
-      <button onClick={() => setOpen(!open)}>Connect Claude</button>
+      <button className="primary" onClick={() => setOpen(!open)}>
+        Connect Claude
+      </button>
       {open && (
         <div className="popover">
           <p>

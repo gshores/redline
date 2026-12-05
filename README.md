@@ -23,8 +23,8 @@ deck). Decks and tokens are saved in `data/`.
   Other people's edits are never undone, and saved versions stay saved.
 - Arrow keys move the selected box by 1 px, or 10 px with Shift. Ctrl+D
   duplicates it, Delete removes it, and Escape deselects it.
-- **Move up**, **Move down** and **Duplicate slide** in the toolbar arrange
-  slides.
+- **Move up**, **Move down**, **Duplicate** and **Delete** under **Slide** in
+  the toolbar arrange slides.
 
 ## Connect Claude Code
 
