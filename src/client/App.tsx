@@ -1,15 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import type * as Y from "yjs";
 import {
   addElement,
   addSlide,
   deleteElement,
   deleteSlide,
   type ElementType,
+  getElement,
   readDeck,
+  updateElement,
 } from "../shared/deck";
 import { lintDeck } from "../shared/lint";
 import { listProposals } from "../shared/proposals";
 import { renderSlideSvg } from "../shared/render";
+import { createUndoManager } from "../shared/undo";
 import { listVersions } from "../shared/versions";
 import { ConnectClaude } from "./ConnectClaude";
 import { Inspector } from "./Inspector";
@@ -35,7 +39,7 @@ function loadMe(): Person {
 
 export function App() {
   const deckId = new URLSearchParams(location.search).get("deck") ?? "demo";
-  const { connection, peers } = useDeck(deckId);
+  const { connection, peers, revision } = useDeck(deckId);
   const [me, setMe] = useState(loadMe);
 
   useEffect(
@@ -72,7 +76,12 @@ export function App() {
         <ConnectClaude me={me.name} />
       </header>
       {connection ? (
-        <Editor connection={connection} peers={peers} me={me} />
+        <Editor
+          connection={connection}
+          revision={revision}
+          peers={peers}
+          me={me}
+        />
       ) : (
         <p className="loading">Connecting…</p>
       )}
@@ -82,16 +91,29 @@ export function App() {
 
 function Editor({
   connection,
+  revision,
   peers,
   me,
 }: {
   connection: Connection;
+  revision: number;
   peers: ReturnType<typeof useDeck>["peers"];
   me: Person;
 }) {
   const { doc, provider } = connection;
-  const deck = readDeck(doc);
-  const proposals = listProposals(doc);
+  // Only worked out again when the document changes, not on every pointer
+  // move from someone's presence.
+  const { deck, proposals, versions, issues, thumbnails } = useMemo(() => {
+    const deck = readDeck(doc);
+    return {
+      deck,
+      proposals: listProposals(doc),
+      versions: listVersions(doc),
+      issues: lintDeck(deck),
+      thumbnails: deck.slides.map((s) => renderSlideSvg(s)),
+    };
+    // `revision` stands in for the document's contents.
+  }, [doc, revision]);
   const [slideId, setSlideId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
@@ -106,24 +128,54 @@ function Editor({
     provider.setAwarenessField("selectedId", selected?.id ?? null);
   }, [provider, me, slide?.id, selected?.id]);
 
+  // Made in an effect, not useMemo, so it's never one that a cleanup already
+  // destroyed (React runs cleanups an extra time in development).
+  const [undo, setUndo] = useState<Y.UndoManager | null>(null);
+  useEffect(() => {
+    const manager = createUndoManager(doc);
+    setUndo(manager);
+    return () => manager.destroy();
+  }, [doc]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const typing = (e.target as HTMLElement).closest("input, textarea");
-      if (typing || !selectedId) return;
+      // Inputs and text boxes keep their own keys, including their own undo.
+      if ((e.target as HTMLElement).closest("input, textarea")) return;
+      const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
+        e.preventDefault();
+        if (key === "y" || e.shiftKey) undo?.redo();
+        else undo?.undo();
+        return;
+      }
+      if (e.key === "Escape") setSelectedId(null);
+      const box = selectedId ? getElement(doc, selectedId) : null;
+      if (!box) return;
       if (e.key === "Delete" || e.key === "Backspace") {
-        deleteElement(doc, selectedId);
+        deleteElement(doc, box.id);
         setSelectedId(null);
+      }
+      const step = e.shiftKey ? 10 : 1;
+      const nudge: Record<string, [number, number]> = {
+        ArrowLeft: [-step, 0],
+        ArrowRight: [step, 0],
+        ArrowUp: [0, -step],
+        ArrowDown: [0, step],
+      };
+      if (nudge[e.key]) {
+        e.preventDefault();
+        const [dx, dy] = nudge[e.key];
+        updateElement(doc, box.id, { x: box.x + dx, y: box.y + dy });
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [doc, selectedId]);
+  }, [doc, undo, selectedId]);
 
   const pending = proposals.filter((p) => p.status === "pending");
   // Once decided, a proposal's card goes away without a mouseleave, so only
   // preview it while it's still pending.
   const previewing = pending.find((p) => p.id === previewId) ?? null;
-  const issues = lintDeck(deck);
   const highlights: Record<string, string> = {};
   for (const issue of issues) highlights[issue.elementId] = LINT_COLOR;
   for (const p of pending) {
@@ -155,7 +207,7 @@ function Editor({
               onClick={() => setSlideId(s.id)}
             >
               <span className="number">{i + 1}</span>
-              <div dangerouslySetInnerHTML={{ __html: renderSlideSvg(s) }} />
+              <div dangerouslySetInnerHTML={{ __html: thumbnails[i] }} />
               {flagged.length > 0 && (
                 <span
                   className="flag"
@@ -204,6 +256,20 @@ function Editor({
           <button onClick={() => add("text")}>Text</button>
           <button onClick={() => add("rect")}>Rectangle</button>
           <button onClick={() => add("ellipse")}>Ellipse</button>
+          <button
+            onClick={() => undo?.undo()}
+            disabled={!undo?.canUndo()}
+            title="Undo your last change (Ctrl+Z)"
+          >
+            Undo
+          </button>
+          <button
+            onClick={() => undo?.redo()}
+            disabled={!undo?.canRedo()}
+            title="Redo (Ctrl+Shift+Z)"
+          >
+            Redo
+          </button>
           <span className="spacer" />
           {slide && deck.slides.length > 1 && (
             <button
@@ -260,12 +326,7 @@ function Editor({
           }}
         />
         <TablesPanel doc={doc} tables={deck.tables} />
-        <VersionsPanel
-          doc={doc}
-          deck={deck}
-          versions={listVersions(doc)}
-          me={me.name}
-        />
+        <VersionsPanel doc={doc} deck={deck} versions={versions} me={me.name} />
       </aside>
     </div>
   );

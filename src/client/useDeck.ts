@@ -22,11 +22,14 @@ export interface Connection {
 }
 
 // Opens the deck's Yjs document and re-renders whenever it or anyone's
-// presence changes.
+// presence changes. `revision` goes up only when the document changes.
 export function useDeck(deckId: string) {
   const [connection, setConnection] = useState<Connection | null>(null);
   const [synced, setSynced] = useState(false);
-  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  // Counted apart, so the editor can skip re-reading the deck when only
+  // someone's presence changed, such as their pointer moving.
+  const [revision, onDocChange] = useReducer((n: number) => n + 1, 0);
+  const [, onPresenceChange] = useReducer((n: number) => n + 1, 0);
 
   useEffect(() => {
     const doc = new Y.Doc();
@@ -37,8 +40,8 @@ export function useDeck(deckId: string) {
       document: doc,
       onSynced: () => setSynced(true),
     });
-    doc.on("update", rerender);
-    provider.on("awarenessChange", rerender);
+    doc.on("update", onDocChange);
+    provider.on("awarenessChange", onPresenceChange);
     setConnection({ doc, provider });
     return () => {
       setSynced(false);
@@ -54,5 +57,5 @@ export function useDeck(deckId: string) {
         peers.push({ clientId, ...state });
     }
   }
-  return { connection: synced ? connection : null, peers };
+  return { connection: synced ? connection : null, peers, revision };
 }

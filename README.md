@@ -16,6 +16,14 @@ Open http://localhost:4321. Open it in a second tab to edit the same deck live.
 Each deck is picked by `?deck=<id>` (default `demo`, which starts with a sample
 deck). Decks and tokens are saved in `data/`.
 
+## Editing
+
+- **Undo** and **Redo** in the toolbar, or Ctrl+Z and Ctrl+Shift+Z (or
+  Ctrl+Y), take back and redo your own changes: edits, accepts and rejects.
+  Other people's edits are never undone, and saved versions stay saved.
+- Arrow keys move the selected box by 1 px, or 10 px with Shift. Delete
+  removes it, and Escape deselects it.
+
 ## Connect Claude Code
 
 On start, the server prints a `claude mcp add` command with a token. You can
@@ -26,8 +34,8 @@ name:
 claude mcp add --transport http redline http://localhost:4321/mcp --header "Authorization: Bearer <token>"
 ```
 
-Claude gets tools to read the deck and source tables, render a slide, lint,
-and propose edits. None of them change the deck: proposals wait in the
+Claude gets tools to read the deck (all of it or one slide) and source
+tables, render a slide, lint, and propose edits. None of them change the deck: proposals wait in the
 editor's Suggestions panel until a person accepts or rejects them. If someone
 changed a box after Claude read it, Claude's edit to that box is held as stale.
 

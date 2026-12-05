@@ -107,6 +107,16 @@ row or column, `refreshNumber` used to throw. It now treats the cell as empty.
 Links are only made from cells that exist, in the editor's Linked numbers
 menu.
 
+## Later: presence updates skip the deck work
+
+Every pointer move, yours or anyone else's, changes presence, and each
+presence change used to re-render the editor from scratch: reading the deck,
+linting it and rendering every thumbnail (about 10 ms on the deck above, so
+up to 60 times a second while someone moves the mouse). The editor now keeps
+that work until the document itself changes (`useDeck` counts document
+changes apart from presence changes). Checked in the editor: your own edits,
+and edits made in a second tab, still show up live.
+
 ## Left as they are
 
 - **Convergence fuzzing (and syncing versions).** Most of its time goes to Yjs

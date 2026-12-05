@@ -17,6 +17,7 @@ import {
   addProposal,
   rejectProposal,
 } from "../src/shared/proposals";
+import { createUndoManager } from "../src/shared/undo";
 import {
   deleteVersion,
   restoreVersion,
@@ -45,6 +46,7 @@ describe("every deck change is one Yjs transaction", () => {
   const toAccept = addProposal(doc, claude, "s", { kind: "addSlide" }).id;
   const toReject = addProposal(doc, claude, "s", { kind: "addSlide" }).id;
 
+  const undo = createUndoManager(doc);
   const changes: [string, () => unknown][] = [
     ["addSlide", () => (slideId = addSlide(doc))],
     ["addTable", () => (tableId = addTable(doc, "T", [["a"], ["10"]]))],
@@ -70,6 +72,8 @@ describe("every deck change is one Yjs transaction", () => {
     ["saveVersion", () => (versionId = saveVersion(doc, "v", "Jordan"))],
     ["restoreVersion", () => restoreVersion(doc, versionId, "Jordan")],
     ["deleteVersion", () => deleteVersion(doc, versionId)],
+    ["undo", () => undo.undo()],
+    ["redo", () => undo.redo()],
     ["deleteElement", () => deleteElement(doc, boxId)],
     ["deleteSlide", () => deleteSlide(doc, slideId)],
   ];

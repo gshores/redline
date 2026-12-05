@@ -24,6 +24,12 @@ button:hover {
   background: #f9fafb;
 }
 
+button:disabled {
+  color: #9ca3af;
+  background: #fff;
+  cursor: default;
+}
+
 button.danger {
   color: #b91c1c;
 }
