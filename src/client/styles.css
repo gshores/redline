@@ -247,47 +247,247 @@ input.me {
   color: var(--muted);
 }
 
+.icon {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+}
+
+.workspace {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The ribbon: labelled groups of controls, like PowerPoint's Home tab. */
+.ribbon {
+  display: flex;
+  flex-shrink: 0;
+  padding: 6px 8px 0;
+  overflow-x: auto;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.ribbon-group {
+  display: flex;
+  flex-direction: column;
+  padding: 0 10px;
+  border-right: 1px solid var(--line);
+}
+
+.ribbon-group:last-child {
+  border-right: none;
+}
+
+.ribbon-controls {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 64px;
+}
+
+.ribbon-label {
+  padding: 3px 0 6px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.ribbon-spacer {
+  flex: 1;
+}
+
+.ribbon .stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ribbon .line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ribbon .big {
+  flex-direction: column;
+  gap: 4px;
+  height: 62px;
+  min-width: 58px;
+  padding: 6px 6px 4px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 12px;
+  color: #374151;
+}
+
+.ribbon .big .icon {
+  width: 24px;
+  height: 24px;
+  color: var(--text);
+}
+
+.ribbon .small {
+  height: 28px;
+  min-width: 28px;
+  gap: 5px;
+  padding: 0 6px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 12px;
+}
+
+.ribbon .big:hover,
+.ribbon .small:hover:not(:disabled) {
+  background: #f3f4f6;
+  border-color: transparent;
+}
+
+.ribbon .small.on {
+  background: #e0e7ff;
+  color: #1d4ed8;
+}
+
+.ribbon button:disabled {
+  background: transparent;
+  border-color: transparent;
+}
+
+.ribbon .font-name {
+  width: 140px;
+  height: 28px;
+}
+
+.ribbon .font-size {
+  width: 58px;
+  height: 28px;
+  margin-left: 4px;
+}
+
+.ribbon select:disabled,
+.ribbon input:disabled {
+  color: var(--faint);
+  background: var(--subtle);
+}
+
+.text-color {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.text-color:hover {
+  background: #f3f4f6;
+}
+
+.text-color span {
+  padding: 0 2px;
+  font-weight: 700;
+  line-height: 1.1;
+  border-bottom: 3px solid;
+}
+
+.text-color input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.text-color:has(input:disabled) {
+  color: var(--faint);
+  cursor: default;
+}
+
 .editor {
   flex: 1;
   display: flex;
   min-height: 0;
 }
 
+/* Slide thumbnails down the left, on the same gray as the canvas. */
 .slides {
-  width: 184px;
+  width: 220px;
   flex-shrink: 0;
-  padding: 14px 14px 14px 10px;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  background: var(--panel);
+  background: var(--canvas);
   border-right: 1px solid var(--line);
+}
+
+.slides-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 16px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #374151;
+}
+
+.slide-list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 8px 18px 28px 8px;
+  overflow-y: auto;
 }
 
 .thumb {
   position: relative;
-  margin-left: 20px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  cursor: pointer;
+  flex-shrink: 0;
+  margin-left: 24px;
+  border-radius: 3px;
   background: #fff;
-  box-shadow: 0 1px 2px rgb(17 24 39 / 0.06);
-  transition:
-    border-color 0.12s,
-    box-shadow 0.12s;
+  box-shadow: 0 1px 3px rgb(17 24 39 / 0.14);
+  outline: 2px solid transparent;
+  outline-offset: 3px;
+  cursor: pointer;
+  transition: outline-color 0.12s;
 }
 
 .thumb:hover {
-  border-color: var(--faint);
+  outline-color: var(--line-strong);
 }
 
 .thumb.current {
-  border-color: var(--blue);
-  box-shadow: 0 0 0 2px var(--blue);
+  outline: 3px solid var(--blue);
 }
 
-.thumb svg {
+.thumb.drop-before::before,
+.thumb.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--blue);
+}
+
+.thumb.drop-before::before {
+  top: -11px;
+}
+
+.thumb.drop-after::after {
+  bottom: -11px;
+}
+
+.thumb-image svg {
   display: block;
   width: 100%;
   height: auto;
@@ -296,13 +496,13 @@ input.me {
 
 .thumb .number {
   position: absolute;
-  left: -20px;
+  left: -26px;
   top: 0;
-  width: 14px;
+  width: 18px;
   text-align: right;
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .thumb.current .number {
@@ -335,7 +535,7 @@ input.me {
 
 .thumb .flag {
   position: absolute;
-  right: 4px;
+  left: 4px;
   bottom: 4px;
   width: 16px;
   height: 16px;
@@ -349,49 +549,95 @@ input.me {
   box-shadow: 0 0 0 2px #fff;
 }
 
-.add-slide {
-  margin-left: 20px;
-  color: var(--muted);
-  border-style: dashed;
+button.slide-menu-button {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 26px;
+  height: 22px;
+  padding: 0;
+  background: rgb(255 255 255 / 0.92);
 }
 
-main {
+.menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 20;
+  width: 170px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow:
+    0 12px 32px rgb(17 24 39 / 0.14),
+    0 2px 6px rgb(17 24 39 / 0.06);
+}
+
+.menu button {
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  border: none;
+  background: transparent;
+}
+
+.menu button:hover:not(:disabled) {
+  background: #f3f4f6;
+}
+
+/* The slide, centered on gray with room around it. */
+.canvas-area {
   flex: 1;
   min-width: 0;
-  padding: 12px 24px 24px;
-  overflow: auto;
-}
-
-.toolbar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 16px;
-}
-
-.toolbar .divider {
-  width: 1px;
-  height: 20px;
-  margin: 0 4px;
-  background: var(--line-strong);
-}
-
-.toolbar .spacer {
-  flex: 1;
-}
-
-.toolbar .group-label {
-  margin-right: 2px;
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--faint);
+  flex-direction: column;
+  padding: 32px 40px;
+  overflow: hidden;
+  background: var(--canvas);
 }
 
 .stage {
+  flex: 1;
+  min-height: 0;
   width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.slide-frame {
+  flex-shrink: 0;
+}
+
+.status-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 18px;
+  height: 28px;
+  padding: 0 16px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+
+.status-spacer {
+  flex: 1;
+}
+
+.status-issues {
+  color: #b91c1c;
+}
+
+.status-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #374151;
 }
 
 .slide {
@@ -465,6 +711,8 @@ main {
 }
 
 .preview-note {
+  margin: 12px 0 0;
+  text-align: center;
   font-weight: 600;
 }
 
@@ -518,6 +766,100 @@ main {
 
 .panel input {
   min-width: 0;
+}
+
+.panel h4 {
+  margin: 14px 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.panel .wide {
+  grid-column: 1 / -1;
+}
+
+.panel .field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.color-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.color-row input[type="color"] {
+  width: 44px;
+}
+
+.panel .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.choice {
+  display: inline-flex;
+}
+
+.choice button {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+  border-radius: 0;
+  margin-left: -1px;
+}
+
+.choice button:first-child {
+  margin-left: 0;
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+
+.choice button:last-child {
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+
+.choice button:only-child {
+  border-radius: var(--radius);
+}
+
+.choice button.on {
+  position: relative;
+  background: #eff6ff;
+  border-color: var(--blue);
+  color: #1d4ed8;
+}
+
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+button.swatch {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+}
+
+button.swatch.on {
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 0 4px var(--blue);
+}
+
+.swatches input[type="color"] {
+  width: 38px;
+  height: 28px;
 }
 
 .panel input[type="number"] {

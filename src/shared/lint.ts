@@ -7,7 +7,7 @@ import {
   SLIDE_HEIGHT,
   SLIDE_WIDTH,
 } from "./deck";
-import { LINE_HEIGHT, TEXT_PADDING, wrapText } from "./render";
+import { layoutText, LINE_HEIGHT, TEXT_PADDING } from "./render";
 
 export interface LintIssue {
   kind: "number" | "layout";
@@ -63,7 +63,7 @@ export function lintDeck(deck: Deck): LintIssue[] {
           message: "Box goes past the edge of the slide.",
         });
       }
-      const lines = wrapText(el.text, el.w, el.fontSize).length;
+      const lines = layoutText(el).lines.length;
       if (
         el.text &&
         lines * el.fontSize * LINE_HEIGHT + 2 * TEXT_PADDING > el.h + 1

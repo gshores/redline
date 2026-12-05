@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createServer as createVite } from "vite";
 import { readDeck } from "../shared/deck";
 import { exportPptx } from "./export";
+import { createImages } from "./images";
 import { mcpRouter } from "./mcp";
 import { createSync, DECK_ID } from "./sync";
 import { addToken, readTokens } from "./tokens";
@@ -16,8 +17,10 @@ const origin = `http://localhost:${PORT}`;
 const app = express();
 const httpServer = createServer(app);
 const sync = createSync(DATA_DIR);
+const images = createImages(DATA_DIR);
 
 app.use(mcpRouter(() => readTokens(TOKENS_FILE), sync.decks));
+app.use(images.router);
 
 // Lets someone in the editor make a token for their own Claude.
 app.post("/api/tokens", express.json(), (req, res) => {
@@ -45,7 +48,7 @@ app.get("/api/decks/:deck/export.pptx", async (req, res) => {
       "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     )
     .attachment(`${deckId}.pptx`)
-    .send(await exportPptx(deck));
+    .send(await exportPptx(deck, images.read));
 });
 
 function mcpAddCommand(token: string) {

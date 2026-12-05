@@ -143,6 +143,53 @@ describe("MCP server on its own", () => {
     await client.close();
   });
 
+  it("lets agents suggest fonts, alignment, borders and corners, and nothing else", async () => {
+    const client = await connectAgent(mcp.url);
+    const { slides } = await callJson<ReadDeck>(client, "read_deck", {
+      deck: "styles",
+    });
+    const box = slides[1].boxes[0];
+    const changes = {
+      font: "Georgia",
+      bold: true,
+      italic: true,
+      align: "right",
+      valign: "bottom",
+      stroke: "#111827",
+      strokeWidth: 3,
+      radius: 12,
+    };
+    await callJson(client, "propose_update_box", {
+      deck: "styles",
+      summary: "Restyle",
+      boxId: box.id,
+      baseVersion: box.version,
+      changes,
+    });
+    const doc = decks.docs.get("styles") as Y.Doc;
+    const [proposal] = listProposals(doc);
+    expect(proposal.op).toMatchObject({ kind: "updateElement", changes });
+    // A picture's source isn't something an agent can set.
+    await callJson(client, "propose_update_box", {
+      deck: "styles",
+      summary: "Swap picture",
+      boxId: box.id,
+      baseVersion: box.version,
+      changes: { text: "x", src: "/api/images/evil.png" },
+    });
+    expect(JSON.stringify(listProposals(doc)[1].op)).not.toContain("evil");
+    await expect(
+      callJson(client, "propose_update_box", {
+        deck: "styles",
+        summary: "Bad",
+        boxId: box.id,
+        baseVersion: box.version,
+        changes: { align: "justify" },
+      }),
+    ).rejects.toThrow();
+    await client.close();
+  });
+
   it("keeps decks apart", async () => {
     const client = await connectAgent(mcp.url);
     await callJson(client, "propose_add_slide", {

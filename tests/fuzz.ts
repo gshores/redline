@@ -3,13 +3,16 @@ import * as Y from "yjs";
 import {
   addElement,
   addSlide,
+  addSlides,
   addTable,
   deleteElement,
   deleteSlide,
   duplicateElement,
   duplicateSlide,
+  moveElement,
   moveSlide,
   readDeck,
+  setBackground,
   setCell,
   slidesArray,
   tablesMap,
@@ -71,6 +74,18 @@ function randomOp(r: Rng, doc: Y.Doc) {
   else if (roll < 0.32) duplicateElement(doc, element);
   else if (roll < 0.325) duplicateSlide(doc, slide);
   else if (roll < 0.33) moveSlide(doc, slide, r.int(slideCount));
+  else if (roll < 0.34) moveElement(doc, element, r.int(6));
+  else if (roll < 0.345)
+    setBackground(doc, slide, r.pick(["#000000", "#fef3c7"]));
+  else if (roll < 0.347)
+    addSlides(
+      doc,
+      [
+        { background: "#eeeeee", elements: [] },
+        { background: "#ffffff", elements: [] },
+      ],
+      r.int(slideCount + 1),
+    );
   else if (roll < 0.75)
     updateElement(
       doc,
@@ -80,6 +95,8 @@ function randomOp(r: Rng, doc: Y.Doc) {
         { x: r.int(900), y: r.int(500) },
         { w: 20 + r.int(400), h: 20 + r.int(200) },
         { fill: r.pick(["#ff0000", "#00ff00", "none"]) },
+        { bold: r.chance(0.5), align: r.pick(["left", "right"] as const) },
+        { stroke: r.pick(["#000000", "none"]), radius: r.int(20) },
       ]),
     );
   else if (roll < 0.8 && (tables.length === 0 || r.chance(0.1)))

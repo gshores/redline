@@ -6,6 +6,7 @@ import {
   newId,
   readDeck,
   slidesArray,
+  slideWithDefaults,
   tablesMap,
 } from "./deck";
 
@@ -29,11 +30,31 @@ export function versionsMap(doc: Y.Doc): Y.Map<Version> {
   return doc.getMap<Version>("versions");
 }
 
+// Versions saved before a slide or box field existed read with its default,
+// as the deck does. Each saved version is filled in once, so it keeps one deck
+// object and its strings stay cached below.
+const filledIn = new WeakMap<Version, Version>();
+
+function withDefaults(version: Version): Version {
+  let found = filledIn.get(version);
+  if (!found) {
+    found = {
+      ...version,
+      deck: {
+        ...version.deck,
+        slides: version.deck.slides.map(slideWithDefaults),
+      },
+    };
+    filledIn.set(version, found);
+  }
+  return found;
+}
+
 // Newest first.
 export function listVersions(doc: Y.Doc): Version[] {
-  return [...versionsMap(doc).values()].sort(
-    (a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id),
-  );
+  return [...versionsMap(doc).values()]
+    .map(withDefaults)
+    .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
 }
 
 export function saveVersion(
@@ -74,15 +95,20 @@ export function restoreVersion(
 ): boolean {
   let restored = false;
   doc.transact(() => {
-    const version = versionsMap(doc).get(versionId);
-    if (!version) return;
+    const saved = versionsMap(doc).get(versionId);
+    if (!saved) return;
+    const version = withDefaults(saved);
     saveVersion(doc, `Before restoring "${version.name}"`, restoredBy, {
       auto: true,
     });
     const slides = slidesArray(doc);
     slides.delete(0, slides.length);
     for (const slide of version.deck.slides)
-      addSlide(doc, { id: slide.id, elements: slide.elements });
+      addSlide(doc, {
+        id: slide.id,
+        background: slide.background,
+        elements: slide.elements,
+      });
     const tables = tablesMap(doc);
     for (const id of [...tables.keys()]) tables.delete(id);
     for (const table of version.deck.tables)

@@ -6,7 +6,7 @@ import {
   type Slide,
   updateElement,
 } from "../shared/deck";
-import { FONT_FAMILY, renderSlideSvg, TEXT_PADDING } from "../shared/render";
+import { fontStack, renderSlideSvg, TEXT_PADDING } from "../shared/render";
 import type { Presence } from "./useDeck";
 
 interface Drag {
@@ -42,8 +42,18 @@ export function SlideCanvas(props: Props) {
   useLayoutEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
+    // The whole slide fits in the space, like PowerPoint's "fit to window".
     const observer = new ResizeObserver(() =>
-      setScale(Math.min(1.5, wrap.clientWidth / SLIDE_WIDTH)),
+      setScale(
+        Math.max(
+          0.1,
+          Math.min(
+            2,
+            wrap.clientWidth / SLIDE_WIDTH,
+            wrap.clientHeight / SLIDE_HEIGHT,
+          ),
+        ),
+      ),
     );
     observer.observe(wrap);
     return () => observer.disconnect();
@@ -95,7 +105,10 @@ export function SlideCanvas(props: Props) {
 
   return (
     <div className="stage" ref={wrapRef}>
-      <div style={{ height: SLIDE_HEIGHT * scale }}>
+      <div
+        className="slide-frame"
+        style={{ width: SLIDE_WIDTH * scale, height: SLIDE_HEIGHT * scale }}
+      >
         <div
           className="slide"
           style={{
@@ -118,7 +131,7 @@ export function SlideCanvas(props: Props) {
               className="hit"
               style={{ left: el.x, top: el.y, width: el.w, height: el.h }}
               onPointerDown={(e) => startDrag(e, el.id, "move")}
-              onDoubleClick={() => setEditingId(el.id)}
+              onDoubleClick={() => el.type !== "image" && setEditingId(el.id)}
             />
           ))}
           {peers
@@ -184,9 +197,11 @@ export function SlideCanvas(props: Props) {
                 width: editing.w,
                 height: editing.h,
                 fontSize: editing.fontSize,
-                fontFamily: FONT_FAMILY,
+                fontFamily: fontStack(editing.font),
+                fontWeight: editing.bold ? "bold" : "normal",
+                fontStyle: editing.italic ? "italic" : "normal",
                 padding: TEXT_PADDING,
-                textAlign: editing.type === "text" ? "left" : "center",
+                textAlign: editing.align,
               }}
               onPointerDown={(e) => e.stopPropagation()}
               onChange={(e) =>

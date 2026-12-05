@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type * as Y from "yjs";
 import {
   addElement,
   addSlide,
+  addSlides,
   deleteElement,
   deleteSlide,
   duplicateElement,
@@ -13,16 +14,20 @@ import {
   readDeck,
   updateElement,
 } from "../shared/deck";
+import { readPptx } from "../shared/importPptx";
 import { lintDeck } from "../shared/lint";
 import { listProposals } from "../shared/proposals";
 import { renderSlideSvg } from "../shared/render";
 import { createUndoManager } from "../shared/undo";
 import { listVersions } from "../shared/versions";
 import { ConnectClaude } from "./ConnectClaude";
-import { Inspector } from "./Inspector";
+import { addImage, uploadImage } from "./images";
+import { Icon } from "./Icon";
+import { Inspector, NAMES, SlideSettings } from "./Inspector";
 import { LintPanel } from "./LintPanel";
 import { previewSlide, slideOf, targetId } from "./preview";
 import { ReviewPanel } from "./ReviewPanel";
+import { Ribbon } from "./Ribbon";
 import { SlideCanvas } from "./SlideCanvas";
 import { TablesPanel } from "./TablesPanel";
 import { type Connection, type Person, useDeck } from "./useDeck";
@@ -79,13 +84,11 @@ export function App() {
             title="Your name"
           />
         </div>
-        <a className="button" href={`/api/decks/${deckId}/export.pptx`}>
-          Export .pptx
-        </a>
         <ConnectClaude me={me.name} />
       </header>
       {connection ? (
         <Editor
+          deckId={deckId}
           connection={connection}
           revision={revision}
           peers={peers}
@@ -99,11 +102,13 @@ export function App() {
 }
 
 function Editor({
+  deckId,
   connection,
   revision,
   peers,
   me,
 }: {
+  deckId: string;
   connection: Connection;
   revision: number;
   peers: ReturnType<typeof useDeck>["peers"];
@@ -165,6 +170,14 @@ function Editor({
         e.preventDefault();
         setSelectedId(duplicateElement(doc, box.id));
       }
+      if ((e.ctrlKey || e.metaKey) && key === "b") {
+        e.preventDefault();
+        updateElement(doc, box.id, { bold: !box.bold });
+      }
+      if ((e.ctrlKey || e.metaKey) && key === "i") {
+        e.preventDefault();
+        updateElement(doc, box.id, { italic: !box.italic });
+      }
       if (e.key === "Delete" || e.key === "Backspace") {
         deleteElement(doc, box.id);
         setSelectedId(null);
@@ -208,181 +221,360 @@ function Editor({
     setSelectedId(addElement(doc, slide.id, { type }));
   };
 
+  const imageInput = useRef<HTMLInputElement>(null);
+  const pptxInput = useRef<HTMLInputElement>(null);
+  const [importNote, setImportNote] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropAt, setDropAt] = useState<number | null>(null);
+
+  // The slide menu closes on any click outside it, or Escape.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const close = () => setMenuOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
+
+  const addPicture = async (file: File) => {
+    if (!slide) return;
+    const id = await addImage(doc, slide.id, file);
+    if (id) setSelectedId(id);
+    else setImportNote(`${file.name} isn't a PNG, JPEG, GIF or WebP picture.`);
+  };
+
+  const importDeck = async (file: File) => {
+    setImportNote(`Importing ${file.name}…`);
+    try {
+      const { slides, skipped } = await readPptx(
+        await file.arrayBuffer(),
+        (bytes) => uploadImage(new Blob([bytes as BlobPart])),
+      );
+      const ids = addSlides(doc, slides, slideIndex + 1);
+      if (ids[0]) setSlideId(ids[0]);
+      const left = Object.entries(skipped).map(
+        ([kind, n]) => `${n} ${kind}${n === 1 ? "" : "s"}`,
+      );
+      setImportNote(
+        `Added ${ids.length} slide${ids.length === 1 ? "" : "s"} from ${file.name}.` +
+          (left.length ? ` Left out: ${left.join(", ")}.` : ""),
+      );
+    } catch {
+      setImportNote(`Couldn't read ${file.name} as a PowerPoint file.`);
+    }
+  };
+
+  const openFiles = (files: FileList | File[]) => {
+    for (const file of files) {
+      if (/\.pptx$/i.test(file.name)) void importDeck(file);
+      else if (file.type.startsWith("image/")) void addPicture(file);
+    }
+  };
+
+  // Pasting a picture puts it on the slide.
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if ((e.target as HTMLElement).closest("input, textarea")) return;
+      const files = [...(e.clipboardData?.files ?? [])];
+      if (files.length === 0) return;
+      e.preventDefault();
+      openFiles(files);
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  });
+
+  const newSlide = () =>
+    setSlideId(addSlide(doc, { index: slide ? slideIndex + 1 : undefined }));
+  const duplicateCurrent = () =>
+    slide && setSlideId(duplicateSlide(doc, slide.id));
+  const deleteCurrent = () => {
+    if (!slide || deck.slides.length < 2) return;
+    deleteSlide(doc, slide.id);
+    setSlideId(
+      deck.slides[slideIndex + 1]?.id ??
+        deck.slides[slideIndex - 1]?.id ??
+        null,
+    );
+  };
+
   return (
-    <div className="editor">
-      <aside className="slides">
-        {deck.slides.map((s, i) => {
-          const waiting = pending.filter((p) => slideOf(deck, p.op) === s.id);
-          const flagged = issues.filter((issue) => issue.slideId === s.id);
-          return (
-            <div
-              key={s.id}
-              className={`thumb${s.id === slide?.id ? " current" : ""}`}
-              onClick={() => setSlideId(s.id)}
-            >
-              <span className="number">{i + 1}</span>
-              <div dangerouslySetInnerHTML={{ __html: thumbnails[i] }} />
-              {flagged.length > 0 && (
-                <span
-                  className="flag"
-                  title={flagged.map((x) => x.message).join("\n")}
+    <div className="workspace">
+      <Ribbon
+        doc={doc}
+        slide={slide}
+        slideIndex={slideIndex}
+        slideCount={deck.slides.length}
+        selected={selected}
+        undo={undo}
+        exportHref={`/api/decks/${deckId}/export.pptx`}
+        onAdd={add}
+        onPickImage={() => imageInput.current?.click()}
+        onPickPptx={() => pptxInput.current?.click()}
+        onNewSlide={newSlide}
+        onDuplicateSlide={duplicateCurrent}
+        onDeleteSlide={deleteCurrent}
+      />
+      <input
+        ref={imageInput}
+        type="file"
+        accept="image/png,image/jpeg,image/gif,image/webp"
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void addPicture(file);
+        }}
+      />
+      <input
+        ref={pptxInput}
+        type="file"
+        accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void importDeck(file);
+        }}
+      />
+      <div className="editor">
+        <aside className="slides" aria-label="Slides">
+          <div className="slides-head">
+            <span>Slides</span>
+            <span className="count">{deck.slides.length}</span>
+          </div>
+          <div className="slide-list">
+            {deck.slides.map((s, i) => {
+              const waiting = pending.filter(
+                (p) => slideOf(deck, p.op) === s.id,
+              );
+              const flagged = issues.filter((issue) => issue.slideId === s.id);
+              const current = s.id === slide?.id;
+              return (
+                <div
+                  key={s.id}
+                  className={`thumb${current ? " current" : ""}${dropAt === i ? " drop-before" : ""}${dropAt === i + 1 && i === deck.slides.length - 1 ? " drop-after" : ""}`}
+                  onClick={() => setSlideId(s.id)}
+                  draggable
+                  onDragStart={(e) => {
+                    setDragId(s.id);
+                    e.dataTransfer.effectAllowed = "move";
+                  }}
+                  onDragOver={(e) => {
+                    if (!dragId) return;
+                    e.preventDefault();
+                    const box = e.currentTarget.getBoundingClientRect();
+                    setDropAt(e.clientY < box.top + box.height / 2 ? i : i + 1);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (dragId && dropAt !== null) {
+                      const from = deck.slides.findIndex(
+                        (x) => x.id === dragId,
+                      );
+                      moveSlide(
+                        doc,
+                        dragId,
+                        dropAt > from ? dropAt - 1 : dropAt,
+                      );
+                      setSlideId(dragId);
+                    }
+                    setDragId(null);
+                    setDropAt(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragId(null);
+                    setDropAt(null);
+                  }}
                 >
-                  !
-                </span>
-              )}
-              {waiting.length > 0 && (
-                <span
-                  className="badge"
-                  style={{ background: waiting[0].agent.color }}
-                  title="Suggestions waiting"
-                >
-                  {waiting.length}
-                </span>
-              )}
-              {peers
-                .filter((p) => p.slideId === s.id)
-                .map((p) => (
-                  <span
-                    key={p.clientId}
-                    className="here"
-                    style={{ background: p.user?.color }}
-                    title={p.user?.name}
+                  <span className="number">{i + 1}</span>
+                  <div
+                    className="thumb-image"
+                    dangerouslySetInnerHTML={{ __html: thumbnails[i] }}
                   />
-                ))}
-            </div>
-          );
-        })}
-        <button
-          className="add-slide"
-          onClick={() =>
-            setSlideId(
-              addSlide(doc, {
-                index: slide ? slideIndex + 1 : undefined,
-              }),
-            )
-          }
+                  {flagged.length > 0 && (
+                    <span
+                      className="flag"
+                      title={flagged.map((x) => x.message).join("\n")}
+                    >
+                      !
+                    </span>
+                  )}
+                  {waiting.length > 0 && (
+                    <span
+                      className="badge"
+                      style={{ background: waiting[0].agent.color }}
+                      title="Suggestions waiting"
+                    >
+                      {waiting.length}
+                    </span>
+                  )}
+                  {peers
+                    .filter((p) => p.slideId === s.id)
+                    .map((p) => (
+                      <span
+                        key={p.clientId}
+                        className="here"
+                        style={{ background: p.user?.color }}
+                        title={p.user?.name}
+                      />
+                    ))}
+                  {current && (
+                    <button
+                      className="slide-menu-button"
+                      title="Slide actions"
+                      aria-label="Slide actions"
+                      aria-expanded={menuOpen}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMenuOpen(!menuOpen);
+                      }}
+                    >
+                      <Icon name="more" />
+                    </button>
+                  )}
+                  {current && menuOpen && (
+                    <div
+                      className="menu"
+                      role="menu"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMenuOpen(false);
+                      }}
+                    >
+                      <button
+                        role="menuitem"
+                        disabled={i === 0}
+                        onClick={() => {
+                          moveSlide(doc, s.id, i - 1);
+                          setSlideId(s.id);
+                        }}
+                      >
+                        <Icon name="up" /> Move up
+                      </button>
+                      <button
+                        role="menuitem"
+                        disabled={i === deck.slides.length - 1}
+                        onClick={() => {
+                          moveSlide(doc, s.id, i + 1);
+                          setSlideId(s.id);
+                        }}
+                      >
+                        <Icon name="down" /> Move down
+                      </button>
+                      <button role="menuitem" onClick={duplicateCurrent}>
+                        <Icon name="copy" /> Duplicate
+                      </button>
+                      <button
+                        role="menuitem"
+                        className="danger"
+                        disabled={deck.slides.length === 1}
+                        onClick={deleteCurrent}
+                      >
+                        <Icon name="trash" /> Delete
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </aside>
+
+        <main
+          className="canvas-area"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            openFiles(e.dataTransfer.files);
+          }}
         >
-          + Slide
-        </button>
-      </aside>
-
-      <main>
-        <div className="toolbar">
-          <button onClick={() => add("text")}>Text</button>
-          <button onClick={() => add("rect")}>Rectangle</button>
-          <button onClick={() => add("ellipse")}>Ellipse</button>
-          <span className="divider" />
-          <button
-            onClick={() => undo?.undo()}
-            disabled={!undo?.canUndo()}
-            title="Undo your last change (Ctrl+Z)"
-          >
-            Undo
-          </button>
-          <button
-            onClick={() => undo?.redo()}
-            disabled={!undo?.canRedo()}
-            title="Redo (Ctrl+Shift+Z)"
-          >
-            Redo
-          </button>
-          <span className="spacer" />
-          {slide && (
-            <>
-              <span className="group-label">Slide</span>
-              <button
-                onClick={() => {
-                  moveSlide(doc, slide.id, slideIndex - 1);
-                  setSlideId(slide.id);
-                }}
-                disabled={slideIndex === 0}
-                title="Move this slide up"
-              >
-                Move up
-              </button>
-              <button
-                onClick={() => {
-                  moveSlide(doc, slide.id, slideIndex + 1);
-                  setSlideId(slide.id);
-                }}
-                disabled={slideIndex === deck.slides.length - 1}
-                title="Move this slide down"
-              >
-                Move down
-              </button>
-              <button
-                onClick={() => setSlideId(duplicateSlide(doc, slide.id))}
-                title="Duplicate this slide"
-              >
-                Duplicate
-              </button>
-            </>
+          {slide ? (
+            <SlideCanvas
+              doc={doc}
+              slide={slide}
+              preview={preview}
+              highlights={previewing ? previewHighlights : highlights}
+              peers={peers}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              onPointer={(point) =>
+                provider.setAwarenessField("pointer", point)
+              }
+            />
+          ) : (
+            <p className="hint">This deck has no slides yet.</p>
           )}
-          {slide && deck.slides.length > 1 && (
-            <button
-              className="danger"
-              onClick={() => {
-                deleteSlide(doc, slide.id);
-                setSlideId(null);
-              }}
-              title="Delete this slide"
+          {previewing && (
+            <p
+              className="preview-note"
+              style={{ color: previewing.agent.color }}
             >
-              Delete
-            </button>
+              Previewing {previewing.agent.name}'s suggestion
+            </p>
           )}
-        </div>
-        {slide ? (
-          <SlideCanvas
-            doc={doc}
-            slide={slide}
-            preview={preview}
-            highlights={previewing ? previewHighlights : highlights}
-            peers={peers}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
-            onPointer={(point) => provider.setAwarenessField("pointer", point)}
-          />
-        ) : (
-          <p className="hint">This deck has no slides yet.</p>
-        )}
-        {previewing && (
-          <p className="preview-note" style={{ color: previewing.agent.color }}>
-            Previewing {previewing.agent.name}'s suggestion
-          </p>
-        )}
-      </main>
+        </main>
 
-      <aside className="side">
-        {selected && (
-          <Inspector
+        <aside className="side">
+          {selected ? (
+            <Inspector
+              doc={doc}
+              el={selected}
+              tables={deck.tables}
+              onSelect={setSelectedId}
+            />
+          ) : (
+            slide && <SlideSettings doc={doc} slide={slide} />
+          )}
+          <ReviewPanel
             doc={doc}
-            el={selected}
-            tables={deck.tables}
-            onSelect={setSelectedId}
+            deck={deck}
+            proposals={proposals}
+            me={me.name}
+            onPreview={(p) => setPreviewId(p?.id ?? null)}
+            onShow={(p) => {
+              const id = slideOf(deck, p.op);
+              if (id) setSlideId(id);
+            }}
           />
+          <LintPanel
+            doc={doc}
+            issues={issues}
+            onShow={(issue) => {
+              setSlideId(issue.slideId);
+              setSelectedId(issue.elementId);
+            }}
+          />
+          <TablesPanel doc={doc} tables={deck.tables} />
+          <VersionsPanel
+            doc={doc}
+            deck={deck}
+            versions={versions}
+            me={me.name}
+          />
+        </aside>
+      </div>
+      <footer className="status-bar">
+        <span>
+          {slide
+            ? `Slide ${slideIndex + 1} of ${deck.slides.length}`
+            : "No slides"}
+        </span>
+        {selected && <span>{NAMES[selected.type]} selected</span>}
+        {issues.length > 0 && (
+          <span className="status-issues">
+            {issues.length} check{issues.length === 1 ? "" : "s"} to look at
+          </span>
         )}
-        <ReviewPanel
-          doc={doc}
-          deck={deck}
-          proposals={proposals}
-          me={me.name}
-          onPreview={(p) => setPreviewId(p?.id ?? null)}
-          onShow={(p) => {
-            const id = slideOf(deck, p.op);
-            if (id) setSlideId(id);
-          }}
-        />
-        <LintPanel
-          doc={doc}
-          issues={issues}
-          onShow={(issue) => {
-            setSlideId(issue.slideId);
-            setSelectedId(issue.elementId);
-          }}
-        />
-        <TablesPanel doc={doc} tables={deck.tables} />
-        <VersionsPanel doc={doc} deck={deck} versions={versions} me={me.name} />
-      </aside>
+        {importNote && <span className="status-note">{importNote}</span>}
+        <span className="status-spacer" />
+        <span>Double-click a box to edit its text</span>
+      </footer>
     </div>
   );
 }

@@ -47,6 +47,30 @@ const boxFields = {
     .optional()
     .describe('Text color, hex like "#1f2937".'),
   fontSize: z.number().positive().optional(),
+  font: z
+    .string()
+    .min(1)
+    .max(60)
+    .optional()
+    .describe('Font name, like "Arial" or "Georgia".'),
+  bold: z.boolean().optional(),
+  italic: z.boolean().optional(),
+  align: z.enum(["left", "center", "right"]).optional(),
+  valign: z
+    .enum(["top", "middle", "bottom"])
+    .optional()
+    .describe("Where the text sits in the box, top to bottom."),
+  stroke: z
+    .string()
+    .regex(/^(#[0-9a-fA-F]{6}|none)$/)
+    .optional()
+    .describe('Border color, hex like "#111827", or "none".'),
+  strokeWidth: z.number().min(0).optional().describe("Border width in px."),
+  radius: z
+    .number()
+    .min(0)
+    .optional()
+    .describe("Corner radius in px, for rectangles."),
 };
 
 function json(value: unknown) {
@@ -181,7 +205,7 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     "propose_update_box",
     {
       description:
-        "Propose changing a box's text, position, size or colors. A person must accept it before it reaches the deck.",
+        "Propose changing a box's text, position, size, colors, font, alignment, border or corners. A person must accept it before it reaches the deck.",
       inputSchema: {
         deck: deckId,
         summary: summaryField,

@@ -3,7 +3,9 @@ import * as Y from "yjs";
 export const SLIDE_WIDTH = 960;
 export const SLIDE_HEIGHT = 540;
 
-export type ElementType = "text" | "rect" | "ellipse";
+export type ElementType = "text" | "rect" | "ellipse" | "image";
+export type Align = "left" | "center" | "right";
+export type VAlign = "top" | "middle" | "bottom";
 
 export type NumberFormat =
   "plain" | "number" | "currency" | "millions" | "percent";
@@ -30,6 +32,18 @@ export interface SlideElement {
   fill: string;
   color: string;
   fontSize: number;
+  font: string;
+  bold: boolean;
+  italic: boolean;
+  align: Align;
+  valign: VAlign;
+  // "none" or a hex color.
+  stroke: string;
+  strokeWidth: number;
+  // Corner radius of a rectangle, in px.
+  radius: number;
+  // For images: where the picture is, as /api/images/<name>.
+  src: string;
   links: NumberLink[];
 }
 
@@ -37,8 +51,11 @@ export type ElementFields = Omit<SlideElement, "id">;
 
 export interface Slide {
   id: string;
+  background: string;
   elements: SlideElement[];
 }
+
+export const DEFAULT_BACKGROUND = "#ffffff";
 
 export interface SourceTable {
   id: string;
@@ -64,6 +81,15 @@ const ELEMENT_KEYS: (keyof ElementFields)[] = [
   "fill",
   "color",
   "fontSize",
+  "font",
+  "bold",
+  "italic",
+  "align",
+  "valign",
+  "stroke",
+  "strokeWidth",
+  "radius",
+  "src",
   "links",
 ];
 
@@ -80,10 +106,44 @@ export function defaultElement(type: ElementType): ElementFields {
     w: shape ? 200 : 360,
     h: shape ? 140 : 60,
     text: shape ? "" : "Text",
-    fill: shape ? "#4f7cff" : "none",
+    fill: type === "rect" || type === "ellipse" ? "#4f7cff" : "none",
     color: shape ? "#ffffff" : "#1f2937",
     fontSize: 24,
+    font: "Arial",
+    bold: false,
+    italic: false,
+    align: shape ? "center" : "left",
+    valign: shape ? "middle" : "top",
+    stroke: "none",
+    strokeWidth: 2,
+    radius: 0,
+    src: "",
     links: [],
+  };
+}
+
+const DEFAULTS = {
+  text: defaultElement("text"),
+  rect: defaultElement("rect"),
+  ellipse: defaultElement("ellipse"),
+  image: defaultElement("image"),
+};
+
+// Boxes made before a field existed don't have it, in the document or in
+// saved versions. They read as if they had the default.
+export function withDefaults(el: Partial<SlideElement>): SlideElement {
+  const defaults = DEFAULTS[el.type ?? "rect"] ?? DEFAULTS.rect;
+  const json: Record<string, unknown> = { id: el.id };
+  for (const key of ELEMENT_KEYS) json[key] = el[key] ?? defaults[key];
+  json.links = el.links ?? [];
+  return json as unknown as SlideElement;
+}
+
+export function slideWithDefaults(slide: Partial<Slide>): Slide {
+  return {
+    id: slide.id ?? "",
+    background: slide.background ?? DEFAULT_BACKGROUND,
+    elements: (slide.elements ?? []).map(withDefaults),
   };
 }
 
@@ -104,8 +164,7 @@ function elementsOf(slide: Y.Map<unknown>): Y.Array<Y.Map<unknown>> {
 function elementToJSON(el: Y.Map<unknown>): SlideElement {
   const json: Record<string, unknown> = { id: el.get("id") };
   for (const key of ELEMENT_KEYS) json[key] = el.get(key);
-  json.links ??= [];
-  return json as unknown as SlideElement;
+  return withDefaults(json as Partial<SlideElement>);
 }
 
 function tableToJSON(table: Y.Map<unknown>): SourceTable {
@@ -131,6 +190,8 @@ export function readDeck(doc: Y.Doc): Deck {
   return {
     slides: slidesArray(doc).map((slide) => ({
       id: slide.get("id") as string,
+      background:
+        (slide.get("background") as string | undefined) ?? DEFAULT_BACKGROUND,
       elements: elementsOf(slide).map(elementToJSON),
     })),
     tables: [...tablesMap(doc).values()]
@@ -175,13 +236,19 @@ export function elementVersion(el: SlideElement): string {
 
 export function addSlide(
   doc: Y.Doc,
-  options: { id?: string; index?: number; elements?: SlideElement[] } = {},
+  options: {
+    id?: string;
+    index?: number;
+    background?: string;
+    elements?: SlideElement[];
+  } = {},
 ): string {
   const id = options.id ?? newId();
   doc.transact(() => {
     const slides = slidesArray(doc);
     const slide = new Y.Map<unknown>();
     slide.set("id", id);
+    if (options.background) slide.set("background", options.background);
     const elements = new Y.Array<Y.Map<unknown>>();
     elements.push((options.elements ?? []).map(elementToYMap));
     slide.set("elements", elements);
@@ -189,6 +256,35 @@ export function addSlide(
     slides.insert(Math.max(0, index), [slide]);
   });
   return id;
+}
+
+// Adds several slides as one change, so one undo takes them all away.
+export function addSlides(
+  doc: Y.Doc,
+  slides: Omit<Slide, "id">[],
+  index = slidesArray(doc).length,
+): string[] {
+  const ids: string[] = [];
+  doc.transact(() => {
+    slides.forEach((slide, i) =>
+      ids.push(
+        addSlide(doc, {
+          index: index + i,
+          background: slide.background,
+          elements: slide.elements,
+        }),
+      ),
+    );
+  });
+  return ids;
+}
+
+export function setBackground(
+  doc: Y.Doc,
+  slideId: string,
+  color: string,
+): void {
+  doc.transact(() => findSlide(doc, slideId)?.slide.set("background", color));
 }
 
 export function deleteSlide(doc: Y.Doc, slideId: string): void {
@@ -206,6 +302,7 @@ export function duplicateSlide(doc: Y.Doc, slideId: string): string | null {
     if (!found) return;
     id = addSlide(doc, {
       index: found.index + 1,
+      background: found.slide.get("background") as string | undefined,
       elements: elementsOf(found.slide).map((el) =>
         copyElement(elementToJSON(el), newId()),
       ),
@@ -229,8 +326,9 @@ export function moveSlide(
     const index = Math.max(0, Math.min(toIndex, slides.length - 1));
     if (index === found.index) return;
     const elements = elementsOf(found.slide).map(elementToJSON);
+    const background = found.slide.get("background") as string | undefined;
     slides.delete(found.index, 1);
-    addSlide(doc, { id: slideId, index, elements });
+    addSlide(doc, { id: slideId, index, background, elements });
     moved = true;
   });
   return moved;
@@ -295,6 +393,28 @@ export function duplicateElement(doc: Y.Doc, elementId: string): string | null {
     ]);
   });
   return id;
+}
+
+// Moves a box in front of or behind others on its slide; the last box is on
+// top. Like moveSlide, it removes the box and puts in a copy with the same id.
+export function moveElement(
+  doc: Y.Doc,
+  elementId: string,
+  toIndex: number,
+): boolean {
+  let moved = false;
+  doc.transact(() => {
+    const found = findElement(doc, elementId);
+    if (!found) return;
+    const elements = elementsOf(found.slide);
+    const index = Math.max(0, Math.min(toIndex, elements.length - 1));
+    if (index === found.index) return;
+    const el = elementToJSON(found.element);
+    elements.delete(found.index, 1);
+    elements.insert(index, [elementToYMap(el)]);
+    moved = true;
+  });
+  return moved;
 }
 
 export function deleteElement(doc: Y.Doc, elementId: string): void {
