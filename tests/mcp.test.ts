@@ -16,6 +16,7 @@ interface Box {
   version: string;
 }
 interface ReadDeck {
+  slideCount: number;
   slides: { number: number; id: string; boxes: Box[] }[];
 }
 
@@ -68,6 +69,21 @@ describe("MCP server on its own", () => {
     expect(svg).toContain("$4.6M revenue");
 
     expect(await callJson(client, "lint_deck")).toEqual([]);
+    await client.close();
+  });
+
+  it("reads one slide on its own", async () => {
+    const client = await connectAgent(mcp.url);
+    const all = await callJson<ReadDeck>(client, "read_deck");
+    const one = await callJson<ReadDeck>(client, "read_deck", { slide: 2 });
+    expect(one).toEqual({ slideCount: 3, slides: [all.slides[1]] });
+
+    const missing = await client.callTool({
+      name: "read_deck",
+      arguments: { slide: 9 },
+    });
+    expect(missing.isError).toBe(true);
+    expect(JSON.stringify(missing.content)).toContain("no slide 9");
     await client.close();
   });
 

@@ -78,22 +78,37 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     "read_deck",
     {
       description:
-        "Read every slide and box in a deck. Each box has a `version`; pass it as `baseVersion` when you propose changing or deleting that box, so edits to a box someone changed since are held instead of overwriting them. Slides are 960x540 px.",
-      inputSchema: { deck: deckId },
+        "Read every slide and box in a deck, or just one slide. Each box has a `version`; pass it as `baseVersion` when you propose changing or deleting that box, so edits to a box someone changed since are held instead of overwriting them. Slides are 960x540 px.",
+      inputSchema: {
+        deck: deckId,
+        slide: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe(
+            "Read only this slide (numbered from 1). Leave out for all.",
+          ),
+      },
       annotations: { readOnlyHint: true },
     },
-    ({ deck }) =>
+    ({ deck, slide }) =>
       decks.withDeck(deck, (doc) => {
         const { slides } = readDeck(doc);
+        if (slide !== undefined && !slides[slide - 1])
+          return error(`There is no slide ${slide}.`);
         return json({
-          slides: slides.map((slide, i) => ({
-            number: i + 1,
-            id: slide.id,
-            boxes: slide.elements.map((el) => ({
-              ...el,
-              version: elementVersion(el),
-            })),
-          })),
+          slideCount: slides.length,
+          slides: slides
+            .map((s, i) => ({
+              number: i + 1,
+              id: s.id,
+              boxes: s.elements.map((el) => ({
+                ...el,
+                version: elementVersion(el),
+              })),
+            }))
+            .filter((s) => slide === undefined || s.number === slide),
         });
       }),
   );
