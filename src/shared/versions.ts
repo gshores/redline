@@ -107,6 +107,7 @@ export function restoreVersion(
       addSlide(doc, {
         id: slide.id,
         background: slide.background,
+        notes: slide.notes,
         elements: slide.elements,
       });
     const tables = tablesMap(doc);

@@ -21,19 +21,33 @@ deck). Decks and tokens are saved in `data/`.
 The editor is laid out like PowerPoint: a ribbon along the top, slides down
 the left, the slide in the middle, and the format panel on the right.
 
-- The ribbon has **Slides** (new, duplicate, delete), **Insert** (text box,
-  rectangle, ellipse, picture), **Font** (font, size, bold, italic, color),
-  **Paragraph** (left, center, right; top, middle, bottom), **Arrange**
-  (front, back, forward, backward, center on the slide) and **PowerPoint**
-  (import and export).
-- Select a box to set its position and size, fill, border, rounded corners
-  and linked numbers in the format panel. With nothing selected, it sets the
+- The ribbon has **Slides** (new slide from a layout, duplicate, delete),
+  **Insert** (text box, a gallery of shapes, lines and arrows, picture),
+  **Font** (font, size, bigger, smaller, bold, italic, underline,
+  strikethrough, color), **Paragraph** (bullets, numbering, list level, line
+  spacing, left, center, right; top, middle, bottom), **Arrange** (front,
+  back, forward, backward, center on the slide, rotate, flip), **Slide Show**
+  and **PowerPoint** (import and export).
+- **New slide** offers PowerPoint's layouts: title slide, title and content,
+  section header, two content, title only and blank. Their empty text boxes
+  show as dashed outlines in the editor; double-click one to type.
+- In a bulleted or numbered box, each line is a paragraph. Tab and
+  Shift+Tab, while typing, move a paragraph a level in or out.
+- Select a box to set its position, size and rotation, fill, transparency,
+  border, rounded corners and linked numbers in the format panel. Drag the
+  circle above a box to rotate it (Shift snaps to 15°), and drag either end
+  of a line or arrow to move it. With nothing selected, the panel sets the
   slide's background.
+- Speaker notes go in the box under the slide.
+- **Present**, or F5, shows the deck full screen from the first slide, and
+  Shift+F5 from this one. Arrow keys, Space or a click move on; Escape
+  stops.
 - **Undo** and **Redo**, or Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y), take back and
   redo your own changes: edits, accepts and rejects. Other people's edits are
   never undone, and saved versions stay saved.
-- Arrow keys move the selected box by 1 px, or 10 px with Shift. Ctrl+B and
-  Ctrl+I set bold and italic, Ctrl+D duplicates the box, Delete removes it,
+- Arrow keys move the selected box by 1 px, or 10 px with Shift. Ctrl+B,
+  Ctrl+I and Ctrl+U set bold, italic and underline, Ctrl+] and Ctrl+[ make
+  the text bigger and smaller, Ctrl+D duplicates the box, Delete removes it,
   and Escape deselects it.
 - Drag slides in the slide list to reorder them, or use the **⋯** menu on the
   current slide.
@@ -50,9 +64,10 @@ picture a box shows.
 Click **Import** or drop a .pptx file on the slide. Its slides are added after
 the current one in a single step, so one Undo takes them all back. Redline
 reads text boxes, placeholders with the look they inherit from the layout and
-master, shapes, groups, pictures, theme colors, bullets and backgrounds, and
-scales the slides to fit. It leaves out lines, tables and charts and says how
-many it skipped.
+master, bullets and numbering with their levels, shapes, lines and arrows,
+groups, pictures, rotation, flips, transparency, theme colors, backgrounds
+and speaker notes, and scales the slides to fit. It leaves out tables and
+charts and says how many it skipped.
 
 ## Connect Claude Code
 
@@ -87,8 +102,10 @@ versions.
 
 ## Export
 
-**Export** downloads the deck as a PowerPoint file, with fonts, bold and
-italic, alignment, borders, rounded corners, pictures and backgrounds.
+**Export** downloads the deck as a PowerPoint file, with fonts and text
+styles, PowerPoint's own bullets and numbering, alignment and spacing,
+shapes, lines and arrows, borders, rounded corners, rotation, flips,
+transparency, pictures, backgrounds and speaker notes.
 
 ## Known limits
 
@@ -106,11 +123,16 @@ italic, alignment, borders, rounded corners, pictures and backgrounds.
   an edit someone makes to that slide while the move is on its way to them is
   lost, and if two people move the same slide at the same moment it shows up
   twice (delete one).
-- **Imports are close, not exact.** Each box keeps one font, size and color
-  (the one most of its text uses), so mixed styles within a box are lost.
-  Lines, tables and charts are skipped, and other fonts are drawn with
-  their nearest web font, so lines may wrap a little differently. The
-  linter may flag imported text that overflows its box.
+- **One look per box.** A box has one font, size, color and list style for
+  all its text. Imports take the one most of the text uses, so mixed styles
+  within a box (a bold word, a heading line above bullets) are lost.
+- **Imports are close, not exact.** Tables and charts are skipped, curved
+  and elbow connectors come in as straight lines, and fonts a browser
+  doesn't have are drawn with a fallback, so lines may wrap a little
+  differently. The linter may flag imported text that overflows its box.
+- **Exported line breaks are fixed.** The export breaks lines where Redline
+  does, so it matches the editor; a line PowerPoint wraps comes back as two
+  lines if the file is imported again.
 - Agents (and export) can only reach decks that already exist. A new deck is
   made by opening a new `?deck=` in the editor.
 

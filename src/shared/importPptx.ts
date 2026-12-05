@@ -3,6 +3,7 @@ import {
   type Align,
   DEFAULT_BACKGROUND,
   type ElementType,
+  type ListStyle,
   newId,
   SLIDE_HEIGHT,
   SLIDE_WIDTH,
@@ -17,6 +18,7 @@ const PT_PER_PX = 0.75;
 
 export interface ImportedSlide {
   background: string;
+  notes: string;
   elements: SlideElement[];
 }
 
@@ -63,6 +65,12 @@ interface Box {
   y: number;
   w: number;
   h: number;
+}
+
+interface Placement extends Box {
+  rotation: number;
+  flipH: boolean;
+  flipV: boolean;
 }
 
 // Turns a box in a group's own coordinates into slide coordinates, in EMU.
@@ -195,6 +203,15 @@ function colorIn(node: XmlNode | undefined, ctx: Context): string | null {
   return `#${toHex(rgb)}`;
 }
 
+// How solid a solid fill is, from 0 to 1.
+function opacityIn(props: XmlNode | undefined): number {
+  const color = child(props, "a:solidFill")?.children[0];
+  const alpha = child(color, "a:alpha")?.attrs.val;
+  return alpha === undefined
+    ? 1
+    : Math.max(0, Math.min(1, Number(alpha) / 100000));
+}
+
 // "none", a color, or undefined when these properties don't say.
 function fillIn(props: XmlNode | undefined, ctx: Context): string | undefined {
   if (!props) return undefined;
@@ -263,29 +280,48 @@ function shapeProps(shape: XmlNode) {
   return shape.children.find((c) => c.name === "p:spPr");
 }
 
-function boxOf(chain: XmlNode[]): Box | undefined {
+function boxOf(chain: XmlNode[]): Placement | undefined {
   for (const shape of chain) {
     const xfrm = child(shapeProps(shape), "a:xfrm");
     const off = child(xfrm, "a:off");
     const ext = child(xfrm, "a:ext");
-    if (off && ext)
+    if (off && xfrm && ext)
       return {
         x: Number(off.attrs.x),
         y: Number(off.attrs.y),
         w: Number(ext.attrs.cx),
         h: Number(ext.attrs.cy),
+        // In 60,000ths of a degree.
+        rotation: Math.round(Number(xfrm.attrs.rot ?? 0) / 60000) % 360,
+        flipH: xfrm.attrs.flipH === "1",
+        flipV: xfrm.attrs.flipV === "1",
       };
   }
   return undefined;
 }
 
-function toPx(box: Box, ctx: Context) {
+// A box in slide px. Lines can be flat, so they may have no width or height.
+function toPx(box: Box, ctx: Context, least = 1) {
   const px = (emu: number) => (emu / EMU_PER_PX) * ctx.scale;
   return {
     x: Math.round(px(box.x) + ctx.offsetX),
     y: Math.round(px(box.y) + ctx.offsetY),
-    w: Math.max(1, Math.round(px(box.w))),
-    h: Math.max(1, Math.round(px(box.h))),
+    w: Math.max(least, Math.round(px(box.w))),
+    h: Math.max(least, Math.round(px(box.h))),
+  };
+}
+
+function place(
+  placement: Placement,
+  transform: Transform,
+  ctx: Context,
+  least = 1,
+) {
+  return {
+    ...toPx(transform(placement), ctx, least),
+    rotation: placement.rotation,
+    flipH: placement.flipH,
+    flipV: placement.flipV,
   };
 }
 
@@ -337,9 +373,11 @@ function textOf(chain: XmlNode[], ctx: Context) {
   const lines: string[] = [];
   // Each look, as JSON, with how many characters have it.
   const looks = new Map<string, number>();
+  const lists = { none: 0, bullet: 0, number: 0 };
   for (const paragraph of children(body, "a:p")) {
     const pPr = child(paragraph, "a:pPr");
-    const level = `a:lvl${Number(pPr?.attrs.lvl ?? 0) + 1}pPr`;
+    const depth = Math.min(8, Number(pPr?.attrs.lvl ?? 0) || 0);
+    const level = `a:lvl${depth + 1}pPr`;
     const styles = [
       ...chain.map((s) => child(s, "p:txBody", "a:lstStyle", level)),
       child(ctx.textStyles, styleName, level),
@@ -362,16 +400,16 @@ function textOf(chain: XmlNode[], ctx: Context) {
       )
       .join("");
     const text = prop("cap") === "all" ? raw.toUpperCase() : raw;
-    let bullet = false;
+    let list: ListStyle = "none";
     for (const style of [pPr, ...styles]) {
       if (child(style, "a:buNone")) break;
-      if (child(style, "a:buChar") || child(style, "a:buAutoNum")) {
-        bullet = true;
-        break;
-      }
+      if (child(style, "a:buChar")) list = "bullet";
+      if (child(style, "a:buAutoNum")) list = "number";
+      if (list !== "none") break;
     }
-    lines.push(bullet && text.trim() ? `• ${text}` : text);
+    lines.push(list === "none" ? text : "\t".repeat(depth) + text);
     if (!text.trim()) continue;
+    lists[list] += text.length;
 
     const fontScale =
       Number(child(body, "a:bodyPr", "a:normAutofit")?.attrs.fontScale ?? 1e5) /
@@ -394,13 +432,19 @@ function textOf(chain: XmlNode[], ctx: Context) {
       ctx.theme.minor;
     const align =
       [pPr, ...styles].map((s) => s?.attrs.algn).find((a) => a) ?? "l";
+    const spacing = [pPr, ...styles]
+      .map((s) => child(s, "a:lnSpc", "a:spcPct")?.attrs.val)
+      .find((v) => v);
     const look = JSON.stringify({
       fontSize: Math.max(1, Math.round((points / PT_PER_PX) * ctx.scale)),
       color,
       font,
       bold: prop("b") === "1" || prop("b") === "true",
       italic: prop("i") === "1" || prop("i") === "true",
+      underline: !!prop("u") && prop("u") !== "none",
+      strike: !!prop("strike") && prop("strike") !== "noStrike",
       align: ALIGN[align] ?? "left",
+      lineSpacing: spacing ? Math.round(Number(spacing) / 1000) / 100 : 1,
     });
     looks.set(look, (looks.get(look) ?? 0) + text.length);
   }
@@ -411,13 +455,68 @@ function textOf(chain: XmlNode[], ctx: Context) {
   const anchor = chain
     .map((s) => child(s, "p:txBody", "a:bodyPr")?.attrs.anchor)
     .find((a) => a);
+  // A box is a list when most of its text has bullets or numbers.
+  const list = (Object.keys(lists) as ListStyle[]).reduce((best, kind) =>
+    lists[kind] > lists[best] ? kind : best,
+  );
   return {
-    text: lines.join("\n").replace(/\n+$/, ""),
+    text: (list === "none" ? lines.map((l) => l.replace(/^\t+/, "")) : lines)
+      .join("\n")
+      .replace(/\n+$/, ""),
     look: {
       ...(JSON.parse(look) as Partial<SlideElement>),
+      list,
       valign: VALIGN[anchor ?? "t"] ?? "top",
     },
   };
+}
+
+// PowerPoint's preset shapes that Redline has, by its names for them.
+const PRESETS: Record<string, ElementType> = {
+  ellipse: "ellipse",
+  triangle: "triangle",
+  diamond: "diamond",
+  hexagon: "hexagon",
+  rightArrow: "blockArrow",
+  chevron: "chevron",
+  star5: "star",
+};
+
+// Lines and connectors, which Redline draws as straight lines.
+function isLinePreset(prst: string | undefined): boolean {
+  return (
+    prst !== undefined &&
+    /^(line|straightConnector|bentConnector|curvedConnector)/.test(prst)
+  );
+}
+
+function lineElement(
+  shape: XmlNode,
+  transform: Transform,
+  ctx: Context,
+): SlideElement | null {
+  const placement = boxOf([shape]);
+  if (!placement) return null;
+  const { stroke, strokeWidth } = strokeOf(shape, ctx);
+  if (stroke === "none") return null;
+  const ln = child(shapeProps(shape), "a:ln");
+  const head = (name: string) => {
+    const type = child(ln, name)?.attrs.type;
+    return type !== undefined && type !== "none";
+  };
+  // Redline's arrow points to the end, so an arrow at the start is the line
+  // turned around.
+  const backwards = head("a:headEnd") && !head("a:tailEnd");
+  const at = place(placement, transform, ctx, 0);
+  return withDefaults({
+    id: newId(),
+    type: head("a:headEnd") || head("a:tailEnd") ? "arrow" : "line",
+    ...at,
+    flipH: backwards ? !at.flipH : at.flipH,
+    flipV: backwards ? !at.flipV : at.flipV,
+    stroke,
+    strokeWidth,
+  });
 }
 
 function shapeElement(
@@ -429,6 +528,10 @@ function shapeElement(
   const chain = inheritanceChain(shape, ctx, from);
   const box = boxOf(chain);
   if (!box) return null;
+  const preset = chain
+    .map((s) => child(shapeProps(s), "a:prstGeom")?.attrs.prst)
+    .find((p) => p);
+  if (isLinePreset(preset)) return lineElement(shape, transform, ctx);
   const isTextBox =
     child(shape, "p:nvSpPr", "p:cNvSpPr")?.attrs.txBox === "1" ||
     placeholderOf(shape) !== undefined;
@@ -443,14 +546,14 @@ function shapeElement(
   const { stroke, strokeWidth } = strokeOf(shape, ctx);
   const { text, look } = textOf(chain, ctx);
   const type: ElementType =
-    geometry?.attrs.prst === "ellipse"
-      ? "ellipse"
-      : !isTextBox && (fill !== "none" || stroke !== "none")
-        ? "rect"
-        : "text";
+    isTextBox || (fill === "none" && stroke === "none")
+      ? preset === "ellipse"
+        ? "ellipse"
+        : "text"
+      : (PRESETS[preset ?? ""] ?? "rect");
   if (type === "text" && !text.trim() && fill === "none" && stroke === "none")
     return null;
-  const size = toPx(transform(box), ctx);
+  const size = place(box, transform, ctx);
   const adjust = child(geometry, "a:avLst", "a:gd")?.attrs.fmla;
   const radius =
     geometry?.attrs.prst === "roundRect"
@@ -469,6 +572,7 @@ function shapeElement(
     stroke,
     strokeWidth,
     radius,
+    opacity: chain.map((s) => opacityIn(shapeProps(s))).find((o) => o < 1),
     ...look,
   });
 }
@@ -496,11 +600,14 @@ async function pictureElement(
     ctx.skipped.picture = (ctx.skipped.picture ?? 0) + 1;
     return null;
   }
+  const alpha = child(picture, "p:blipFill", "a:blip", "a:alphaModFix")?.attrs
+    .amt;
   return withDefaults({
     id: newId(),
     type: "image",
-    ...toPx(transform(box), ctx),
+    ...place(box, transform, ctx),
     src,
+    opacity: alpha === undefined ? 1 : Number(alpha) / 100000,
     ...strokeOf(picture, ctx),
   });
 }
@@ -550,7 +657,8 @@ async function shapesIn(
         });
       out.push(...(await shapesIn(node, part, inner, ctx, from)));
     } else if (node.name === "p:cxnSp") {
-      ctx.skipped.line = (ctx.skipped.line ?? 0) + 1;
+      const el = lineElement(node, transform, ctx);
+      if (el) out.push(el);
     } else if (node.name === "p:graphicFrame") {
       ctx.skipped["table or chart"] = (ctx.skipped["table or chart"] ?? 0) + 1;
     }
@@ -566,8 +674,32 @@ function backgroundOf(part: Part | undefined, ctx: Context) {
   return fill && fill !== "none" ? fill : undefined;
 }
 
-// Reads the slides of a .pptx file into Redline slides. Text, shapes,
-// pictures, colors and fonts come across; lines, tables and charts don't.
+// The text of a slide's speaker notes.
+async function notesOf(slide: Part, zip: JSZip): Promise<string> {
+  const path = relatedPath(slide, "notesSlides/");
+  const notes = path ? await loadPart(zip, path) : undefined;
+  const body = children(child(notes?.xml, "p:cSld", "p:spTree"), "p:sp").find(
+    (s) => placeholderOf(s)?.attrs.type === "body",
+  );
+  return children(child(body, "p:txBody"), "a:p")
+    .map((p) =>
+      p.children
+        .map((c) =>
+          c.name === "a:r"
+            ? (child(c, "a:t")?.text ?? "")
+            : c.name === "a:br"
+              ? "\n"
+              : "",
+        )
+        .join(""),
+    )
+    .join("\n")
+    .replace(/\r\n?/g, "\n")
+    .trim();
+}
+
+// Reads the slides of a .pptx file into Redline slides. Text, shapes, lines,
+// pictures, colors, fonts and notes come across; tables and charts don't.
 export async function readPptx(
   data: ArrayBuffer | Uint8Array,
   saveImage: SaveImage,
@@ -629,6 +761,7 @@ export async function readPptx(
         backgroundOf(layout, ctx) ??
         backgroundOf(master, ctx) ??
         DEFAULT_BACKGROUND,
+      notes: await notesOf(slide, zip),
       elements,
     });
   }

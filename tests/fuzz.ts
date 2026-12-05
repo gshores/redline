@@ -14,6 +14,7 @@ import {
   readDeck,
   setBackground,
   setCell,
+  setNotes,
   slidesArray,
   tablesMap,
   updateElement,
@@ -65,7 +66,7 @@ function randomOp(r: Rng, doc: Y.Doc) {
   else if (roll < 0.08 && slideCount > 2) deleteSlide(doc, slide);
   else if (roll < 0.25 || !element)
     addElement(doc, slide, {
-      type: r.pick(["text", "rect", "ellipse"] as const),
+      type: r.pick(["text", "rect", "ellipse", "star", "arrow"] as const),
       x: r.int(900),
       y: r.int(500),
       text: `t${r.int(1000)}`,
@@ -86,6 +87,7 @@ function randomOp(r: Rng, doc: Y.Doc) {
       ],
       r.int(slideCount + 1),
     );
+  else if (roll < 0.35) setNotes(doc, slide, `n${r.int(1000)}`);
   else if (roll < 0.75)
     updateElement(
       doc,
@@ -97,6 +99,13 @@ function randomOp(r: Rng, doc: Y.Doc) {
         { fill: r.pick(["#ff0000", "#00ff00", "none"]) },
         { bold: r.chance(0.5), align: r.pick(["left", "right"] as const) },
         { stroke: r.pick(["#000000", "none"]), radius: r.int(20) },
+        {
+          list: r.pick(["none", "bullet", "number"] as const),
+          text: "a\n\tb",
+        },
+        { rotation: r.int(360), flipH: r.chance(0.5) },
+        { underline: r.chance(0.5), lineSpacing: r.pick([1, 1.5]) },
+        { opacity: r.pick([1, 0.5]), strike: r.chance(0.5) },
       ]),
     );
   else if (roll < 0.8 && (tables.length === 0 || r.chance(0.1)))

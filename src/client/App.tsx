@@ -4,6 +4,7 @@ import {
   addElement,
   addSlide,
   addSlides,
+  defaultElement,
   deleteElement,
   deleteSlide,
   duplicateElement,
@@ -11,8 +12,11 @@ import {
   type ElementType,
   getElement,
   moveSlide,
+  newId,
   readDeck,
+  setNotes,
   updateElement,
+  withDefaults,
 } from "../shared/deck";
 import { readPptx } from "../shared/importPptx";
 import { lintDeck } from "../shared/lint";
@@ -24,11 +28,13 @@ import { ConnectClaude } from "./ConnectClaude";
 import { addImage, uploadImage } from "./images";
 import { Icon } from "./Icon";
 import { Inspector, NAMES, SlideSettings } from "./Inspector";
+import { LAYOUTS } from "./layouts";
 import { LintPanel } from "./LintPanel";
 import { previewSlide, slideOf, targetId } from "./preview";
 import { ReviewPanel } from "./ReviewPanel";
-import { Ribbon } from "./Ribbon";
+import { nextSize, Ribbon } from "./Ribbon";
 import { SlideCanvas } from "./SlideCanvas";
+import { Slideshow } from "./Slideshow";
 import { TablesPanel } from "./TablesPanel";
 import { type Connection, type Person, useDeck } from "./useDeck";
 import { VersionsPanel } from "./VersionsPanel";
@@ -152,8 +158,18 @@ function Editor({
     return () => manager.destroy();
   }, [doc]);
 
+  // The slide the slide show is on, while it's open.
+  const [presenting, setPresenting] = useState<number | null>(null);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // The slide show has its own keys.
+      if (presenting !== null) return;
+      if (e.key === "F5") {
+        e.preventDefault();
+        setPresenting(e.shiftKey ? Math.max(0, slideIndex) : 0);
+        return;
+      }
       // Inputs and text boxes keep their own keys, including their own undo.
       if ((e.target as HTMLElement).closest("input, textarea")) return;
       const key = e.key.toLowerCase();
@@ -178,6 +194,16 @@ function Editor({
         e.preventDefault();
         updateElement(doc, box.id, { italic: !box.italic });
       }
+      if ((e.ctrlKey || e.metaKey) && key === "u") {
+        e.preventDefault();
+        updateElement(doc, box.id, { underline: !box.underline });
+      }
+      if ((e.ctrlKey || e.metaKey) && (key === "]" || key === "[")) {
+        e.preventDefault();
+        updateElement(doc, box.id, {
+          fontSize: nextSize(box.fontSize, key === "]"),
+        });
+      }
       if (e.key === "Delete" || e.key === "Backspace") {
         deleteElement(doc, box.id);
         setSelectedId(null);
@@ -197,7 +223,7 @@ function Editor({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [doc, undo, selectedId]);
+  }, [doc, undo, selectedId, presenting, slideIndex]);
 
   const pending = proposals.filter((p) => p.status === "pending");
   // Once decided, a proposal's card goes away without a mouseleave, so only
@@ -289,8 +315,15 @@ function Editor({
     return () => window.removeEventListener("paste", onPaste);
   });
 
-  const newSlide = () =>
-    setSlideId(addSlide(doc, { index: slide ? slideIndex + 1 : undefined }));
+  const newSlide = (layout: number) =>
+    setSlideId(
+      addSlide(doc, {
+        index: slide ? slideIndex + 1 : undefined,
+        elements: LAYOUTS[layout].boxes.map((box) =>
+          withDefaults({ ...defaultElement("text"), ...box, id: newId() }),
+        ),
+      }),
+    );
   const duplicateCurrent = () =>
     slide && setSlideId(duplicateSlide(doc, slide.id));
   const deleteCurrent = () => {
@@ -319,7 +352,17 @@ function Editor({
         onNewSlide={newSlide}
         onDuplicateSlide={duplicateCurrent}
         onDeleteSlide={deleteCurrent}
+        onPresent={(fromStart) =>
+          setPresenting(fromStart ? 0 : Math.max(0, slideIndex))
+        }
       />
+      {presenting !== null && deck.slides.length > 0 && (
+        <Slideshow
+          slides={deck.slides}
+          start={presenting}
+          onClose={() => setPresenting(null)}
+        />
+      )}
       <input
         ref={imageInput}
         type="file"
@@ -518,6 +561,15 @@ function Editor({
               Previewing {previewing.agent.name}'s suggestion
             </p>
           )}
+          {slide && (
+            <textarea
+              className="notes"
+              aria-label="Speaker notes"
+              placeholder="Click to add speaker notes"
+              value={slide.notes}
+              onChange={(e) => setNotes(doc, slide.id, e.target.value)}
+            />
+          )}
         </main>
 
         <aside className="side">
@@ -573,7 +625,7 @@ function Editor({
         )}
         {importNote && <span className="status-note">{importNote}</span>}
         <span className="status-spacer" />
-        <span>Double-click a box to edit its text</span>
+        <span>Double-click a box to edit its text · F5 to present</span>
       </footer>
     </div>
   );

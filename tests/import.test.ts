@@ -21,6 +21,10 @@ const outline = (el: Omit<SlideElement, "id" | "text" | "radius">) => ({
   fill: el.fill,
   stroke: el.stroke,
   strokeWidth: el.strokeWidth,
+  rotation: el.rotation,
+  flipH: el.flipH,
+  flipV: el.flipV,
+  opacity: el.opacity,
 });
 
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -94,7 +98,9 @@ async function handMadeDeck() {
       </p:grpSp>
       <p:pic><p:nvPicPr><p:cNvPr id="7" name="Picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId3"/></p:blipFill><p:spPr>${xfrm(0, 3810000, 1905000, 1905000)}</p:spPr></p:pic>
       <p:pic><p:nvPicPr><p:cNvPr id="8" name="Metafile"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId4"/></p:blipFill><p:spPr>${xfrm(0, 0, 95250, 95250)}</p:spPr></p:pic>
-      <p:cxnSp><p:nvCxnSpPr><p:cNvPr id="9" name="Line"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr/></p:cxnSp>
+      <p:cxnSp><p:nvCxnSpPr><p:cNvPr id="9" name="Arrow"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm flipV="1"><a:off x="952500" y="952500"/><a:ext cx="1905000" cy="0"/></a:xfrm><a:prstGeom prst="straightConnector1"/><a:ln w="28575"><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill><a:tailEnd type="triangle"/></a:ln></p:spPr></p:cxnSp>
+      <p:sp><p:nvSpPr><p:cNvPr id="11" name="Triangle"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm rot="5400000" flipH="1"><a:off x="1905000" y="1905000"/><a:ext cx="952500" cy="952500"/></a:xfrm><a:prstGeom prst="triangle"/><a:solidFill><a:srgbClr val="00FF00"><a:alpha val="50000"/></a:srgbClr></a:solidFill></p:spPr><p:txBody><a:bodyPr/><a:p><a:pPr><a:lnSpc><a:spcPct val="150000"/></a:lnSpc></a:pPr><a:r><a:rPr u="sng" strike="sngStrike"/><a:t>Tri</a:t></a:r></a:p></p:txBody></p:sp>
+      <p:sp><p:nvSpPr><p:cNvPr id="12" name="Steps"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(0, 5715000, 3810000, 952500)}</p:spPr><p:txBody><a:bodyPr/><a:p><a:pPr><a:buAutoNum type="arabicPeriod"/></a:pPr><a:r><a:t>One</a:t></a:r></a:p><a:p><a:pPr lvl="1"><a:buAutoNum type="alphaLcPeriod"/></a:pPr><a:r><a:t>Sub</a:t></a:r></a:p></p:txBody></p:sp>
       <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="10" name="Table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr></p:graphicFrame>
     </p:spTree></p:cSld></p:sld>`,
   );
@@ -104,7 +110,12 @@ async function handMadeDeck() {
       ["rId1", "../slideLayouts/slideLayout1.xml"],
       ["rId3", "../media/image1.png"],
       ["rId4", "../media/image2.emf"],
+      ["rId5", "../notesSlides/notesSlide1.xml"],
     ),
+  );
+  zip.file(
+    "ppt/notesSlides/notesSlide1.xml",
+    `<p:notes ${NS}><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Image"/><p:cNvSpPr/><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp><p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>Say hello</a:t></a:r></a:p><a:p><a:r><a:t>Then go</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>`,
   );
   zip.file("ppt/media/image1.png", new Uint8Array([...PNG, 1, 2, 3]));
   zip.file("ppt/media/image2.emf", new Uint8Array([1, 0, 0, 0]));
@@ -128,14 +139,16 @@ describe("reading XML", () => {
 describe(".pptx import", () => {
   it("reads a PowerPoint deck: placeholders, theme, groups and pictures", async () => {
     const { slides, skipped } = await readPptx(await handMadeDeck(), fakeSave);
-    expect(skipped).toEqual({ picture: 1, line: 1, "table or chart": 1 });
+    expect(skipped).toEqual({ picture: 1, "table or chart": 1 });
     expect(slides).toHaveLength(1);
     const [slide] = slides;
     // The master's bg2 maps to the theme's lt2.
     expect(slide.background).toBe("#eeece1");
+    expect(slide.notes).toBe("Say hello\nThen go");
 
     // 4:3 fits the 16:9 slide at 0.75 scale, centered: 120 px in from the left.
-    const [logo, title, body, box, picture, ...rest] = slide.elements;
+    const [logo, title, body, box, picture, arrow, triangle, steps, ...rest] =
+      slide.elements;
     expect(rest).toEqual([]);
 
     // A master shape that isn't a placeholder shows on every slide.
@@ -168,7 +181,8 @@ describe(".pptx import", () => {
     // Bullets from the body style; the equation as its text.
     expect(body).toMatchObject({
       type: "text",
-      text: "• First point\nLength x+1",
+      text: "First point\nLength x+1",
+      list: "bullet",
       x: 150,
       y: 150,
       fontSize: 28,
@@ -200,6 +214,33 @@ describe(".pptx import", () => {
       w: 150,
       h: 150,
     });
+    // A connector, flat, flipped so it points the other way up.
+    expect(arrow).toMatchObject({
+      type: "arrow",
+      x: 195,
+      y: 75,
+      w: 150,
+      h: 0,
+      flipV: true,
+      stroke: "#00ff00",
+      strokeWidth: 2,
+    });
+    expect(triangle).toMatchObject({
+      type: "triangle",
+      x: 270,
+      y: 150,
+      w: 75,
+      h: 75,
+      rotation: 90,
+      flipH: true,
+      fill: "#00ff00",
+      opacity: 0.5,
+      underline: true,
+      strike: true,
+      lineSpacing: 1.5,
+    });
+    // Numbered, with the second level a tab in.
+    expect(steps).toMatchObject({ list: "number", text: "One\n\tSub" });
   });
 
   it("gets back what Redline exported", async () => {
@@ -208,9 +249,22 @@ describe(".pptx import", () => {
       const doc = new Y.Doc();
       for (let s = 0; s < 1 + r.int(3); s++) {
         const hex = () => `#${r.int(0xffffff).toString(16).padStart(6, "0")}`;
-        const slideId = addSlide(doc, { background: hex() });
-        for (let e = 0; e < r.int(5); e++) {
-          const type = r.pick(["text", "rect", "ellipse"] as const);
+        const slideId = addSlide(doc, {
+          background: hex(),
+          notes: r.pick(["", "Speak slowly\nthen stop"]),
+        });
+        for (let e = 0; e < r.int(6); e++) {
+          const type = r.pick([
+            "text",
+            "rect",
+            "ellipse",
+            "triangle",
+            "diamond",
+            "hexagon",
+            "blockArrow",
+            "chevron",
+            "star",
+          ] as const);
           addElement(doc, slideId, {
             type,
             x: r.int(700),
@@ -222,7 +276,16 @@ describe(".pptx import", () => {
               ...(type === "text" ? [] : [""]),
               'Revenue <up> & "steady"',
               "Two\nlines",
+              "Point\n\tSub point\n\t\tDeeper\nBack out",
             ]),
+            list: r.pick(["none", "bullet", "number"] as const),
+            underline: r.chance(0.3),
+            strike: r.chance(0.2),
+            lineSpacing: r.pick([1, 1.5, 2]),
+            rotation: r.pick([0, 0, 45, 270]),
+            flipH: r.chance(0.2),
+            flipV: r.chance(0.2),
+            opacity: r.pick([1, 1, 0.5]),
             // A shape with no fill, border or text is invisible, and dropped.
             fill: type === "text" && r.chance(0.5) ? "none" : hex(),
             ...(r.chance(0.5)
@@ -238,12 +301,25 @@ describe(".pptx import", () => {
             valign: r.pick(["top", "middle", "bottom"] as const),
           });
         }
+        for (let e = 0; e < r.int(3); e++)
+          addElement(doc, slideId, {
+            type: r.pick(["line", "arrow"] as const),
+            x: r.int(700),
+            y: r.int(400),
+            w: r.int(200),
+            h: r.int(3) === 0 ? 0 : r.int(150),
+            stroke: hex(),
+            strokeWidth: 1 + r.int(6),
+            flipH: r.chance(0.5),
+            flipV: r.chance(0.5),
+          });
       }
       const deck = readDeck(doc);
       const back = await readPptx(await exportPptx(deck), fakeSave);
       expect(back.slides).toHaveLength(deck.slides.length);
       deck.slides.forEach((slide, i) => {
         expect(back.slides[i].background).toBe(slide.background);
+        expect(back.slides[i].notes).toBe(slide.notes);
         expect(back.slides[i].elements).toHaveLength(slide.elements.length);
         slide.elements.forEach((el, j) => {
           const got = back.slides[i].elements[j];
@@ -254,7 +330,9 @@ describe(".pptx import", () => {
           else expect(outline(gotRest)).toEqual(outline(rest));
           expect(Math.abs(got.radius - el.radius)).toBeLessThanOrEqual(1);
           // The export breaks lines where Redline does, so the lines match.
-          expect(layoutText(got).lines).toEqual(layoutText(el).lines);
+          const text = (box: SlideElement) =>
+            layoutText(box).lines.map((line) => line.text);
+          expect(text(got)).toEqual(text(el));
         });
       });
     }

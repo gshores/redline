@@ -3,7 +3,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import express from "express";
 import type * as Y from "yjs";
 import { z } from "zod";
-import { elementVersion, readDeck } from "../shared/deck";
+import { elementVersion, LINES, readDeck, SHAPES } from "../shared/deck";
 import { lintDeck } from "../shared/lint";
 import {
   addProposal,
@@ -34,8 +34,12 @@ const boxFields = {
   text: z.string().optional(),
   x: z.number().optional().describe("Left edge in px; slide is 960 wide."),
   y: z.number().optional().describe("Top edge in px; slide is 540 tall."),
-  w: z.number().positive().optional(),
-  h: z.number().positive().optional(),
+  w: z
+    .number()
+    .min(0)
+    .optional()
+    .describe("Width in px. Only lines can be 0 wide or tall."),
+  h: z.number().min(0).optional(),
   fill: z
     .string()
     .regex(/^(#[0-9a-fA-F]{6}|none)$/)
@@ -71,6 +75,34 @@ const boxFields = {
     .min(0)
     .optional()
     .describe("Corner radius in px, for rectangles."),
+  underline: z.boolean().optional(),
+  strike: z.boolean().optional().describe("Strikethrough."),
+  list: z
+    .enum(["none", "bullet", "number"])
+    .optional()
+    .describe(
+      "Bullets or numbers before each paragraph (each line of `text`). Start a paragraph with tabs to put it that many levels in.",
+    ),
+  lineSpacing: z
+    .number()
+    .min(0.5)
+    .max(5)
+    .optional()
+    .describe("1 is single spacing, 1.5 and 2 are wider."),
+  rotation: z.number().min(0).lt(360).optional().describe("Degrees clockwise."),
+  flipH: z.boolean().optional(),
+  flipV: z
+    .boolean()
+    .optional()
+    .describe(
+      "Mirror the shape. A line runs from the top left to the bottom right of its box; flips change which way.",
+    ),
+  opacity: z
+    .number()
+    .min(0)
+    .max(1)
+    .optional()
+    .describe("How solid the fill or picture is, 0 to 1."),
 };
 
 function json(value: unknown) {
@@ -127,6 +159,7 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
             .map((s, i) => ({
               number: i + 1,
               id: s.id,
+              notes: s.notes,
               boxes: s.elements.map((el) => ({
                 ...el,
                 version: elementVersion(el),
@@ -205,7 +238,7 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     "propose_update_box",
     {
       description:
-        "Propose changing a box's text, position, size, colors, font, alignment, border or corners. A person must accept it before it reaches the deck.",
+        "Propose changing a box's text, position, size, colors, font, alignment, bullets, spacing, border, corners, rotation or transparency. A person must accept it before it reaches the deck.",
       inputSchema: {
         deck: deckId,
         summary: summaryField,
@@ -230,12 +263,12 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     "propose_add_box",
     {
       description:
-        "Propose adding a text box or shape to a slide. A person must accept it before it reaches the deck.",
+        "Propose adding a text box, shape, line or arrow to a slide. A person must accept it before it reaches the deck.",
       inputSchema: {
         deck: deckId,
         summary: summaryField,
         slideId: z.string(),
-        type: z.enum(["text", "rect", "ellipse"]),
+        type: z.enum(["text", ...SHAPES, ...LINES]),
         ...boxFields,
       },
     },

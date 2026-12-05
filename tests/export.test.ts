@@ -67,7 +67,9 @@ function expectMatches(xml: string, elements: SlideElement[]) {
     }
     // Same line breaks as the editor's renderer.
     expect(shape.lines.filter((l) => l !== "")).toEqual(
-      layoutText(el).lines.filter((l) => l !== ""),
+      layoutText(el)
+        .lines.map((l) => l.text)
+        .filter((l) => l !== ""),
     );
   });
 }

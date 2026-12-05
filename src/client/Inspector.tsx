@@ -4,6 +4,8 @@ import {
   deleteElement,
   duplicateElement,
   type ElementFields,
+  type ElementType,
+  isLine,
   setBackground,
   type Slide,
   type SlideElement,
@@ -13,11 +15,19 @@ import {
 import { uploadImage } from "./images";
 import { LinkNumbers } from "./LinkNumbers";
 
-export const NAMES = {
+export const NAMES: Record<ElementType, string> = {
   text: "Text box",
+  image: "Picture",
   rect: "Rectangle",
   ellipse: "Ellipse",
-  image: "Image",
+  triangle: "Triangle",
+  diamond: "Diamond",
+  hexagon: "Hexagon",
+  blockArrow: "Block arrow",
+  chevron: "Chevron",
+  star: "Star",
+  line: "Line",
+  arrow: "Arrow",
 };
 
 const BACKGROUNDS = [
@@ -31,7 +41,8 @@ const BACKGROUNDS = [
   "#0f172a",
 ];
 
-type NumberKey = "x" | "y" | "w" | "h" | "fontSize" | "strokeWidth" | "radius";
+type NumberKey =
+  "x" | "y" | "w" | "h" | "fontSize" | "strokeWidth" | "radius" | "rotation";
 
 const LABELS: Record<NumberKey, string> = {
   x: "X",
@@ -41,6 +52,7 @@ const LABELS: Record<NumberKey, string> = {
   fontSize: "Size",
   strokeWidth: "Width",
   radius: "Corners",
+  rotation: "Rotation°",
 };
 
 export function Inspector({
@@ -73,6 +85,7 @@ export function Inspector({
     </label>
   );
   const isImage = el.type === "image";
+  const line = isLine(el.type);
 
   return (
     <section className="panel inspector">
@@ -80,13 +93,25 @@ export function Inspector({
       <div className="grid">
         {number("x")}
         {number("y")}
-        {number("w", 1)}
-        {number("h", 1)}
+        {number("w", line ? 0 : 1)}
+        {number("h", line ? 0 : 1)}
+        <label>
+          {LABELS.rotation}
+          <input
+            type="number"
+            value={el.rotation}
+            onChange={(e) => {
+              const value = Number(e.target.value);
+              if (Number.isFinite(value))
+                set({ rotation: ((value % 360) + 360) % 360 });
+            }}
+          />
+        </label>
       </div>
 
-      <h4>{isImage ? "Picture" : "Shape"}</h4>
+      <h4>{isImage ? "Picture" : line ? "Line" : "Shape"}</h4>
       <div className="grid">
-        {!isImage && (
+        {!isImage && !line && (
           <div className="field">
             Fill
             <span className="color-row">
@@ -109,7 +134,7 @@ export function Inspector({
           </div>
         )}
         <div className="field">
-          Border
+          {line ? "Color" : "Border"}
           <span className="color-row">
             <input
               type="color"
@@ -130,6 +155,32 @@ export function Inspector({
         </div>
         {el.stroke !== "none" && number("strokeWidth", 0)}
         {el.type === "rect" && number("radius", 0)}
+        {line && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={el.type === "arrow"}
+              onChange={(e) =>
+                set({ type: e.target.checked ? "arrow" : "line" })
+              }
+            />
+            Arrowhead
+          </label>
+        )}
+        {!line && (
+          <label className="wide">
+            Transparency {Math.round((1 - el.opacity) * 100)}%
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round((1 - el.opacity) * 100)}
+              onChange={(e) =>
+                set({ opacity: 1 - Number(e.target.value) / 100 })
+              }
+            />
+          </label>
+        )}
       </div>
       {isImage && (
         <div className="actions">
@@ -151,7 +202,7 @@ export function Inspector({
         </div>
       )}
 
-      {!isImage && <LinkNumbers doc={doc} el={el} tables={tables} />}
+      {!isImage && !line && <LinkNumbers doc={doc} el={el} tables={tables} />}
       <div className="actions">
         <button
           onClick={() => onSelect(duplicateElement(doc, el.id))}

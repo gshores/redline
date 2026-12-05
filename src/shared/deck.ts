@@ -3,7 +3,21 @@ import * as Y from "yjs";
 export const SLIDE_WIDTH = 960;
 export const SLIDE_HEIGHT = 540;
 
-export type ElementType = "text" | "rect" | "ellipse" | "image";
+export const SHAPES = [
+  "rect",
+  "ellipse",
+  "triangle",
+  "diamond",
+  "hexagon",
+  "blockArrow",
+  "chevron",
+  "star",
+] as const;
+export const LINES = ["line", "arrow"] as const;
+export type ShapeType = (typeof SHAPES)[number];
+export type LineType = (typeof LINES)[number];
+export type ElementType = "text" | "image" | ShapeType | LineType;
+export type ListStyle = "none" | "bullet" | "number";
 export type Align = "left" | "center" | "right";
 export type VAlign = "top" | "middle" | "bottom";
 
@@ -35,13 +49,28 @@ export interface SlideElement {
   font: string;
   bold: boolean;
   italic: boolean;
+  underline: boolean;
+  strike: boolean;
   align: Align;
   valign: VAlign;
-  // "none" or a hex color.
+  // Bullets or numbers before each paragraph. A paragraph's leading tabs
+  // give its level.
+  list: ListStyle;
+  // 1 is single spacing.
+  lineSpacing: number;
+  // "none" or a hex color. For lines and arrows it's the line's color.
   stroke: string;
   strokeWidth: number;
   // Corner radius of a rectangle, in px.
   radius: number;
+  // Degrees clockwise, around the box's center.
+  rotation: number;
+  // Mirror the shape. A line runs from the top left to the bottom right of
+  // its box, so flipping one sets which way it slopes and points.
+  flipH: boolean;
+  flipV: boolean;
+  // How solid the fill or picture is, from 0 (clear) to 1.
+  opacity: number;
   // For images: where the picture is, as /api/images/<name>.
   src: string;
   links: NumberLink[];
@@ -52,6 +81,8 @@ export type ElementFields = Omit<SlideElement, "id">;
 export interface Slide {
   id: string;
   background: string;
+  // Speaker notes.
+  notes: string;
   elements: SlideElement[];
 }
 
@@ -84,14 +115,30 @@ const ELEMENT_KEYS: (keyof ElementFields)[] = [
   "font",
   "bold",
   "italic",
+  "underline",
+  "strike",
   "align",
   "valign",
+  "list",
+  "lineSpacing",
   "stroke",
   "strokeWidth",
   "radius",
+  "rotation",
+  "flipH",
+  "flipV",
+  "opacity",
   "src",
   "links",
 ];
+
+export function isLine(type: ElementType): type is LineType {
+  return (LINES as readonly string[]).includes(type);
+}
+
+export function isShape(type: ElementType): type is ShapeType {
+  return (SHAPES as readonly string[]).includes(type);
+}
 
 export function newId(): string {
   return crypto.randomUUID().replace(/-/g, "").slice(0, 10);
@@ -99,40 +146,46 @@ export function newId(): string {
 
 export function defaultElement(type: ElementType): ElementFields {
   const shape = type !== "text";
+  const line = isLine(type);
   return {
     type,
     x: 80,
     y: 80,
-    w: shape ? 200 : 360,
-    h: shape ? 140 : 60,
+    w: line ? 240 : shape ? 200 : 360,
+    h: line ? 0 : shape ? 140 : 60,
     text: shape ? "" : "Text",
-    fill: type === "rect" || type === "ellipse" ? "#4f7cff" : "none",
+    fill: isShape(type) ? "#4f7cff" : "none",
     color: shape ? "#ffffff" : "#1f2937",
     fontSize: 24,
     font: "Arial",
     bold: false,
     italic: false,
+    underline: false,
+    strike: false,
     align: shape ? "center" : "left",
     valign: shape ? "middle" : "top",
-    stroke: "none",
-    strokeWidth: 2,
+    list: "none",
+    lineSpacing: 1,
+    stroke: line ? "#1f2937" : "none",
+    strokeWidth: line ? 3 : 2,
     radius: 0,
+    rotation: 0,
+    flipH: false,
+    flipV: false,
+    opacity: 1,
     src: "",
     links: [],
   };
 }
 
-const DEFAULTS = {
-  text: defaultElement("text"),
-  rect: defaultElement("rect"),
-  ellipse: defaultElement("ellipse"),
-  image: defaultElement("image"),
-};
+const DEFAULTS = new Map<string, ElementFields>();
 
 // Boxes made before a field existed don't have it, in the document or in
 // saved versions. They read as if they had the default.
 export function withDefaults(el: Partial<SlideElement>): SlideElement {
-  const defaults = DEFAULTS[el.type ?? "rect"] ?? DEFAULTS.rect;
+  const type = el.type ?? "rect";
+  if (!DEFAULTS.has(type)) DEFAULTS.set(type, defaultElement(type));
+  const defaults = DEFAULTS.get(type)!;
   const json: Record<string, unknown> = { id: el.id };
   for (const key of ELEMENT_KEYS) json[key] = el[key] ?? defaults[key];
   json.links = el.links ?? [];
@@ -143,6 +196,7 @@ export function slideWithDefaults(slide: Partial<Slide>): Slide {
   return {
     id: slide.id ?? "",
     background: slide.background ?? DEFAULT_BACKGROUND,
+    notes: slide.notes ?? "",
     elements: (slide.elements ?? []).map(withDefaults),
   };
 }
@@ -192,6 +246,7 @@ export function readDeck(doc: Y.Doc): Deck {
       id: slide.get("id") as string,
       background:
         (slide.get("background") as string | undefined) ?? DEFAULT_BACKGROUND,
+      notes: (slide.get("notes") as string | undefined) ?? "",
       elements: elementsOf(slide).map(elementToJSON),
     })),
     tables: [...tablesMap(doc).values()]
@@ -240,6 +295,7 @@ export function addSlide(
     id?: string;
     index?: number;
     background?: string;
+    notes?: string;
     elements?: SlideElement[];
   } = {},
 ): string {
@@ -249,6 +305,7 @@ export function addSlide(
     const slide = new Y.Map<unknown>();
     slide.set("id", id);
     if (options.background) slide.set("background", options.background);
+    if (options.notes) slide.set("notes", options.notes);
     const elements = new Y.Array<Y.Map<unknown>>();
     elements.push((options.elements ?? []).map(elementToYMap));
     slide.set("elements", elements);
@@ -261,7 +318,7 @@ export function addSlide(
 // Adds several slides as one change, so one undo takes them all away.
 export function addSlides(
   doc: Y.Doc,
-  slides: Omit<Slide, "id">[],
+  slides: (Omit<Slide, "id" | "notes"> & { notes?: string })[],
   index = slidesArray(doc).length,
 ): string[] {
   const ids: string[] = [];
@@ -271,6 +328,7 @@ export function addSlides(
         addSlide(doc, {
           index: index + i,
           background: slide.background,
+          notes: slide.notes,
           elements: slide.elements,
         }),
       ),
@@ -285,6 +343,10 @@ export function setBackground(
   color: string,
 ): void {
   doc.transact(() => findSlide(doc, slideId)?.slide.set("background", color));
+}
+
+export function setNotes(doc: Y.Doc, slideId: string, notes: string): void {
+  doc.transact(() => findSlide(doc, slideId)?.slide.set("notes", notes));
 }
 
 export function deleteSlide(doc: Y.Doc, slideId: string): void {
@@ -303,6 +365,7 @@ export function duplicateSlide(doc: Y.Doc, slideId: string): string | null {
     id = addSlide(doc, {
       index: found.index + 1,
       background: found.slide.get("background") as string | undefined,
+      notes: found.slide.get("notes") as string | undefined,
       elements: elementsOf(found.slide).map((el) =>
         copyElement(elementToJSON(el), newId()),
       ),
@@ -327,8 +390,9 @@ export function moveSlide(
     if (index === found.index) return;
     const elements = elementsOf(found.slide).map(elementToJSON);
     const background = found.slide.get("background") as string | undefined;
+    const notes = found.slide.get("notes") as string | undefined;
     slides.delete(found.index, 1);
-    addSlide(doc, { id: slideId, index, background, elements });
+    addSlide(doc, { id: slideId, index, background, notes, elements });
     moved = true;
   });
   return moved;

@@ -1,23 +1,30 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type * as Y from "yjs";
 import {
+  isLine,
   SLIDE_HEIGHT,
   SLIDE_WIDTH,
   type Slide,
+  type SlideElement,
   updateElement,
 } from "../shared/deck";
-import { fontStack, renderSlideSvg, TEXT_PADDING } from "../shared/render";
+import { indentParagraphs } from "../shared/indent";
+import {
+  fontStack,
+  LINE_HEIGHT,
+  LIST_INDENT,
+  lineEnds,
+  renderSlideSvg,
+  TEXT_PADDING,
+} from "../shared/render";
 import type { Presence } from "./useDeck";
 
 interface Drag {
   id: string;
-  mode: "move" | "resize";
+  mode: "move" | "resize" | "rotate" | "start" | "end";
   startX: number;
   startY: number;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+  el: SlideElement;
 }
 
 interface Props {
@@ -30,6 +37,69 @@ interface Props {
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   onPointer: (point: { x: number; y: number } | null) => void;
+}
+
+const radians = (degrees: number) => (degrees * Math.PI) / 180;
+
+// Turns a point around another, clockwise, as the SVG's rotate() does.
+function turn(
+  [x, y]: number[],
+  [cx, cy]: number[],
+  degrees: number,
+): [number, number] {
+  const [cos, sin] = [Math.cos(radians(degrees)), Math.sin(radians(degrees))];
+  return [
+    cx + (x - cx) * cos - (y - cy) * sin,
+    cy + (x - cx) * sin + (y - cy) * cos,
+  ];
+}
+
+const center = (el: SlideElement) => [el.x + el.w / 2, el.y + el.h / 2];
+
+// A line's two ends where they show on the slide, rotation included.
+function ends(el: SlideElement) {
+  const { x1, y1, x2, y2 } = lineEnds(el);
+  return [
+    turn([x1, y1], center(el), el.rotation),
+    turn([x2, y2], center(el), el.rotation),
+  ];
+}
+
+// The box, direction and flips for a line between two points.
+function lineBetween([x1, y1]: number[], [x2, y2]: number[]) {
+  return {
+    x: Math.round(Math.min(x1, x2)),
+    y: Math.round(Math.min(y1, y2)),
+    w: Math.round(Math.abs(x2 - x1)),
+    h: Math.round(Math.abs(y2 - y1)),
+    flipH: x2 < x1,
+    flipV: y2 < y1,
+    rotation: 0,
+  };
+}
+
+// Where a box sits on the page: placed, sized and turned like the SVG.
+function placed(el: SlideElement): React.CSSProperties {
+  if (isLine(el.type)) {
+    // A thin strip along the line, so it's easy to grab and doesn't cover
+    // what's around it.
+    const [[x1, y1], [x2, y2]] = ends(el);
+    const length = Math.hypot(x2 - x1, y2 - y1);
+    return {
+      left: (x1 + x2) / 2 - length / 2,
+      top: (y1 + y2) / 2 - 7,
+      width: length,
+      height: 14,
+      transform: `rotate(${(Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI}deg)`,
+    };
+  }
+  return {
+    left: el.x,
+    top: el.y,
+    width: el.w,
+    height: el.h,
+    transform: el.rotation ? `rotate(${el.rotation}deg)` : undefined,
+  };
 }
 
 export function SlideCanvas(props: Props) {
@@ -73,35 +143,66 @@ export function SlideCanvas(props: Props) {
     e.stopPropagation();
     (e.target as Element).setPointerCapture(e.pointerId);
     props.onSelect(id);
-    drag.current = {
-      id,
-      mode,
-      startX: e.clientX,
-      startY: e.clientY,
-      x: el.x,
-      y: el.y,
-      w: el.w,
-      h: el.h,
-    };
+    drag.current = { id, mode, startX: e.clientX, startY: e.clientY, el };
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    props.onPointer(toSlide(e));
+    const point = toSlide(e);
+    props.onPointer(point);
     const d = drag.current;
     if (!d) return;
-    const dx = Math.round((e.clientX - d.startX) / scale);
-    const dy = Math.round((e.clientY - d.startY) / scale);
-    if (d.mode === "move")
-      updateElement(doc, d.id, { x: d.x + dx, y: d.y + dy });
-    else
+    const { el } = d;
+    const dx = (e.clientX - d.startX) / scale;
+    const dy = (e.clientY - d.startY) / scale;
+    if (d.mode === "move") {
       updateElement(doc, d.id, {
-        w: Math.max(20, d.w + dx),
-        h: Math.max(20, d.h + dy),
+        x: Math.round(el.x + dx),
+        y: Math.round(el.y + dy),
       });
+    } else if (d.mode === "start" || d.mode === "end") {
+      const [start, end] = ends(el);
+      const moved = [point.x, point.y];
+      updateElement(
+        doc,
+        d.id,
+        d.mode === "end" ? lineBetween(start, moved) : lineBetween(moved, end),
+      );
+    } else if (d.mode === "rotate") {
+      const [cx, cy] = center(el);
+      let angle = (Math.atan2(point.y - cy, point.x - cx) * 180) / Math.PI + 90;
+      if (e.shiftKey) angle = Math.round(angle / 15) * 15;
+      updateElement(doc, d.id, {
+        rotation: Math.round(((angle % 360) + 360) % 360),
+      });
+    } else {
+      // Resizing a turned box: measure the drag along its own sides, and keep
+      // its top left corner where it is on the slide.
+      const [cos, sin] = [
+        Math.cos(radians(el.rotation)),
+        Math.sin(radians(el.rotation)),
+      ];
+      const w = Math.max(20, Math.round(el.w + dx * cos + dy * sin));
+      const h = Math.max(20, Math.round(el.h - dx * sin + dy * cos));
+      const corner = turn([el.x, el.y], center(el), el.rotation);
+      const [cx, cy] = turn(
+        [corner[0] + w / 2, corner[1] + h / 2],
+        corner,
+        el.rotation,
+      );
+      updateElement(doc, d.id, {
+        x: Math.round(cx - w / 2),
+        y: Math.round(cy - h / 2),
+        w,
+        h,
+      });
+    }
   };
 
   const svg = renderSlideSvg(preview ?? slide, { highlights });
   const editing = slide.elements.find((el) => el.id === editingId);
+  const selected = slide.elements.find((el) => el.id === selectedId);
+  const isEmpty = (el: SlideElement) =>
+    el.type === "text" && !el.text && !preview;
 
   return (
     <div className="stage" ref={wrapRef}>
@@ -128,11 +229,19 @@ export function SlideCanvas(props: Props) {
           {slide.elements.map((el) => (
             <div
               key={el.id}
-              className="hit"
-              style={{ left: el.x, top: el.y, width: el.w, height: el.h }}
+              className={`hit${isEmpty(el) ? " empty" : ""}`}
+              style={placed(el)}
               onPointerDown={(e) => startDrag(e, el.id, "move")}
-              onDoubleClick={() => el.type !== "image" && setEditingId(el.id)}
-            />
+              onDoubleClick={() =>
+                el.type !== "image" && !isLine(el.type) && setEditingId(el.id)
+              }
+            >
+              {isEmpty(el) && (
+                <span style={{ fontSize: Math.min(el.fontSize, 28) }}>
+                  Double-click to add text
+                </span>
+              )}
+            </div>
           ))}
           {peers
             .filter((p) => p.slideId === slide.id)
@@ -143,13 +252,7 @@ export function SlideCanvas(props: Props) {
                   {el && (
                     <div
                       className="peer-selection"
-                      style={{
-                        left: el.x - 4,
-                        top: el.y - 4,
-                        width: el.w + 8,
-                        height: el.h + 8,
-                        borderColor: p.user?.color,
-                      }}
+                      style={{ ...placed(el), borderColor: p.user?.color }}
                     >
                       <span style={{ background: p.user?.color }}>
                         {p.user?.name}
@@ -171,50 +274,103 @@ export function SlideCanvas(props: Props) {
                 </div>
               );
             })}
-          {slide.elements
-            .filter((el) => el.id === selectedId)
-            .map((el) => (
-              <div
-                key={el.id}
-                className="selection"
-                style={{ left: el.x, top: el.y, width: el.w, height: el.h }}
-              >
+          {selected && isLine(selected.type) && (
+            <>
+              <div className="selection line" style={placed(selected)} />
+              {ends(selected).map(([x, y], i) => (
                 <div
-                  className="resize"
-                  title="Drag to resize"
-                  onPointerDown={(e) => startDrag(e, el.id, "resize")}
+                  key={i}
+                  className="handle"
+                  title="Drag to move this end"
+                  style={{ left: x, top: y }}
+                  onPointerDown={(e) =>
+                    startDrag(e, selected.id, i === 0 ? "start" : "end")
+                  }
                 />
-              </div>
-            ))}
+              ))}
+            </>
+          )}
+          {selected && !isLine(selected.type) && (
+            <div className="selection" style={placed(selected)}>
+              <div
+                className="rotate-handle"
+                title="Drag to rotate (Shift snaps to 15°)"
+                onPointerDown={(e) => startDrag(e, selected.id, "rotate")}
+              />
+              <div
+                className="resize"
+                title="Drag to resize"
+                onPointerDown={(e) => startDrag(e, selected.id, "resize")}
+              />
+            </div>
+          )}
           {editing && (
-            <textarea
-              className="text-editor"
-              autoFocus
-              value={editing.text}
-              style={{
-                left: editing.x,
-                top: editing.y,
-                width: editing.w,
-                height: editing.h,
-                fontSize: editing.fontSize,
-                fontFamily: fontStack(editing.font),
-                fontWeight: editing.bold ? "bold" : "normal",
-                fontStyle: editing.italic ? "italic" : "normal",
-                padding: TEXT_PADDING,
-                textAlign: editing.align,
-              }}
-              onPointerDown={(e) => e.stopPropagation()}
-              onChange={(e) =>
-                updateElement(doc, editing.id, { text: e.target.value })
-              }
-              onBlur={() => setEditingId(null)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") setEditingId(null);
-              }}
+            <TextEditor
+              el={editing}
+              onChange={(text) => updateElement(doc, editing.id, { text })}
+              onDone={() => setEditingId(null)}
             />
           )}
         </div>
       </div>
     </div>
+  );
+}
+
+// Typing into a box. In a list, tabs are levels: Tab and Shift+Tab move the
+// paragraphs under the cursor in and out, and each tab is as wide as a level.
+function TextEditor({
+  el,
+  onChange,
+  onDone,
+}: {
+  el: SlideElement;
+  onChange: (text: string) => void;
+  onDone: () => void;
+}) {
+  const step = el.list === "none" ? 0 : el.fontSize * LIST_INDENT;
+  return (
+    <textarea
+      className="text-editor"
+      autoFocus
+      value={el.text}
+      style={{
+        ...placed(el),
+        fontSize: el.fontSize,
+        fontFamily: fontStack(el.font),
+        fontWeight: el.bold ? "bold" : "normal",
+        fontStyle: el.italic ? "italic" : "normal",
+        textDecoration:
+          [el.underline && "underline", el.strike && "line-through"]
+            .filter(Boolean)
+            .join(" ") || undefined,
+        lineHeight: LINE_HEIGHT * el.lineSpacing,
+        padding: TEXT_PADDING,
+        paddingLeft: TEXT_PADDING + (el.align === "left" ? step : 0),
+        tabSize: step ? `${step}px` : undefined,
+        textAlign: el.align,
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onChange={(e) => onChange(e.target.value)}
+      onBlur={onDone}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onDone();
+        if (e.key === "Tab" && el.list !== "none") {
+          e.preventDefault();
+          const box = e.currentTarget;
+          const next = indentParagraphs(
+            box.value,
+            box.selectionStart,
+            box.selectionEnd,
+            e.shiftKey ? -1 : 1,
+          );
+          onChange(next.text);
+          // Put the cursor back once React has the new text in the box.
+          requestAnimationFrame(() =>
+            box.setSelectionRange(next.start, next.end),
+          );
+        }
+      }}
+    />
   );
 }

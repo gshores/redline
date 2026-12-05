@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { readDeck } from "../src/shared/deck";
+import { readDeck, setNotes } from "../src/shared/deck";
 import { listProposals } from "../src/shared/proposals";
 import {
   callJson,
@@ -185,6 +185,71 @@ describe("MCP server on its own", () => {
         boxId: box.id,
         baseVersion: box.version,
         changes: { align: "justify" },
+      }),
+    ).rejects.toThrow();
+    await client.close();
+  });
+
+  it("lets agents suggest lists, spacing, rotation, lines and shapes, and see notes", async () => {
+    const client = await connectAgent(mcp.url);
+    const doc = decks.docs.get("demo") as Y.Doc;
+    setNotes(doc, readDeck(doc).slides[0].id, "Lead with growth");
+    const { slides } = await callJson<
+      ReadDeck & { slides: { notes: string }[] }
+    >(client, "read_deck", { deck: "lists" });
+    expect(slides[0].notes).toBe("");
+    const demoDeck = await callJson<{ slides: { notes: string }[] }>(
+      client,
+      "read_deck",
+    );
+    expect(demoDeck.slides[0].notes).toBe("Lead with growth");
+
+    const box = slides[1].boxes[0];
+    const changes = {
+      list: "bullet",
+      text: "One\n\tTwo",
+      lineSpacing: 1.5,
+      underline: true,
+      strike: false,
+      rotation: 45,
+      flipH: true,
+      flipV: false,
+      opacity: 0.5,
+    };
+    await callJson(client, "propose_update_box", {
+      deck: "lists",
+      summary: "Make it a list",
+      boxId: box.id,
+      baseVersion: box.version,
+      changes,
+    });
+    await callJson(client, "propose_add_box", {
+      deck: "lists",
+      summary: "Point at it",
+      slideId: slides[1].id,
+      type: "arrow",
+      w: 200,
+      h: 0,
+      stroke: "#dc2626",
+    });
+    const lists = decks.docs.get("lists") as Y.Doc;
+    const [update, add] = listProposals(lists);
+    expect(update.op).toMatchObject({ kind: "updateElement", changes });
+    expect(add.op).toMatchObject({
+      kind: "addElement",
+      element: { type: "arrow", h: 0 },
+    });
+    // The deck itself is untouched until a person accepts.
+    expect(readDeck(lists).slides[1].elements).toHaveLength(
+      slides[1].boxes.length,
+    );
+    await expect(
+      callJson(client, "propose_update_box", {
+        deck: "lists",
+        summary: "Bad",
+        boxId: box.id,
+        baseVersion: box.version,
+        changes: { rotation: 400 },
       }),
     ).rejects.toThrow();
     await client.close();

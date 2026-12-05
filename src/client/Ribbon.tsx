@@ -1,9 +1,11 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type * as Y from "yjs";
 import {
   type Align,
   type ElementFields,
   type ElementType,
+  isLine,
+  type ListStyle,
   moveElement,
   SLIDE_HEIGHT,
   SLIDE_WIDTH,
@@ -12,16 +14,53 @@ import {
   updateElement,
   type VAlign,
 } from "../shared/deck";
+import { indentParagraphs } from "../shared/indent";
 import { Icon, type IconName } from "./Icon";
+import { NAMES } from "./Inspector";
+import { LAYOUTS } from "./layouts";
 
 const FONTS = [
   "Arial",
-  "Helvetica",
-  "Verdana",
-  "Trebuchet MS",
-  "Georgia",
-  "Times New Roman",
+  "Calibri",
+  "Cambria",
   "Courier New",
+  "Garamond",
+  "Georgia",
+  "Helvetica",
+  "Impact",
+  "Segoe UI",
+  "Tahoma",
+  "Times New Roman",
+  "Trebuchet MS",
+  "Verdana",
+];
+
+// The steps Grow and Shrink take, in px.
+const SIZES = [
+  8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 54, 60, 72, 88, 96, 120,
+];
+const SPACINGS = [1, 1.15, 1.5, 2, 2.5, 3];
+
+// The next size up or down from `size`, or `size` at either end.
+export function nextSize(size: number, bigger: boolean): number {
+  return (
+    (bigger
+      ? SIZES.find((s) => s > size)
+      : [...SIZES].reverse().find((s) => s < size)) ?? size
+  );
+}
+
+const SHAPES: [ElementType, IconName][] = [
+  ["rect", "rect"],
+  ["ellipse", "ellipse"],
+  ["triangle", "triangle"],
+  ["diamond", "diamond"],
+  ["hexagon", "hexagon"],
+  ["blockArrow", "blockArrow"],
+  ["chevron", "chevron"],
+  ["star", "star"],
+  ["line", "line"],
+  ["arrow", "arrow"],
 ];
 
 function Group({ label, children }: { label: string; children: ReactNode }) {
@@ -37,13 +76,17 @@ function Big(props: {
   icon: IconName;
   label: string;
   title: string;
-  onClick?: () => void;
+  onClick?: (e: React.MouseEvent<HTMLElement>) => void;
   href?: string;
+  caret?: boolean;
 }) {
   const inside = (
     <>
       <Icon name={props.icon} />
-      <span>{props.label}</span>
+      <span>
+        {props.label}
+        {props.caret && " ▾"}
+      </span>
     </>
   );
   return props.href ? (
@@ -58,12 +101,12 @@ function Big(props: {
 }
 
 function Small(props: {
-  icon: IconName;
+  icon?: IconName;
   title: string;
   onClick: () => void;
   disabled?: boolean;
   on?: boolean;
-  label?: string;
+  label?: ReactNode;
 }) {
   return (
     <button
@@ -74,10 +117,48 @@ function Small(props: {
       disabled={props.disabled}
       onClick={props.onClick}
     >
-      <Icon name={props.icon} />
+      {props.icon && <Icon name={props.icon} />}
       {props.label && <span>{props.label}</span>}
     </button>
   );
+}
+
+// A menu under a ribbon button. The ribbon scrolls sideways, which would clip
+// a menu inside it, so the menu is placed on the page instead.
+function useMenu() {
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  useEffect(() => {
+    if (!at) return;
+    const close = () => setAt(null);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [at]);
+  return {
+    open: (e: React.MouseEvent<HTMLElement>) => {
+      e.stopPropagation();
+      const box = e.currentTarget.getBoundingClientRect();
+      setAt(at ? null : { left: box.left, top: box.bottom + 4 });
+    },
+    show: (children: ReactNode, className = "") =>
+      at && (
+        <div
+          className={`menu ribbon-menu ${className}`}
+          role="menu"
+          style={{ left: at.left, top: at.top }}
+          onClick={(e) => {
+            e.stopPropagation();
+            setAt(null);
+          }}
+        >
+          {children}
+        </div>
+      ),
+  };
 }
 
 const ALIGNS: [Align, IconName, string][] = [
@@ -104,16 +185,29 @@ export function Ribbon(props: {
   onAdd: (type: ElementType) => void;
   onPickImage: () => void;
   onPickPptx: () => void;
-  onNewSlide: () => void;
+  onNewSlide: (layout: number) => void;
   onDuplicateSlide: () => void;
   onDeleteSlide: () => void;
+  onPresent: (fromStart: boolean) => void;
 }) {
   const { doc, slide, selected: el, undo } = props;
   const set = (changes: Partial<ElementFields>) =>
     el && updateElement(doc, el.id, changes);
-  const noText = !el || el.type === "image";
+  const noText = !el || el.type === "image" || isLine(el.type);
   const index = el && slide ? slide.elements.indexOf(el) : -1;
   const last = (slide?.elements.length ?? 0) - 1;
+  const layouts = useMenu();
+  const shapes = useMenu();
+
+  const toggle = (key: "bold" | "italic" | "underline" | "strike") =>
+    el && set({ [key]: !el[key] });
+  const list = (style: ListStyle) =>
+    el && set({ list: el.list === style ? "none" : style });
+  const indent = (delta: 1 | -1) =>
+    el &&
+    set({ text: indentParagraphs(el.text, 0, el.text.length, delta).text });
+  const resize = (bigger: boolean) =>
+    el && set({ fontSize: nextSize(el.fontSize, bigger) });
 
   return (
     <div className="ribbon" role="toolbar" aria-label="Editing">
@@ -138,9 +232,21 @@ export function Ribbon(props: {
         <Big
           icon="plus"
           label="New slide"
-          title="Add a slide after this one"
-          onClick={props.onNewSlide}
+          title="Add a slide after this one, with a layout"
+          caret
+          onClick={layouts.open}
         />
+        {layouts.show(
+          LAYOUTS.map((layout, i) => (
+            <button
+              key={layout.name}
+              role="menuitem"
+              onClick={() => props.onNewSlide(i)}
+            >
+              <Icon name="layout" /> {layout.name}
+            </button>
+          )),
+        )}
         <div className="stack">
           <Small
             icon="copy"
@@ -167,17 +273,26 @@ export function Ribbon(props: {
           onClick={() => props.onAdd("text")}
         />
         <Big
-          icon="rect"
-          label="Rectangle"
-          title="Add a rectangle"
-          onClick={() => props.onAdd("rect")}
+          icon="shapes"
+          label="Shapes"
+          title="Add a shape, line or arrow"
+          caret
+          onClick={shapes.open}
         />
-        <Big
-          icon="ellipse"
-          label="Ellipse"
-          title="Add an ellipse"
-          onClick={() => props.onAdd("ellipse")}
-        />
+        {shapes.show(
+          SHAPES.map(([type, icon]) => (
+            <button
+              key={type}
+              role="menuitem"
+              title={NAMES[type]}
+              aria-label={NAMES[type]}
+              onClick={() => props.onAdd(type)}
+            >
+              <Icon name={icon} />
+            </button>
+          )),
+          "shape-grid",
+        )}
         <Big
           icon="image"
           label="Picture"
@@ -217,28 +332,48 @@ export function Ribbon(props: {
                 if (size >= 1) set({ fontSize: size });
               }}
             />
+            <Small
+              title="Bigger text (Ctrl+])"
+              label={<span className="grow">A</span>}
+              disabled={noText}
+              onClick={() => resize(true)}
+            />
+            <Small
+              title="Smaller text (Ctrl+[)"
+              label={<span className="shrink">A</span>}
+              disabled={noText}
+              onClick={() => resize(false)}
+            />
           </div>
           <div className="line">
-            <button
-              className={`small${el?.bold ? " on" : ""}`}
+            <Small
               title="Bold (Ctrl+B)"
-              aria-label="Bold"
-              aria-pressed={!!el?.bold}
+              label={<b>B</b>}
+              on={!noText && el?.bold}
               disabled={noText}
-              onClick={() => set({ bold: !el?.bold })}
-            >
-              <b>B</b>
-            </button>
-            <button
-              className={`small${el?.italic ? " on" : ""}`}
+              onClick={() => toggle("bold")}
+            />
+            <Small
               title="Italic (Ctrl+I)"
-              aria-label="Italic"
-              aria-pressed={!!el?.italic}
+              label={<i>I</i>}
+              on={!noText && el?.italic}
               disabled={noText}
-              onClick={() => set({ italic: !el?.italic })}
-            >
-              <i>I</i>
-            </button>
+              onClick={() => toggle("italic")}
+            />
+            <Small
+              title="Underline (Ctrl+U)"
+              label={<u>U</u>}
+              on={!noText && el?.underline}
+              disabled={noText}
+              onClick={() => toggle("underline")}
+            />
+            <Small
+              title="Strikethrough"
+              label={<s>ab</s>}
+              on={!noText && el?.strike}
+              disabled={noText}
+              onClick={() => toggle("strike")}
+            />
             <label className="text-color" title="Text color">
               <span style={{ borderColor: el?.color ?? "#111827" }}>A</span>
               <input
@@ -256,6 +391,52 @@ export function Ribbon(props: {
       <Group label="Paragraph">
         <div className="stack">
           <div className="line">
+            <Small
+              icon="bullets"
+              title="Bullets"
+              on={!noText && el?.list === "bullet"}
+              disabled={noText}
+              onClick={() => list("bullet")}
+            />
+            <Small
+              icon="numbering"
+              title="Numbering"
+              on={!noText && el?.list === "number"}
+              disabled={noText}
+              onClick={() => list("number")}
+            />
+            <Small
+              icon="outdent"
+              title="Decrease list level (Shift+Tab while typing)"
+              disabled={noText || el?.list === "none"}
+              onClick={() => indent(-1)}
+            />
+            <Small
+              icon="indent"
+              title="Increase list level (Tab while typing)"
+              disabled={noText || el?.list === "none"}
+              onClick={() => indent(1)}
+            />
+            <label className="spacing" title="Line spacing">
+              <Icon name="spacing" />
+              <select
+                disabled={noText}
+                value={el?.lineSpacing ?? 1}
+                onChange={(e) => set({ lineSpacing: Number(e.target.value) })}
+                aria-label="Line spacing"
+              >
+                {(el && !SPACINGS.includes(el.lineSpacing)
+                  ? [el.lineSpacing, ...SPACINGS]
+                  : SPACINGS
+                ).map((spacing) => (
+                  <option key={spacing} value={spacing}>
+                    {spacing.toFixed(spacing % 1 ? 2 : 1).replace(/0$/, "")}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="line">
             {ALIGNS.map(([align, icon, title]) => (
               <Small
                 key={align}
@@ -266,8 +447,7 @@ export function Ribbon(props: {
                 onClick={() => set({ align })}
               />
             ))}
-          </div>
-          <div className="line">
+            <span className="divider" />
             {VALIGNS.map(([valign, icon, title]) => (
               <Small
                 key={valign}
@@ -305,6 +485,12 @@ export function Ribbon(props: {
                 el && set({ x: Math.round((SLIDE_WIDTH - el.w) / 2) })
               }
             />
+            <Small
+              icon="rotate"
+              title="Rotate right 90°"
+              disabled={!el}
+              onClick={() => el && set({ rotation: (el.rotation + 90) % 360 })}
+            />
           </div>
           <div className="line">
             <Small
@@ -327,8 +513,29 @@ export function Ribbon(props: {
                 el && set({ y: Math.round((SLIDE_HEIGHT - el.h) / 2) })
               }
             />
+            <Small
+              icon="flipH"
+              title="Flip horizontally"
+              disabled={!el}
+              onClick={() => el && set({ flipH: !el.flipH })}
+            />
+            <Small
+              icon="flipV"
+              title="Flip vertically"
+              disabled={!el}
+              onClick={() => el && set({ flipV: !el.flipV })}
+            />
           </div>
         </div>
+      </Group>
+
+      <Group label="Slide Show">
+        <Big
+          icon="present"
+          label="Present"
+          title="Present from the first slide (F5), or from this one (Shift+F5)"
+          onClick={(e) => props.onPresent(!e.shiftKey)}
+        />
       </Group>
 
       <span className="ribbon-spacer" />
