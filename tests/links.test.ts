@@ -129,4 +129,32 @@ describe("lintDeck", () => {
       "Text doesn't fit in its box.",
     ]);
   });
+
+  it("checks the edge against a turned box as it's drawn", () => {
+    const offSlide = (box: Parameters<typeof addElement>[2]) => {
+      const doc = new Y.Doc();
+      addElement(doc, addSlide(doc), { y: 100, ...box });
+      return lintDeck(readDeck(doc)).some((i) => i.message.includes("edge"));
+    };
+    const square = { type: "rect", x: 860, w: 90, h: 90 } as const;
+    expect(offSlide(square)).toBe(false);
+    // Its corner reaches 905 + 45 * √2 ≈ 968.6.
+    expect(offSlide({ ...square, rotation: 45 })).toBe(true);
+    // A quarter turn of a square takes the same room, even to the last px.
+    expect(offSlide({ ...square, x: 870, rotation: 90 })).toBe(false);
+    expect(offSlide({ ...square, x: 870, rotation: 180 })).toBe(false);
+
+    // Too wide lying down, but fits standing up.
+    const bar = { type: "rect", x: 800, w: 200, h: 20 } as const;
+    expect(offSlide(bar)).toBe(true);
+    expect(offSlide({ ...bar, rotation: 90 })).toBe(false);
+
+    // Lines are flat: a turned line takes its length the other way.
+    const line = { type: "line", x: 800, w: 200, h: 0 } as const;
+    expect(offSlide(line)).toBe(true);
+    expect(offSlide({ ...line, rotation: 90 })).toBe(false);
+    expect(offSlide({ type: "line", x: 950, w: 0, h: 100, rotation: 90 })).toBe(
+      true,
+    );
+  });
 });

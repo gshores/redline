@@ -62,6 +62,15 @@ async function oneParagraphStyleEach(file: Buffer): Promise<Buffer> {
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }
 
+// XML 1.0 forbids these even escaped, and PowerPoint refuses a file that has
+// them. Pasted text can bring them in.
+// eslint-disable-next-line no-control-regex
+const NOT_XML = /[\u0000-\u0008\u000b\u000c\u000e-\u001f￾￿]/g;
+
+function xmlSafe(text: string) {
+  return text.replace(NOT_XML, "");
+}
+
 export async function exportPptx(
   deck: Deck,
   readImage: ReadImage = () => null,
@@ -73,7 +82,7 @@ export async function exportPptx(
     const background = hex(slide.background);
     if (background && background !== "FFFFFF")
       out.background = { color: background };
-    if (slide.notes) out.addNotes(slide.notes);
+    if (slide.notes) out.addNotes(xmlSafe(slide.notes));
     for (const el of slide.elements) {
       const fill = el.fill === "none" ? undefined : hex(el.fill);
       const stroke = el.stroke === "none" ? undefined : hex(el.stroke);
@@ -132,7 +141,7 @@ export async function exportPptx(
                 }
               : false;
         return {
-          text: line.text,
+          text: xmlSafe(line.text),
           options: line.starts
             ? {
                 bullet,

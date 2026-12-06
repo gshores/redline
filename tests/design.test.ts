@@ -362,6 +362,7 @@ describe("image storage", () => {
     const { default: express } = await import("express");
     const app = express().use(images.router);
     const server = app.listen(0);
+    await new Promise((resolve) => server.once("listening", resolve));
     const port = (server.address() as { port: number }).port;
     try {
       const post = (body: Uint8Array) =>

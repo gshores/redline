@@ -1,6 +1,6 @@
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import express from "express";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -29,7 +29,11 @@ async function startSync(dataDir: string) {
   const stop = async () => {
     if (stopped) return;
     stopped = true;
+    sync.hocuspocus.closeConnections();
     sync.hocuspocus.flushPendingStores();
+    // Saving and unloading finish on timers after the flush; wait for them so
+    // none outlive the test.
+    await until(() => sync.hocuspocus.getDocumentsCount() === 0);
     await new Promise((resolve) => server.close(resolve));
   };
   cleanups.push(stop);
@@ -45,7 +49,7 @@ async function openEditor(url: string, deck = "demo") {
 }
 
 async function until(check: () => boolean) {
-  for (let i = 0; i < 200 && !check(); i++)
+  for (let i = 0; i < 1000 && !check(); i++)
     await new Promise((resolve) => setTimeout(resolve, 10));
   expect(check()).toBe(true);
 }
@@ -93,6 +97,14 @@ describe("live sync", () => {
     await until(() => !provider.hasUnsyncedChanges);
     provider.destroy();
     await first.stop();
+    // The store hook is async, so wait for the file itself before reading it.
+    const file = join(dir, "decks", "demo.ydoc");
+    await until(() => {
+      if (!existsSync(file)) return false;
+      const saved = new Y.Doc();
+      Y.applyUpdate(saved, readFileSync(file));
+      return readDeck(saved).slides[0].elements[0].text === "Saved";
+    });
 
     const second = await startSync(dir);
     const text = await second.sync.decks.withDeck(

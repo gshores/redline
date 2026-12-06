@@ -1,13 +1,18 @@
 import { parentPort, workerData } from "node:worker_threads";
-import { runSeed } from "./fuzz";
+import { type Network, runSeed } from "./fuzz";
 
-const { seeds, ops } = workerData as { seeds: number[]; ops: number };
+const { seeds, ops, network } = workerData as {
+  seeds: number[];
+  ops: number;
+  network: Network;
+};
 for (const seed of seeds) {
   const start = Date.now();
-  const { count, converged } = runSeed(seed, ops);
+  const { count, stuck, converged } = runSeed(seed, ops, network);
   parentPort?.postMessage({
     seed,
     clients: count,
+    stuck,
     converged,
     ms: Date.now() - start,
   });

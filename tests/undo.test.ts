@@ -11,6 +11,7 @@ import {
   acceptProposal,
   addProposal,
   listProposals,
+  rejectProposal,
   staleReason,
 } from "../src/shared/proposals";
 import { seedDemoDeck } from "../src/shared/seed";
@@ -106,4 +107,26 @@ describe("undo and redo", () => {
     expect(readDeck(jordan).tables[0].cells[1][2]).toBe(table.cells[1][2]);
     expect(listVersions(jordan)).toHaveLength(1);
   });
+
+  it("puts a rejected suggestion back to pending, and redoes the reject", () => {
+    const { server, jordan, undo } = pair();
+    const p = addProposal(server, claude, "Slide", { kind: "addSlide" });
+    rejectProposal(jordan, p.id, "Jordan");
+    undo.undo();
+    expect(listProposals(server)[0]).toMatchObject({ status: "pending" });
+    expect(listProposals(server)[0].decidedBy).toBeUndefined();
+    undo.redo();
+    expect(listProposals(server)[0]).toMatchObject({
+      status: "rejected",
+      decidedBy: "Jordan",
+    });
+  });
+
+  // Bug: accept, undo, then someone else edits the box, then redo. The box
+  // keeps their text but the suggestion goes back to "accepted", so the
+  // record says Claude's edit is on the deck when it isn't. Redo should
+  // either reapply both or leave the suggestion pending (and stale).
+  it.todo(
+    "doesn't mark a suggestion accepted on redo when its box changed since the undo",
+  );
 });

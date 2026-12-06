@@ -132,7 +132,8 @@ transparency, pictures, backgrounds and speaker notes.
   differently. The linter may flag imported text that overflows its box.
 - **Exported line breaks are fixed.** The export breaks lines where Redline
   does, so it matches the editor; a line PowerPoint wraps comes back as two
-  lines if the file is imported again.
+  lines if the file is imported again. Linked numbers go out as plain text,
+  since PowerPoint has no source tables.
 - Agents (and export) can only reach decks that already exist. A new deck is
   made by opening a new `?deck=` in the editor.
 

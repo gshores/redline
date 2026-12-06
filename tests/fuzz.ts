@@ -9,6 +9,8 @@ import {
   deleteSlide,
   duplicateElement,
   duplicateSlide,
+  elementVersion,
+  getElement,
   moveElement,
   moveSlide,
   readDeck,
@@ -125,14 +127,18 @@ function randomOp(r: Rng, doc: Y.Doc) {
     addTable(doc, `T${r.int(100)}`, [["a", "b"]]);
   else if (roll < 0.82)
     setCell(doc, r.pick(tables), r.int(4), r.int(3), String(r.int(1e6)));
-  else if (roll < 0.92)
+  else if (roll < 0.92) {
+    // Half are made against the box as it is now, so some accepts go
+    // through the normal path and some are held as stale.
+    const current = getElement(doc, element);
     addProposal(doc, { name: "Claude", color: "#f97316" }, "edit", {
       kind: "updateElement",
       elementId: element,
-      baseVersion: "00000000",
+      baseVersion:
+        current && r.chance(0.5) ? elementVersion(current) : "00000000",
       changes: { text: `p${r.int(1000)}` },
     });
-  else if (roll < 0.93)
+  } else if (roll < 0.93)
     saveVersion(doc, `v${r.int(1000)}`, "fuzz", { auto: r.chance(0.8) });
   else if (roll < 0.935) {
     const versions = [...versionsMap(doc).keys()];
@@ -144,7 +150,7 @@ function randomOp(r: Rng, doc: Y.Doc) {
     if (pending.length === 0) return;
     const p = r.pick(pending);
     if (r.chance(0.5))
-      acceptProposal(doc, p.id, "fuzz", { overrideStale: true });
+      acceptProposal(doc, p.id, "fuzz", { overrideStale: r.chance(0.5) });
     else rejectProposal(doc, p.id, "fuzz");
   }
 }
@@ -176,24 +182,85 @@ function state(doc: Y.Doc) {
   });
 }
 
-export function runSeed(seed: number, ops: number) {
-  const r = rng(seed);
-  const count = 2 + (seed % 15);
-  const clients: Client[] = [];
-  for (let i = 0; i < count; i++) {
-    const doc = new Y.Doc();
-    const client: Client = { doc, outbox: [] };
-    for (let j = 0; j < count; j++) client.outbox.push([]);
+// Yjs gives each doc a random client id, and ids and timestamps differ from
+// run to run. Pinning all three to the seed makes a failing seed fail the
+// same way every time it's replayed.
+function pinRandomness(seed: number) {
+  const r = rng(seed ^ 0x5bd1e995);
+  const { randomUUID } = crypto;
+  const { now } = Date;
+  let clock = 1_700_000_000_000;
+  const hex = () =>
+    Array.from({ length: 8 }, () => r.int(16).toString(16)).join("");
+  crypto.randomUUID = () =>
+    `${hex()}-${hex().slice(4)}-${hex().slice(4)}-${hex().slice(4)}-${hex()}${hex().slice(4)}`;
+  Date.now = () => clock++;
+  // Two docs sharing a client id would corrupt each other's edits.
+  const used = new Set<number>();
+  return {
+    clientId() {
+      let id = 1 + r.int(2 ** 31);
+      while (used.has(id)) id = 1 + r.int(2 ** 31);
+      used.add(id);
+      return id;
+    },
+    restore() {
+      crypto.randomUUID = randomUUID;
+      Date.now = now;
+    },
+  };
+}
+
+// "mesh": peers send to each other directly, dropping and reordering
+// messages. "relay": everything goes through one server in order, the way
+// Hocuspocus delivers it.
+export type Network = "mesh" | "relay";
+
+export function runSeed(seed: number, ops: number, network: Network = "mesh") {
+  const pinned = pinRandomness(seed);
+  try {
+    const r = rng(seed);
+    const count = 2 + (seed % 15);
+    const docs = Array.from({ length: count }, () => {
+      const doc = new Y.Doc();
+      doc.clientID = pinned.clientId();
+      return doc;
+    });
+    const stuck =
+      network === "mesh"
+        ? mesh(r, docs, ops)
+        : relay(r, docs, ops, pinned.clientId());
+    const states = docs.map(state);
+    return {
+      count,
+      // How many docs were left with parked updates before any resync.
+      stuck,
+      converged: docs.every(settled) && states.every((s) => s === states[0]),
+      state: states[0],
+    };
+  } finally {
+    pinned.restore();
+  }
+}
+
+function settled(doc: Y.Doc) {
+  return !doc.store.pendingStructs && !doc.store.pendingDs;
+}
+
+function mesh(r: Rng, docs: Y.Doc[], ops: number) {
+  const count = docs.length;
+  const clients: Client[] = docs.map((doc, i) => {
+    const client: Client = { doc, outbox: docs.map(() => []) };
     doc.on("update", (update: Uint8Array, origin: unknown) => {
       if (origin === "net") return;
       for (let j = 0; j < count; j++)
         if (j !== i) client.outbox[j].push(update);
     });
-    clients.push(client);
-  }
+    return client;
+  });
 
   for (let op = 0; op < ops; op++) {
-    randomOp(r, r.pick(clients).doc);
+    randomOp(r, r.pick(docs));
     // Let some messages through, in random order between random peers.
     for (let k = r.int(3); k > 0; k--) {
       const from = r.int(count);
@@ -206,7 +273,58 @@ export function runSeed(seed: number, ops: number) {
   for (let from = 0; from < count; from++)
     for (let to = 0; to < count; to++)
       if (from !== to) deliver(r, clients, from, to, true);
+  const stuck = docs.filter((doc) => !settled(doc)).length;
 
-  const states = clients.map((c) => state(c.doc));
-  return { count, converged: states.every((s) => s === states[0]) };
+  // Then every pair syncs state vectors, as a provider does on reconnect.
+  // After many out-of-order batches Yjs can leave an update parked as
+  // pending even though every part of it arrived, and it only retries when
+  // newer data comes in. The relay network checks that in-order delivery,
+  // which is what Redline's clients get, never needs this.
+  for (const from of docs)
+    for (const to of docs)
+      if (from !== to)
+        Y.applyUpdate(
+          to,
+          Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)),
+          "net",
+        );
+  return stuck;
+}
+
+function relay(r: Rng, docs: Y.Doc[], ops: number, serverId: number) {
+  const server = new Y.Doc();
+  server.clientID = serverId;
+  // Each queue is first in, first out, like one WebSocket each way.
+  const up: Uint8Array[][] = docs.map(() => []);
+  const down: Uint8Array[][] = docs.map(() => []);
+  docs.forEach((doc, i) =>
+    doc.on("update", (update: Uint8Array, origin: unknown) => {
+      if (origin !== "net") up[i].push(update);
+    }),
+  );
+  server.on("update", (update: Uint8Array, origin: unknown) => {
+    docs.forEach((_, j) => {
+      if (j !== origin) down[j].push(update);
+    });
+  });
+  // Both ends batch whatever is waiting into one message, as Hocuspocus does.
+  const flush = (queue: Uint8Array[], into: Y.Doc, origin: unknown) => {
+    const batch = queue.splice(0, 1 + r.int(queue.length));
+    Y.applyUpdate(into, Y.mergeUpdates(batch), origin);
+  };
+  const step = (everything: boolean) => {
+    const i = r.int(docs.length);
+    if (up[i].length > 0 && (everything || r.chance(0.5)))
+      flush(up[i], server, i);
+    if (down[i].length > 0 && (everything || r.chance(0.5)))
+      flush(down[i], docs[i], "net");
+  };
+
+  for (let op = 0; op < ops; op++) {
+    randomOp(r, r.pick(docs));
+    for (let k = r.int(3); k > 0; k--) step(false);
+  }
+  while (up.some((q) => q.length > 0) || down.some((q) => q.length > 0))
+    step(true);
+  return docs.filter((doc) => !settled(doc)).length;
 }

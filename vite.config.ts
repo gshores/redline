@@ -5,6 +5,5 @@ export default defineConfig({
   plugins: [react()],
   test: {
     include: ["tests/**/*.test.ts"],
-    testTimeout: 120_000,
   },
 });

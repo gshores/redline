@@ -7,10 +7,12 @@ import {
   addSlide,
   type Deck,
   readDeck,
+  setNotes,
   type SlideElement,
 } from "../src/shared/deck";
 import { layoutText } from "../src/shared/render";
 import { seedDemoDeck } from "../src/shared/seed";
+import { children, parseXml, type XmlNode } from "../src/shared/xml";
 import { rng } from "./random";
 
 const EMU_PER_PX = 9525;
@@ -124,4 +126,51 @@ describe(".pptx export", () => {
       );
     }
   });
+
+  it("writes slides that read back as XML, with the text as written", async () => {
+    const doc = new Y.Doc();
+    seedDemoDeck(doc);
+    addElement(doc, readDeck(doc).slides[0].id, {
+      type: "text",
+      text: 'Revenue <up> & "steady"',
+    });
+    const deck = readDeck(doc);
+    const { slides } = await unzip(deck);
+    deck.slides.forEach((slide, i) => {
+      expect(slides[i]).not.toMatch(NOT_XML);
+      const root = parseXml(slides[i]);
+      expect(root.children.map((c) => c.name)).toEqual(["p:sld"]);
+      expect(runs(root).filter(Boolean)).toEqual(
+        slide.elements
+          .flatMap((el) => layoutText(el).lines.map((l) => l.text))
+          .filter(Boolean),
+      );
+    });
+  });
+
+  it("leaves out characters XML forbids, like U+0001 and U+000B", async () => {
+    const doc = new Y.Doc();
+    const slideId = addSlide(doc);
+    addElement(doc, slideId, { type: "text", text: "a\u0001b\u000bc" });
+    setNotes(doc, slideId, "say\u0002 this");
+    const { zip, slides } = await unzip(readDeck(doc));
+    expect(slides[0]).not.toMatch(NOT_XML);
+    expect(runs(parseXml(slides[0])).filter(Boolean)).toEqual(["abc"]);
+    const notes = await zip
+      .file("ppt/notesSlides/notesSlide1.xml")!
+      .async("string");
+    expect(notes).not.toMatch(NOT_XML);
+    expect(notes).toContain("say this");
+  });
 });
+
+// Characters XML 1.0 doesn't allow anywhere, even escaped.
+// eslint-disable-next-line no-control-regex
+const NOT_XML = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/;
+
+function runs(node: XmlNode): string[] {
+  return [
+    ...children(node, "a:t").map((t) => t.text),
+    ...node.children.flatMap(runs),
+  ];
+}

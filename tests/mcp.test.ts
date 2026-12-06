@@ -1,7 +1,7 @@
+import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import * as Y from "yjs";
 import { readDeck, setNotes } from "../src/shared/deck";
-import { listProposals } from "../src/shared/proposals";
+import { acceptProposal, listProposals } from "../src/shared/proposals";
 import {
   callJson,
   CLAUDE,
@@ -17,11 +17,13 @@ interface Box {
 }
 interface ReadDeck {
   slideCount: number;
-  slides: { number: number; id: string; boxes: Box[] }[];
+  slides: { number: number; id: string; notes: string; boxes: Box[] }[];
 }
 
+// Each test uses its own deck id, so tests can run alone or in any order.
 describe("MCP server on its own", () => {
   const decks = memoryDecks();
+  const openDeck = (deckId: string) => decks.withDeck(deckId, (doc) => doc);
   let mcp: Awaited<ReturnType<typeof startMcpOnly>>;
 
   beforeAll(async () => {
@@ -29,12 +31,45 @@ describe("MCP server on its own", () => {
   });
   afterAll(() => mcp.close());
 
-  it("refuses a missing or unknown token", async () => {
-    await expect(connectAgent(mcp.url, "")).rejects.toThrow();
-    await expect(connectAgent(mcp.url, "rl_wrong")).rejects.toThrow();
+  it("refuses a missing, wrong or badly written token", async () => {
+    const post = (authorization?: string) =>
+      fetch(mcp.url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          ...(authorization ? { Authorization: authorization } : {}),
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: LATEST_PROTOCOL_VERSION,
+            capabilities: {},
+            clientInfo: { name: "test", version: "1.0.0" },
+          },
+        }),
+      });
+
+    for (const authorization of [
+      undefined,
+      "Bearer rl_wrong",
+      `bearer ${CLAUDE.token}`,
+      `Bearer ${CLAUDE.token}x`,
+    ]) {
+      const res = await post(authorization);
+      expect(res.status, authorization).toBe(401);
+      expect(await res.json()).toMatchObject({ error: { code: -32001 } });
+    }
+
+    const ok = await post(`Bearer ${CLAUDE.token}`);
+    expect(ok.status).toBe(200);
+    expect(await ok.text()).toContain('"redline"');
+    expect((await fetch(mcp.url)).status).toBe(405);
   });
 
-  it("lists the agent tools and none of them edit the deck", async () => {
+  it("exposes exactly these tools", async () => {
     const client = await connectAgent(mcp.url);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -52,6 +87,7 @@ describe("MCP server on its own", () => {
   });
 
   it("reads the deck, tables, a render and lint results", async () => {
+    // The only test on the default deck, "demo".
     const client = await connectAgent(mcp.url);
     const deck = await callJson<ReadDeck>(client, "read_deck");
     expect(deck.slides).toHaveLength(3);
@@ -74,13 +110,17 @@ describe("MCP server on its own", () => {
 
   it("reads one slide on its own", async () => {
     const client = await connectAgent(mcp.url);
-    const all = await callJson<ReadDeck>(client, "read_deck");
-    const one = await callJson<ReadDeck>(client, "read_deck", { slide: 2 });
+    const deck = "one-slide";
+    const all = await callJson<ReadDeck>(client, "read_deck", { deck });
+    const one = await callJson<ReadDeck>(client, "read_deck", {
+      deck,
+      slide: 2,
+    });
     expect(one).toEqual({ slideCount: 3, slides: [all.slides[1]] });
 
     const missing = await client.callTool({
       name: "read_deck",
-      arguments: { slide: 9 },
+      arguments: { deck, slide: 9 },
     });
     expect(missing.isError).toBe(true);
     expect(JSON.stringify(missing.content)).toContain("no slide 9");
@@ -89,15 +129,17 @@ describe("MCP server on its own", () => {
 
   it("queues proposals in the agent's name without touching the deck", async () => {
     const client = await connectAgent(mcp.url);
-    const doc = decks.docs.get("demo") as Y.Doc;
+    const deck = "queue";
+    const doc = await openDeck(deck);
     const before = JSON.stringify(readDeck(doc));
 
-    const { slides } = await callJson<ReadDeck>(client, "read_deck");
+    const { slides } = await callJson<ReadDeck>(client, "read_deck", { deck });
     const title = slides[0].boxes[0];
     const result = await callJson<{ proposalId: string; status: string }>(
       client,
       "propose_update_box",
       {
+        deck,
         summary: "Shorter title",
         boxId: title.id,
         baseVersion: title.version,
@@ -106,17 +148,22 @@ describe("MCP server on its own", () => {
     );
     expect(result.status).toBe("pending");
     await callJson(client, "propose_add_box", {
+      deck,
       summary: "Add a note",
       slideId: slides[1].id,
       type: "text",
       text: "Source: finance",
     });
     await callJson(client, "propose_delete_box", {
+      deck,
       summary: "Drop the subtitle",
       boxId: slides[0].boxes[1].id,
       baseVersion: slides[0].boxes[1].version,
     });
-    await callJson(client, "propose_add_slide", { summary: "Add an appendix" });
+    await callJson(client, "propose_add_slide", {
+      deck,
+      summary: "Add an appendix",
+    });
 
     expect(JSON.stringify(readDeck(doc))).toBe(before);
     const queued = listProposals(doc);
@@ -124,30 +171,34 @@ describe("MCP server on its own", () => {
     expect(queued.every((p) => p.agent.name === CLAUDE.name)).toBe(true);
     expect(queued.every((p) => p.status === "pending")).toBe(true);
 
-    const listed = await callJson<{ id: string }[]>(client, "list_proposals");
+    const listed = await callJson<{ id: string }[]>(client, "list_proposals", {
+      deck,
+    });
     expect(listed.map((p) => p.id)).toContain(result.proposalId);
     await client.close();
   });
 
   it("refuses an edit based on an old version of the box", async () => {
     const client = await connectAgent(mcp.url);
-    const { slides } = await callJson<ReadDeck>(client, "read_deck");
+    const deck = "stale";
+    const { slides } = await callJson<ReadDeck>(client, "read_deck", { deck });
     await expect(
       callJson(client, "propose_update_box", {
+        deck,
         summary: "Edit",
         boxId: slides[0].boxes[0].id,
         baseVersion: "00000000",
         changes: { text: "x" },
       }),
     ).rejects.toThrow(/changed the box/);
+    expect(listProposals(await openDeck(deck))).toEqual([]);
     await client.close();
   });
 
   it("lets agents suggest fonts, alignment, borders and corners, and nothing else", async () => {
     const client = await connectAgent(mcp.url);
-    const { slides } = await callJson<ReadDeck>(client, "read_deck", {
-      deck: "styles",
-    });
+    const deck = "styles";
+    const { slides } = await callJson<ReadDeck>(client, "read_deck", { deck });
     const box = slides[1].boxes[0];
     const changes = {
       font: "Georgia",
@@ -160,49 +211,84 @@ describe("MCP server on its own", () => {
       radius: 12,
     };
     await callJson(client, "propose_update_box", {
-      deck: "styles",
+      deck,
       summary: "Restyle",
       boxId: box.id,
       baseVersion: box.version,
       changes,
     });
-    const doc = decks.docs.get("styles") as Y.Doc;
-    const [proposal] = listProposals(doc);
+    const [proposal] = listProposals(await openDeck(deck));
     expect(proposal.op).toMatchObject({ kind: "updateElement", changes });
-    // A picture's source isn't something an agent can set.
-    await callJson(client, "propose_update_box", {
-      deck: "styles",
-      summary: "Swap picture",
-      boxId: box.id,
-      baseVersion: box.version,
-      changes: { text: "x", src: "/api/images/evil.png" },
-    });
-    expect(JSON.stringify(listProposals(doc)[1].op)).not.toContain("evil");
     await expect(
       callJson(client, "propose_update_box", {
-        deck: "styles",
+        deck,
         summary: "Bad",
         boxId: box.id,
         baseVersion: box.version,
         changes: { align: "justify" },
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/align/);
+    await client.close();
+  });
+
+  it("drops ids, types, links and pictures from what agents send", async () => {
+    const client = await connectAgent(mcp.url);
+    const deck = "strip";
+    const doc = await openDeck(deck);
+    const { slides } = await callJson<ReadDeck>(client, "read_deck", { deck });
+    const box = slides[1].boxes[0];
+    const notAllowed = {
+      // An id already in the deck, so an accepted add would duplicate it.
+      id: box.id,
+      src: "/api/images/evil.png",
+      links: [{ tableId: "t", row: 0, col: 0, format: "plain", shown: "1" }],
+    };
+    await callJson(client, "propose_update_box", {
+      deck,
+      summary: "Swap it",
+      boxId: box.id,
+      baseVersion: box.version,
+      changes: { text: "x", type: "image", ...notAllowed },
+    });
+    await callJson(client, "propose_add_box", {
+      deck,
+      summary: "Add one",
+      slideId: slides[1].id,
+      type: "text",
+      text: "y",
+      ...notAllowed,
+    });
+
+    const [update, add] = listProposals(doc);
+    expect(update.op).toEqual({
+      kind: "updateElement",
+      elementId: box.id,
+      baseVersion: box.version,
+      changes: { text: "x" },
+    });
+    expect(add.op).toEqual({
+      kind: "addElement",
+      slideId: slides[1].id,
+      element: { type: "text", text: "y" },
+    });
+
+    expect(acceptProposal(doc, add.id, "Jordan").ok).toBe(true);
+    const ids = readDeck(doc).slides.flatMap((s) => [
+      s.id,
+      ...s.elements.map((el) => el.id),
+    ]);
+    expect(new Set(ids).size).toBe(ids.length);
     await client.close();
   });
 
   it("lets agents suggest lists, spacing, rotation, lines and shapes, and see notes", async () => {
     const client = await connectAgent(mcp.url);
-    const doc = decks.docs.get("demo") as Y.Doc;
+    const deck = "lists";
+    const doc = await openDeck(deck);
     setNotes(doc, readDeck(doc).slides[0].id, "Lead with growth");
-    const { slides } = await callJson<
-      ReadDeck & { slides: { notes: string }[] }
-    >(client, "read_deck", { deck: "lists" });
-    expect(slides[0].notes).toBe("");
-    const demoDeck = await callJson<{ slides: { notes: string }[] }>(
-      client,
-      "read_deck",
-    );
-    expect(demoDeck.slides[0].notes).toBe("Lead with growth");
+    const { slides } = await callJson<ReadDeck>(client, "read_deck", { deck });
+    expect(slides[0].notes).toBe("Lead with growth");
+    expect(slides[1].notes).toBe("");
 
     const box = slides[1].boxes[0];
     const changes = {
@@ -217,14 +303,14 @@ describe("MCP server on its own", () => {
       opacity: 0.5,
     };
     await callJson(client, "propose_update_box", {
-      deck: "lists",
+      deck,
       summary: "Make it a list",
       boxId: box.id,
       baseVersion: box.version,
       changes,
     });
     await callJson(client, "propose_add_box", {
-      deck: "lists",
+      deck,
       summary: "Point at it",
       slideId: slides[1].id,
       type: "arrow",
@@ -232,36 +318,36 @@ describe("MCP server on its own", () => {
       h: 0,
       stroke: "#dc2626",
     });
-    const lists = decks.docs.get("lists") as Y.Doc;
-    const [update, add] = listProposals(lists);
+    const [update, add] = listProposals(doc);
     expect(update.op).toMatchObject({ kind: "updateElement", changes });
     expect(add.op).toMatchObject({
       kind: "addElement",
       element: { type: "arrow", h: 0 },
     });
     // The deck itself is untouched until a person accepts.
-    expect(readDeck(lists).slides[1].elements).toHaveLength(
+    expect(readDeck(doc).slides[1].elements).toHaveLength(
       slides[1].boxes.length,
     );
     await expect(
       callJson(client, "propose_update_box", {
-        deck: "lists",
+        deck,
         summary: "Bad",
         boxId: box.id,
         baseVersion: box.version,
         changes: { rotation: 400 },
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/rotation/);
     await client.close();
   });
 
   it("keeps decks apart", async () => {
     const client = await connectAgent(mcp.url);
     await callJson(client, "propose_add_slide", {
-      deck: "other",
+      deck: "apart-a",
       summary: "New slide",
     });
-    expect(listProposals(decks.docs.get("other") as Y.Doc)).toHaveLength(1);
+    expect(listProposals(await openDeck("apart-a"))).toHaveLength(1);
+    expect(listProposals(await openDeck("apart-b"))).toHaveLength(0);
     await client.close();
   });
 });

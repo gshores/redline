@@ -285,14 +285,16 @@ function boxOf(chain: XmlNode[]): Placement | undefined {
     const xfrm = child(shapeProps(shape), "a:xfrm");
     const off = child(xfrm, "a:off");
     const ext = child(xfrm, "a:ext");
+    // A missing or broken number would make the box NaN, so it counts as 0.
+    const n = (node: XmlNode, key: string) => Number(node.attrs[key]) || 0;
     if (off && xfrm && ext)
       return {
-        x: Number(off.attrs.x),
-        y: Number(off.attrs.y),
-        w: Number(ext.attrs.cx),
-        h: Number(ext.attrs.cy),
-        // In 60,000ths of a degree.
-        rotation: Math.round(Number(xfrm.attrs.rot ?? 0) / 60000) % 360,
+        x: n(off, "x"),
+        y: n(off, "y"),
+        w: n(ext, "cx"),
+        h: n(ext, "cy"),
+        // In 60,000ths of a degree, and may be negative; Redline keeps 0-359.
+        rotation: ((Math.round(n(xfrm, "rot") / 60000) % 360) + 360) % 360,
         flipH: xfrm.attrs.flipH === "1",
         flipV: xfrm.attrs.flipV === "1",
       };

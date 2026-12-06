@@ -110,6 +110,24 @@ describe("version history", () => {
     expect(getElement(doc, box.id)?.text).toBe(box.text);
   });
 
+  it("keeps pending suggestions on boxes a restore didn't change", () => {
+    const { doc, box } = demo();
+    const id = saveVersion(doc, "Start", "Jordan");
+    const other = readDeck(doc).slides[1].elements[0];
+    const p = addProposal(doc, claude, "Tweak", {
+      kind: "updateElement",
+      elementId: other.id,
+      baseVersion: elementVersion(other),
+      changes: { text: "Claude's tweak" },
+    });
+    updateElement(doc, box.id, { text: "Edited after the save" });
+
+    restoreVersion(doc, id, "Jordan");
+    expect(staleReason(doc, p.op)).toBeNull();
+    expect(acceptProposal(doc, p.id, "Jordan").ok).toBe(true);
+    expect(getElement(doc, other.id)?.text).toBe("Claude's tweak");
+  });
+
   it(`keeps only the latest ${AUTO_VERSIONS_KEPT} automatic versions and every named one`, () => {
     const { doc } = demo();
     saveVersion(doc, "Named", "Jordan");
@@ -152,6 +170,24 @@ describe("version history", () => {
     expect(JSON.stringify(readDeck(a))).toBe(saved);
     expect(JSON.stringify(readDeck(b))).toBe(saved);
     expect(listVersions(a)).toEqual(listVersions(b));
+  });
+
+  // A known limit (README): a restore replaces every slide, so an edit made
+  // while the restore is on its way lands on a slide that no longer exists.
+  // If restores ever keep such edits, this test should flip.
+  it("loses an edit made at the same time as a restore, as documented", () => {
+    const { doc: jordan, box } = demo();
+    const id = saveVersion(jordan, "Start", "Jordan");
+    const sam = new Y.Doc();
+    Y.applyUpdate(sam, Y.encodeStateAsUpdate(jordan));
+
+    updateElement(sam, box.id, { text: "Sam's" });
+    restoreVersion(jordan, id, "Jordan");
+    Y.applyUpdate(sam, Y.encodeStateAsUpdate(jordan));
+    Y.applyUpdate(jordan, Y.encodeStateAsUpdate(sam));
+
+    expect(getElement(jordan, box.id)?.text).toBe(box.text);
+    expect(readDeck(sam)).toEqual(readDeck(jordan));
   });
 });
 

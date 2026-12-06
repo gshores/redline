@@ -94,8 +94,9 @@ At 67 ms, each keystroke on a deck this size took longer than four frames at
   - To make sure the checker can fail, two small behavior changes were planted
     and then undone: `findElement` returning the last match, and millions
     rounding to two decimals. It caught both.
-- **`tests/speedups.test.ts`** keeps `formatNumber` and `versionDifferences`
-  tied to the plain code they replaced, including repeated ids and repeated
+- **`tests/speedups.test.ts`** keeps `versionDifferences` tied to the plain
+  code it replaced (`formatNumber`'s copy was dropped once
+  `tests/links.test.ts` covered every format), including repeated ids and repeated
   comparisons that use the cached strings.
 - **The editor** showed the same suggestion text and version summaries as
   before, with no console errors.

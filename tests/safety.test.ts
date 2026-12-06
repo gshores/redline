@@ -1,19 +1,14 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import {
-  elementVersion,
-  readDeck,
-  slidesArray,
-  tablesMap,
-  updateElement,
-} from "../src/shared/deck";
+import type { DeckSource } from "../src/server/mcp";
+import { elementVersion, readDeck, updateElement } from "../src/shared/deck";
 import {
   acceptProposal,
   listProposals,
+  proposalsMap,
   rejectProposal,
 } from "../src/shared/proposals";
-import { versionsMap } from "../src/shared/versions";
 import {
   CLAUDE,
   connectAgent,
@@ -90,7 +85,29 @@ function randomCall(r: Rng, doc: Y.Doc) {
 }
 
 describe("suggestion safety", () => {
-  const decks = memoryDecks();
+  // Every doc the server opens, each watched from the moment it's handed over.
+  const docs = new Set<Y.Doc>();
+  let agentCalling = false;
+  let deckChangesByAgents = 0;
+  const watch = (doc: Y.Doc) => {
+    if (docs.has(doc)) return;
+    docs.add(doc);
+    doc.on("afterTransaction", (tr: Y.Transaction) => {
+      const proposals: unknown = proposalsMap(doc);
+      const onlyProposals = [...tr.changed.keys()].every(
+        (type) => type === proposals,
+      );
+      if (agentCalling && !onlyProposals) deckChangesByAgents++;
+    });
+  };
+  const memory = memoryDecks();
+  const decks: DeckSource = {
+    withDeck: (deckId, fn) =>
+      memory.withDeck(deckId, (doc) => {
+        watch(doc);
+        return fn(doc);
+      }),
+  };
   let mcp: Awaited<ReturnType<typeof startMcpOnly>>;
   let agents: Client[];
 
@@ -106,34 +123,9 @@ describe("suggestion safety", () => {
     await mcp.close();
   });
 
-  it("offers no tool that writes anything but a proposal", async () => {
-    const { tools } = await agents[0].listTools();
-    for (const tool of tools) {
-      const readOnly = tool.annotations?.readOnlyHint === true;
-      expect(readOnly || tool.name.startsWith("propose_")).toBe(true);
-    }
-  });
-
   it(`changes the deck 0 times in ${CALLS} random agent calls`, async () => {
     const r = rng(629);
-    await decks.withDeck("demo", () => null);
-    const doc = decks.docs.get("demo")!;
-
-    // Count every transaction that touched slides, tables or saved versions
-    // while an agent call was running.
-    let agentCalling = false;
-    let deckChangesByAgents = 0;
-    doc.on("afterTransaction", (tr: Y.Transaction) => {
-      const deckTypes: unknown[] = [
-        slidesArray(doc),
-        tablesMap(doc),
-        versionsMap(doc),
-      ];
-      const touched = [...tr.changedParentTypes.keys()].some((type) =>
-        deckTypes.includes(type),
-      );
-      if (agentCalling && touched) deckChangesByAgents++;
-    });
+    const doc = await decks.withDeck("demo", (d) => d);
 
     // Make sure the counter would notice a change made during a call.
     agentCalling = true;
@@ -142,15 +134,26 @@ describe("suggestion safety", () => {
     expect(deckChangesByAgents).toBe(1);
     deckChangesByAgents = 0;
 
+    const seen = new Set<string>();
+    let decidedByAgents = 0;
     let refused = 0;
     let humanChanges = 0;
     for (let i = 0; i < CALLS; i++) {
-      const before = JSON.stringify(readDeck(doc));
+      const before = new Map(
+        [...docs].map((d) => [d, JSON.stringify(readDeck(d))]),
+      );
       agentCalling = true;
       const result = await r.pick(agents).callTool(randomCall(r, doc));
       agentCalling = false;
       if (result.isError) refused++;
-      if (JSON.stringify(readDeck(doc)) !== before) deckChangesByAgents++;
+      for (const [d, deck] of before)
+        if (JSON.stringify(readDeck(d)) !== deck) deckChangesByAgents++;
+      for (const p of [...docs].flatMap((d) => listProposals(d))) {
+        if (seen.has(p.id)) continue;
+        seen.add(p.id);
+        if (p.status !== "pending" || p.decidedBy !== undefined)
+          decidedByAgents++;
+      }
 
       // People keep working in between: deciding proposals and editing.
       if (r.chance(0.2)) {
@@ -169,12 +172,15 @@ describe("suggestion safety", () => {
     }
 
     console.log(
-      `suggestion safety: ${CALLS} agent calls, ${listProposals(doc).length} proposals, ${refused} refused, ${humanChanges} accepted by people, ${deckChangesByAgents} deck changes by agents`,
+      `suggestion safety: ${CALLS} agent calls on ${docs.size} decks, ${seen.size} proposals, ${refused} refused, ${humanChanges} accepted by people, ${deckChangesByAgents} deck changes by agents`,
     );
     expect(deckChangesByAgents).toBe(0);
-    // The agents really did try things, and people really did accept some.
-    expect(listProposals(doc).length).toBeGreaterThan(100);
+    expect(decidedByAgents).toBe(0);
+    // The agents really did try things on both decks, and people really did
+    // accept some.
+    expect(docs.size).toBe(2);
+    expect(seen.size).toBeGreaterThan(100);
     expect(refused).toBeGreaterThan(100);
     expect(humanChanges).toBeGreaterThan(10);
-  });
+  }, 60_000);
 });

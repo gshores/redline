@@ -16,12 +16,14 @@ function decode(text: string): string {
   return text.replace(
     /&(lt|gt|amp|quot|apos|#\d+|#x[0-9a-fA-F]+);/g,
     (_, entity: string) => {
-      if (entity[0] === "#")
-        return String.fromCodePoint(
+      if (entity[0] === "#") {
+        const code =
           entity[1] === "x"
             ? parseInt(entity.slice(2), 16)
-            : parseInt(entity.slice(1), 10),
-        );
+            : parseInt(entity.slice(1), 10);
+        // One bad character shouldn't stop a whole deck from importing.
+        return code <= 0x10ffff ? String.fromCodePoint(code) : "\ufffd";
+      }
       return { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" }[
         entity as "lt"
       ];

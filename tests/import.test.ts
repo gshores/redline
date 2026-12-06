@@ -122,6 +122,26 @@ async function handMadeDeck() {
   return zip.generateAsync({ type: "uint8array" });
 }
 
+const RED = '<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>';
+
+// A 16:9 deck at Redline's own size, with one slide of these shapes.
+async function oneSlideDeck(shapes: string) {
+  const zip = new JSZip();
+  zip.file(
+    "ppt/presentation.xml",
+    `<p:presentation ${NS}><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="9144000" cy="5143500"/></p:presentation>`,
+  );
+  zip.file(
+    "ppt/_rels/presentation.xml.rels",
+    rels(["rId1", "slides/slide1.xml"]),
+  );
+  zip.file(
+    "ppt/slides/slide1.xml",
+    `<p:sld ${NS}><p:cSld><p:spTree>${shapes}</p:spTree></p:cSld></p:sld>`,
+  );
+  return zip.generateAsync({ type: "uint8array" });
+}
+
 describe("reading XML", () => {
   it("reads elements, attributes, text and entities in order", () => {
     const root = parseXml(
@@ -133,6 +153,12 @@ describe("reading XML", () => {
     expect(a.children.map((c) => c.name)).toEqual(["b", "c"]);
     expect(a.text).toBe("Tom <&A>");
     expect(a.children[1].text).toBe("<raw>");
+  });
+
+  it("turns a character reference past Unicode into U+FFFD", () => {
+    const root = parseXml(`<a b="&#1114112;">x&#x110000;y</a>`);
+    expect(root.children[0].text).toBe("x\ufffdy");
+    expect(root.children[0].attrs.b).toBe("\ufffd");
   });
 });
 
@@ -349,15 +375,56 @@ describe(".pptx import", () => {
     ).rejects.toThrow();
   });
 
-  it("reads the demo deck back the same, box for box", async () => {
+  it("keeps the text of linked numbers but not the links", async () => {
+    // PowerPoint has no source tables, so the export writes the numbers as
+    // plain text and the import has nothing to link them to.
     const doc = new Y.Doc();
     seedDemoDeck(doc);
     const deck = readDeck(doc);
-    const back = await readPptx(await exportPptx(deck), fakeSave);
     expect(
-      back.slides.map((s) => s.elements.map((el) => [el.x, el.y, el.w, el.h])),
-    ).toEqual(
-      deck.slides.map((s) => s.elements.map((el) => [el.x, el.y, el.w, el.h])),
+      deck.slides.some((s) => s.elements.some((el) => el.links.length)),
+    ).toBe(true);
+    const back = await readPptx(await exportPptx(deck), fakeSave);
+    // The export breaks lines where Redline wraps them.
+    const words = (text: string) => text.split(/\s+/).join(" ");
+    expect(
+      back.slides.map((s) => s.elements.map((el) => words(el.text))),
+    ).toEqual(deck.slides.map((s) => s.elements.map((el) => words(el.text))));
+    for (const slide of back.slides)
+      for (const el of slide.elements) expect(el.links).toEqual([]);
+  });
+
+  it("keeps turns between 0 and 359 degrees", async () => {
+    const turned = (rot: number) =>
+      `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Box"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm rot="${rot}"><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm><a:prstGeom prst="rect"/>${RED}</p:spPr></p:sp>`;
+    const { slides } = await readPptx(
+      await oneSlideDeck(
+        [-5400000, 27000000, -21600000, 5400000].map(turned).join(""),
+      ),
+      fakeSave,
     );
+    expect(slides[0].elements.map((el) => el.rotation)).toEqual([
+      270, 90, 0, 90,
+    ]);
+  });
+
+  it("puts a box with no offset at the corner", async () => {
+    const { slides } = await readPptx(
+      await oneSlideDeck(
+        `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Box"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off/><a:ext cx="952500" cy="476250"/></a:xfrm>${RED}</p:spPr></p:sp>`,
+      ),
+      fakeSave,
+    );
+    expect(slides[0].elements[0]).toMatchObject({ x: 0, y: 0, w: 100, h: 50 });
+  });
+
+  it("reads past a character that doesn't exist", async () => {
+    const { slides } = await readPptx(
+      await oneSlideDeck(
+        `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Text"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(0, 0, 952500, 476250)}</p:spPr><p:txBody><a:bodyPr/><a:p><a:r><a:t>Odd &#x110000; one</a:t></a:r></a:p></p:txBody></p:sp>`,
+      ),
+      fakeSave,
+    );
+    expect(slides[0].elements[0].text).toBe("Odd \ufffd one");
   });
 });

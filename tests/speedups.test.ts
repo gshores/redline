@@ -4,7 +4,6 @@ import {
   addElement,
   addSlide,
   type Deck,
-  formatNumber,
   readDeck,
   setCell,
   updateElement,
@@ -14,28 +13,7 @@ import { versionDifferences } from "../src/shared/versions";
 import { rng } from "./random";
 
 // The speed-ups in PERFORMANCE.md must not change what anything returns.
-// These compare the faster code with the plain code it replaced.
-
-function formatNumberBefore(value: string, format: string): string {
-  const n = Number(value.replace(/[$,%\s]/g, ""));
-  if (format === "plain" || value.trim() === "" || !Number.isFinite(n))
-    return value.trim();
-  const grouped = (x: number, digits: number) =>
-    x.toLocaleString("en-US", {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: digits,
-    });
-  switch (format) {
-    case "number":
-      return grouped(n, 2);
-    case "currency":
-      return `$${grouped(n, 2)}`;
-    case "millions":
-      return `$${grouped(n / 1_000_000, 1)}M`;
-    default:
-      return `${grouped(n, 1)}%`;
-  }
-}
+// This compares the faster code with the plain code it replaced.
 
 function versionDifferencesBefore(version: Deck, now: Deck) {
   const current = new Map(now.slides.map((s) => [s.id, JSON.stringify(s)]));
@@ -57,18 +35,6 @@ function versionDifferencesBefore(version: Deck, now: Deck) {
 }
 
 describe("speed-ups keep the same results", () => {
-  it("formatNumber matches toLocaleString", () => {
-    const r = rng(11);
-    const formats = ["number", "currency", "millions", "percent"] as const;
-    for (let i = 0; i < 5000; i++) {
-      const value = String((r.next() - 0.5) * 10 ** r.int(14));
-      for (const format of formats)
-        expect(formatNumber(value, format)).toBe(
-          formatNumberBefore(value, format),
-        );
-    }
-  });
-
   it("versionDifferences matches comparing every slide each time", () => {
     const r = rng(12);
     const doc = new Y.Doc();

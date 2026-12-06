@@ -104,6 +104,9 @@ describe("conflicts", () => {
     await decks.withDeck("demo", () => null);
     const server = decks.docs.get("demo")!;
     const people = [new Y.Doc(), new Y.Doc()];
+    // Yjs settles concurrent edits by client id, which is random, so fixed
+    // ones let a run be replayed from its seed.
+    [server, ...people].forEach((doc, i) => (doc.clientID = i + 1));
     const net = network([server, ...people]);
     net.flushAll();
 
@@ -158,9 +161,11 @@ describe("conflicts", () => {
 
       // Someone decides a waiting proposal on their own screen.
       const person = r.pick(people);
-      const pending = listProposals(person).filter(
-        (p) => p.status === "pending",
-      );
+      // By summary, which is unique, not by time and random id as listed,
+      // so a run can be replayed from its seed.
+      const pending = listProposals(person)
+        .filter((p) => p.status === "pending")
+        .sort((a, b) => a.summary.localeCompare(b.summary));
       const p = pending.length && r.chance(0.5) ? r.pick(pending) : null;
       if (p?.op.kind === "updateElement") {
         const before = boxState(getElement(person, p.op.elementId));
@@ -189,5 +194,5 @@ describe("conflicts", () => {
     // And everyone ends up with the same deck.
     const states = [server, ...people].map((d) => JSON.stringify(readDeck(d)));
     expect(new Set(states).size).toBe(1);
-  });
+  }, 20_000);
 });

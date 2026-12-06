@@ -12,13 +12,19 @@ import {
 } from "../src/shared/deck";
 import { indentParagraphs, MAX_LEVEL } from "../src/shared/indent";
 import { lintDeck } from "../src/shared/lint";
-import { renderSlideSvg } from "../src/shared/render";
+import {
+  LINE_HEIGHT,
+  layoutText,
+  LIST_INDENT,
+  renderSlideSvg,
+} from "../src/shared/render";
 import {
   listVersions,
   restoreVersion,
   saveVersion,
   versionsMap,
 } from "../src/shared/versions";
+import { parseXml, type XmlNode } from "../src/shared/xml";
 
 function deckWith(...boxes: Parameters<typeof addElement>[2][]) {
   const doc = new Y.Doc();
@@ -30,9 +36,32 @@ function deckWith(...boxes: Parameters<typeof addElement>[2][]) {
 const render = (box: Parameters<typeof addElement>[2]) =>
   renderSlideSvg(deckWith(box).deck.slides[0]);
 
-// A 400x300 box at (100, 50) with 20 px text: text starts 8 px in, and a list
-// level is 30 px.
+// Every element of an SVG with this name, depth first.
+function find(svg: string, name: string): XmlNode[] {
+  const walk = (node: XmlNode): XmlNode[] => [
+    ...(node.name === name ? [node] : []),
+    ...node.children.flatMap(walk),
+  ];
+  return walk(parseXml(svg));
+}
+
+// Each line of text drawn, with the decoration of the <text> it's in.
+const tspans = (svg: string) =>
+  find(svg, "text").flatMap((text) =>
+    text.children.map((span) => ({
+      x: Number(span.attrs.x),
+      y: Number(span.attrs.y),
+      text: span.text,
+      decoration: text.attrs["text-decoration"],
+    })),
+  );
+
+const points = (polygon: XmlNode) =>
+  polygon.attrs.points.split(" ").map((p) => p.split(",").map(Number));
+
+// A 400x300 box at (100, 50) with 20 px text.
 const BOX = { x: 100, y: 50, w: 400, h: 300, fontSize: 20 };
+const STEP = BOX.fontSize * LIST_INDENT;
 
 describe("lists", () => {
   it("hangs bullets to the left of each level's text", () => {
@@ -42,13 +71,24 @@ describe("lists", () => {
       list: "bullet",
       text: "One\n\tTwo\nThree",
     });
-    // Baselines are 24 px apart, the first at 50 + 8 + 18.
-    expect(svg).toContain(
-      '<tspan x="108" y="76">•</tspan><tspan x="138" y="100">–</tspan><tspan x="108" y="124">•</tspan>',
-    );
-    expect(svg).toContain(
-      '<tspan x="138" y="76">One</tspan><tspan x="168" y="100">Two</tspan><tspan x="138" y="124">Three</tspan>',
-    );
+    const spans = tspans(svg);
+    const marks = spans.filter((s) => ["•", "–"].includes(s.text));
+    const lines = spans.filter((s) => !marks.includes(s));
+    expect(marks.map((m) => m.text)).toEqual(["•", "–", "•"]);
+    expect(lines.map((l) => l.text)).toEqual(["One", "Two", "Three"]);
+    // Each bullet hangs one step left of its line, on the same baseline.
+    lines.forEach((line, i) => {
+      expect(line.x - marks[i].x).toBe(STEP);
+      expect(line.y).toBe(marks[i].y);
+    });
+    // A level indents one more step.
+    expect(lines.map((l) => l.x - lines[0].x)).toEqual([0, STEP, 0]);
+    const lineHeight = BOX.fontSize * LINE_HEIGHT;
+    expect(lines.map((l) => l.y - lines[0].y)).toEqual([
+      0,
+      lineHeight,
+      2 * lineHeight,
+    ]);
   });
 
   it("numbers each level on its own and skips empty paragraphs", () => {
@@ -58,8 +98,8 @@ describe("lists", () => {
       list: "number",
       text: "One\n\tSub\n\tSub\n\nTwo\n\tSub",
     });
-    const markers = [...svg.matchAll(/<tspan x="(?:108|138)"[^>]*>([^<]+)</g)]
-      .map((m) => m[1])
+    const markers = tspans(svg)
+      .map((s) => s.text)
       .filter((t) => /\.$/.test(t));
     expect(markers).toEqual(["1.", "a.", "b.", "2.", "a."]);
   });
@@ -78,9 +118,10 @@ describe("lists", () => {
   it("wraps list text in the space right of the bullet", () => {
     const words = "word ".repeat(40).trim();
     const lines = (list: "none" | "bullet") =>
-      render({ type: "text", ...BOX, list, text: `\t\t${words}` }).split(
-        "<tspan",
-      ).length;
+      layoutText(
+        deckWith({ type: "text", ...BOX, list, text: `\t\t${words}` }).deck
+          .slides[0].elements[0],
+      ).lines.length;
     expect(lines("bullet")).toBeGreaterThan(lines("none"));
   });
 
@@ -113,8 +154,10 @@ describe("text and shape looks", () => {
       strike: true,
       text: "Hi",
     });
-    expect(svg).toMatch(/<text [^>]*>(<tspan[^>]*>•<\/tspan>)<\/text>/);
-    expect(svg).toContain('text-decoration="underline line-through"');
+    expect(tspans(svg).map((s) => [s.text, s.decoration])).toEqual([
+      ["•", undefined],
+      ["Hi", "underline line-through"],
+    ]);
   });
 
   it("spaces lines by the line spacing", () => {
@@ -124,7 +167,9 @@ describe("text and shape looks", () => {
       lineSpacing: 2,
       text: "One\nTwo",
     });
-    expect(svg).toContain('y="76">One</tspan><tspan x="108" y="124">Two');
+    const [one, two] = tspans(svg);
+    expect(two.x).toBe(one.x);
+    expect(two.y - one.y).toBe(BOX.fontSize * LINE_HEIGHT * 2);
   });
 
   it("turns, mirrors and fades shapes", () => {
@@ -136,20 +181,35 @@ describe("text and shape looks", () => {
       opacity: 0.5,
     });
     expect(svg).toContain('transform="rotate(30 300 200)"');
-    // Flipped top to bottom, the point is at the bottom.
-    expect(svg).toContain('points="300,350 500,50 100,50"');
+    // Flipped top to bottom, the point is in the middle of the bottom edge
+    // and the base along the top.
+    const [tip, ...base] = points(find(svg, "polygon")[0]);
+    expect(tip).toEqual([BOX.x + BOX.w / 2, BOX.y + BOX.h]);
+    expect(base.map(([, y]) => y)).toEqual([BOX.y, BOX.y]);
     expect(svg).toContain('fill-opacity="0.5"');
   });
 
-  it("draws every shape in the gallery", () => {
-    for (const type of [
-      "diamond",
-      "hexagon",
-      "blockArrow",
-      "chevron",
-      "star",
-    ] as const)
-      expect(render({ type, ...BOX })).toContain("<polygon");
+  it("draws every shape in the gallery, each its own way, inside its box", () => {
+    const outlines = (
+      [
+        "triangle",
+        "diamond",
+        "hexagon",
+        "blockArrow",
+        "chevron",
+        "star",
+      ] as const
+    ).map((type) => {
+      const [polygon] = find(render({ type, ...BOX }), "polygon");
+      for (const [x, y] of points(polygon)) {
+        expect(x).toBeGreaterThanOrEqual(BOX.x);
+        expect(x).toBeLessThanOrEqual(BOX.x + BOX.w);
+        expect(y).toBeGreaterThanOrEqual(BOX.y);
+        expect(y).toBeLessThanOrEqual(BOX.y + BOX.h);
+      }
+      return polygon.attrs.points;
+    });
+    expect(new Set(outlines).size).toBe(outlines.length);
   });
 
   it("draws lines and arrows from end to end, and no text on them", () => {
@@ -162,13 +222,24 @@ describe("text and shape looks", () => {
       flipH: true,
       text: "ignored",
     });
-    expect(line).toContain('<line x1="300" y1="50" x2="100" y2="150"');
+    // Flipped side to side, it runs from top right to bottom left.
+    expect(find(line, "line")[0].attrs).toMatchObject({
+      x1: "300",
+      y1: "50",
+      x2: "100",
+      y2: "150",
+    });
     expect(line).not.toContain("ignored");
 
     const arrow = render({ type: "arrow", x: 100, y: 50, w: 200, h: 0 });
-    // The line stops where the 12 px head starts.
-    expect(arrow).toContain('<line x1="100" y1="50" x2="288" y2="50"');
-    expect(arrow).toContain('<polygon points="300,50 288,56 288,44"');
+    const shaft = find(arrow, "line")[0].attrs;
+    const [tip, ...base] = points(find(arrow, "polygon")[0]);
+    expect(tip).toEqual([300, 50]);
+    expect([shaft.x1, shaft.y1].map(Number)).toEqual([100, 50]);
+    // The shaft stops where the head starts, and the head is centered on it.
+    for (const [x] of base) expect(x).toBe(Number(shaft.x2));
+    expect(base[0][1] + base[1][1]).toBe(2 * Number(shaft.y2));
+    expect(Number(shaft.x2)).toBeLessThan(300);
 
     const { deck } = deckWith({ type: "arrow", x: 10, y: 10, w: 200, h: 0 });
     expect(lintDeck(deck)).toEqual([]);

@@ -6,6 +6,7 @@ import {
   getCell,
   SLIDE_HEIGHT,
   SLIDE_WIDTH,
+  type SlideElement,
 } from "./deck";
 import { layoutText, TEXT_PADDING } from "./render";
 
@@ -18,6 +19,25 @@ export interface LintIssue {
   // For number issues: which link, and what the slide should say instead.
   linkIndex?: number;
   expected?: string;
+}
+
+// The room a box takes once turned about its center. Rounded so that float
+// error at 90 or 180 degrees doesn't flag a box that only touches the edge.
+function drawnBox(el: SlideElement) {
+  const turn = (el.rotation * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(turn));
+  const sin = Math.abs(Math.sin(turn));
+  const halfW = (el.w * cos + el.h * sin) / 2;
+  const halfH = (el.w * sin + el.h * cos) / 2;
+  const cx = el.x + el.w / 2;
+  const cy = el.y + el.h / 2;
+  const round = (n: number) => Math.round(n * 100) / 100;
+  return {
+    left: round(cx - halfW),
+    top: round(cy - halfH),
+    right: round(cx + halfW),
+    bottom: round(cy + halfH),
+  };
 }
 
 export function lintDeck(deck: Deck): LintIssue[] {
@@ -51,11 +71,12 @@ export function lintDeck(deck: Deck): LintIssue[] {
               : `The number linked to ${source} was edited; it should be ${expected}.`,
         });
       });
+      const drawn = drawnBox(el);
       if (
-        el.x < 0 ||
-        el.y < 0 ||
-        el.x + el.w > SLIDE_WIDTH ||
-        el.y + el.h > SLIDE_HEIGHT
+        drawn.left < 0 ||
+        drawn.top < 0 ||
+        drawn.right > SLIDE_WIDTH ||
+        drawn.bottom > SLIDE_HEIGHT
       ) {
         issues.push({
           ...at,
