@@ -3,8 +3,15 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import express from "express";
 import type * as Y from "yjs";
 import { z } from "zod";
-import { elementVersion, LINES, readDeck, SHAPES } from "../shared/deck";
+import {
+  elementVersion,
+  findElement,
+  LINES,
+  readDeck,
+  SHAPES,
+} from "../shared/deck";
 import { lintDeck } from "../shared/lint";
+import type { AgentLook } from "../shared/presence";
 import {
   addProposal,
   type Agent,
@@ -17,6 +24,8 @@ import { type AgentToken, findAgent } from "./tokens";
 
 export interface DeckSource {
   withDeck<T>(deckId: string, fn: (doc: Y.Doc) => T): Promise<T>;
+  // Shows people in the editor where an agent is looking. Never a deck change.
+  showAgent(deckId: string, agent: Agent, look: AgentLook): void;
 }
 
 const deckId = z
@@ -115,11 +124,28 @@ function error(message: string) {
   return { content: [{ type: "text" as const, text: message }], isError: true };
 }
 
+function lookAt(doc: Y.Doc, op: ProposalOp): AgentLook {
+  if (op.kind === "addSlide") return { activity: "proposing" };
+  if (op.kind === "addElement")
+    return { activity: "proposing", slideId: op.slideId };
+  const found = findElement(doc, op.elementId);
+  if (!found) return { activity: "proposing" };
+  return {
+    activity: "proposing",
+    slideId: found.slide.get("id") as string,
+    elementIds: [op.elementId],
+  };
+}
+
 export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
   const server = new McpServer({ name: "redline", version: "0.1.0" });
 
+  const show = (deck: string, look: AgentLook) =>
+    decks.showAgent(deck, agent, look);
+
   const propose = (deck: string, text: string, op: ProposalOp) =>
     decks.withDeck(deck, (doc) => {
+      show(deck, lookAt(doc, op));
       const stale = staleReason(doc, op);
       if (stale) return error(`${stale} Read the deck again and retry.`);
       const proposal = addProposal(doc, agent, text, op);
@@ -153,6 +179,10 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
         const { slides } = readDeck(doc);
         if (slide !== undefined && !slides[slide - 1])
           return error(`There is no slide ${slide}.`);
+        show(deck, {
+          activity: "reading",
+          slideId: slide === undefined ? undefined : slides[slide - 1].id,
+        });
         return json({
           slideCount: slides.length,
           slides: slides
@@ -178,7 +208,11 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
       inputSchema: { deck: deckId },
       annotations: { readOnlyHint: true },
     },
-    ({ deck }) => decks.withDeck(deck, (doc) => json(readDeck(doc).tables)),
+    ({ deck }) =>
+      decks.withDeck(deck, (doc) => {
+        show(deck, { activity: "reading" });
+        return json(readDeck(doc).tables);
+      }),
   );
 
   server.registerTool(
@@ -195,6 +229,7 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
       decks.withDeck(deck, (doc) => {
         const found = readDeck(doc).slides[slide - 1];
         if (!found) return error(`There is no slide ${slide}.`);
+        show(deck, { activity: "reading", slideId: found.id });
         return {
           content: [{ type: "text" as const, text: renderSlideSvg(found) }],
         };
@@ -209,7 +244,11 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
       inputSchema: { deck: deckId },
       annotations: { readOnlyHint: true },
     },
-    ({ deck }) => decks.withDeck(deck, (doc) => json(lintDeck(readDeck(doc)))),
+    ({ deck }) =>
+      decks.withDeck(deck, (doc) => {
+        show(deck, { activity: "checking" });
+        return json(lintDeck(readDeck(doc)));
+      }),
   );
 
   server.registerTool(

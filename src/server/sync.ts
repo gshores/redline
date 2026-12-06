@@ -6,6 +6,7 @@ import { WebSocketServer } from "ws";
 import * as Y from "yjs";
 import { seedDemoDeck } from "../shared/seed";
 import type { DeckSource } from "./mcp";
+import { createAgentPresence } from "./presence";
 
 export const DECK_ID = /^[a-z0-9-]{1,64}$/;
 
@@ -33,6 +34,8 @@ export function createSync(dataDir: string) {
     },
   });
 
+  const showAgent = createAgentPresence();
+
   // For agents and export, which may only reach decks people have opened.
   // Opening a new ?deck= in the editor is how a deck gets made.
   const decks: DeckSource = {
@@ -49,6 +52,12 @@ export function createSync(dataDir: string) {
       } finally {
         await connection.disconnect();
       }
+    },
+    showAgent(deckId, agent, look) {
+      const document = hocuspocus.documents.get(deckId);
+      // With no editor open there is nobody to show it to.
+      if (document && document.getConnections().length > 0)
+        showAgent(document.awareness, agent, look);
     },
   };
 

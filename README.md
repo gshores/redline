@@ -84,6 +84,14 @@ tables, render a slide, lint, and propose edits. None of them change the deck: p
 editor's Suggestions panel until a person accepts or rejects them. If someone
 changed a box after Claude read it, Claude's edit to that box is held as stale.
 
+While Claude works you can see where it's looking, the way you see another
+person's cursor: its name and what it's doing ("Claude · reading") in the
+row of people at the top, a dot on the slide it's on, and an outline in its
+color around the box it's suggesting a change to (or the whole slide, when
+it reads one). It fades and goes away 20 seconds after Claude's last tool
+call. This uses Yjs awareness, so it is never a deck change and never shows
+up in versions.
+
 ## Source tables and the linter
 
 Edit cells in the **Source tables** panel. Select a box and use **Linked

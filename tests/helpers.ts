@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import * as Y from "yjs";
 import { type DeckSource, mcpRouter } from "../src/server/mcp";
 import type { AgentToken } from "../src/server/tokens";
+import type { AgentLook } from "../src/shared/presence";
 import { seedDemoDeck } from "../src/shared/seed";
 
 export const CLAUDE: AgentToken = {
@@ -19,10 +20,24 @@ export const SAM: AgentToken = {
   color: "#a855f7",
 };
 
-export function memoryDecks(): DeckSource & { docs: Map<string, Y.Doc> } {
+export interface Shown {
+  deckId: string;
+  agent: string;
+  look: AgentLook;
+}
+
+export function memoryDecks(): DeckSource & {
+  docs: Map<string, Y.Doc>;
+  shown: Shown[];
+} {
   const docs = new Map<string, Y.Doc>();
+  const shown: Shown[] = [];
   return {
     docs,
+    shown,
+    showAgent(deckId, agent, look) {
+      shown.push({ deckId, agent: agent.name, look });
+    },
     async withDeck(deckId, fn) {
       let doc = docs.get(deckId);
       if (!doc) {
