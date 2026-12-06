@@ -53,6 +53,7 @@ test, or a manual run that's noted in the Notes column).
 | Everyone keeps editing while proposals wait           | [x]   | [x]      | Nothing locks the deck. `tests/conflicts.test.ts` has two people editing throughout while proposals wait.                                                                                                                                                             |
 | Stale edits held: box changed after the agent read it | [x]   | [x]      | Box fingerprint (`elementVersion`) checked on propose and on accept. `tests/proposals.test.ts`; in the browser, accepting one agent's title edit held the other's.                                                                                                    |
 | Stale edits are never applied silently                | [x]   | [x]      | Accepting a stale edit fails unless the person picks "Apply anyway". `tests/proposals.test.ts`, `tests/conflicts.test.ts`. Checked against what the accepting person sees; an edit still in flight is resolved like two people typing at once (README, Known limits). |
+| Accept part of an update: tick which changes to take  | [x]   | [x]      | Checkboxes per change; x/y, w/h and flips go together. Applied in one transaction, recorded as `acceptedFields`, shown in history, the version name and `list_proposals`. `tests/partial.test.ts` and checked in the browser.                                         |
 
 ## Source tables and number linter (spec §2, §4)
 

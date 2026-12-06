@@ -45,6 +45,66 @@ export interface Proposal {
   decidedBy?: string;
   // Set when the proposal adds something, so the UI can point at it.
   createdId?: string;
+  // Set when a person took only some of an update's changes. The rest were
+  // dropped, not left pending: the taken part changes the box, so what's left
+  // would be stale at once, and the agent can propose it again from list_proposals.
+  acceptedFields?: (keyof ElementFields)[];
+}
+
+type Field = keyof ElementFields;
+
+export interface ChangeGroup {
+  name: string;
+  fields: Field[];
+}
+
+// Properties that only make sense together, so taking part of a suggestion
+// can't leave a box half moved, half resized or half flipped.
+const LINKED: ChangeGroup[] = [
+  { name: "position", fields: ["x", "y"] },
+  { name: "size", fields: ["w", "h"] },
+  { name: "flip", fields: ["flipH", "flipV"] },
+];
+
+// The changes a person can tick one by one.
+export function changeGroups(changes: Partial<ElementFields>): ChangeGroup[] {
+  const changed = (Object.keys(changes) as Field[]).filter(
+    (key) => changes[key] !== undefined,
+  );
+  const groups: ChangeGroup[] = [];
+  for (const key of changed) {
+    const linked = LINKED.find((g) => g.fields.includes(key));
+    if (!linked) groups.push({ name: key, fields: [key] });
+    else if (!groups.some((g) => g.name === linked.name))
+      groups.push({
+        name: linked.name,
+        fields: linked.fields.filter((f) => changed.includes(f)),
+      });
+  }
+  return groups;
+}
+
+export function pickChanges(
+  changes: Partial<ElementFields>,
+  fields: Field[],
+): Partial<ElementFields> {
+  return Object.fromEntries(
+    Object.entries(changes).filter(([key]) => fields.includes(key as Field)),
+  );
+}
+
+// What a partly accepted update took and what it left, or null if it was taken
+// whole or isn't an update.
+export function partialResult(proposal: Proposal) {
+  const { op, acceptedFields } = proposal;
+  if (op.kind !== "updateElement" || !acceptedFields) return null;
+  const left = (Object.keys(op.changes) as Field[]).filter(
+    (f) => !acceptedFields.includes(f),
+  );
+  return {
+    taken: pickChanges(op.changes, acceptedFields),
+    left: pickChanges(op.changes, left),
+  };
 }
 
 export function proposalsMap(doc: Y.Doc): Y.Map<Proposal> {
@@ -101,12 +161,18 @@ export type DecisionResult = { ok: true } | { ok: false; reason: string };
 
 // Applies a pending proposal to the deck. A stale proposal is held unless the
 // person explicitly chooses to apply it anyway, so nothing is overwritten
-// silently.
+// silently. `take` names the change groups to apply from an update; leave it
+// out to take them all.
+//
+// A stale update is held even when the person is only taking changes the
+// other edit didn't touch: the version covers the whole box, so we can't tell
+// which property changed, and the agent wrote all of its changes against the
+// box as it was then.
 export function acceptProposal(
   doc: Y.Doc,
   proposalId: string,
   decidedBy: string,
-  options: { overrideStale?: boolean } = {},
+  options: { overrideStale?: boolean; take?: string[] } = {},
 ): DecisionResult {
   let result: DecisionResult = { ok: false, reason: "No such proposal." };
   doc.transact(() => {
@@ -116,28 +182,59 @@ export function acceptProposal(
       result = { ok: false, reason: `Already ${proposal.status}.` };
       return;
     }
+    const part = options.take && partOf(proposal.op, options.take);
+    if (typeof part === "string") {
+      result = { ok: false, reason: part };
+      return;
+    }
     const stale = staleReason(doc, proposal.op);
     if (stale && !(options.overrideStale && canOverride(doc, proposal.op))) {
       result = { ok: false, reason: stale };
       return;
     }
+    const op = part ? part.op : proposal.op;
     // So an accepted suggestion can be undone from the version history.
     saveVersion(
       doc,
-      `Before ${proposal.agent.name}'s suggestion: ${proposal.summary}`,
+      `Before ${proposal.agent.name}'s suggestion: ${proposal.summary}${part ? ` (took ${part.note})` : ""}`,
       decidedBy,
       { auto: true },
     );
-    const createdId = applyOp(doc, proposal.op);
+    const createdId = applyOp(doc, op);
     proposalsMap(doc).set(proposalId, {
       ...proposal,
       status: "accepted",
       decidedBy,
       ...(createdId ? { createdId } : {}),
+      ...(part ? { acceptedFields: part.fields } : {}),
     });
     result = { ok: true };
   });
   return result;
+}
+
+// The part of an update to apply, null if that's all of it, or why it can't
+// be taken.
+function partOf(op: ProposalOp, take: string[]) {
+  if (op.kind !== "updateElement")
+    return "Only changes to a box can be taken in part.";
+  const groups = changeGroups(op.changes);
+  const unknown = take.find((name) => !groups.some((g) => g.name === name));
+  if (unknown) return `This suggestion doesn't change ${unknown}.`;
+  const taken = groups.filter((g) => take.includes(g.name));
+  if (taken.length === 0) return "Pick at least one change to take.";
+  if (taken.length === groups.length) return null;
+  const left = groups.filter((g) => !take.includes(g.name));
+  const fields = taken.flatMap((g) => g.fields);
+  return {
+    op: { ...op, changes: pickChanges(op.changes, fields) },
+    fields,
+    note: `${names(taken)}; left ${names(left)}`,
+  };
+}
+
+function names(groups: ChangeGroup[]): string {
+  return groups.map((g) => g.name).join(", ");
 }
 
 // Overriding only makes sense when the target still exists.

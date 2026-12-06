@@ -84,6 +84,16 @@ tables, render a slide, lint, and propose edits. None of them change the deck: p
 editor's Suggestions panel until a person accepts or rejects them. If someone
 changed a box after Claude read it, Claude's edit to that box is held as stale.
 
+When a suggestion changes several things about a box, the card lists each
+change with a checkbox, and the preview shows only the ticked ones. Untick
+what you don't want and **Accept 2 of 3** applies the rest in one step.
+Position (x and y), size (w and h) and flips go together, so a box is never
+half moved. The rest is dropped rather than left waiting, and the history,
+the saved version and `list_proposals` (`taken` and `left`) say what was taken
+and what was left, so Claude can propose the rest again if it still matters.
+A stale suggestion is still held even if you only take changes the other edit
+didn't touch, because the box's version covers the whole box.
+
 ## Source tables and the linter
 
 Edit cells in the **Source tables** panel. Select a box and use **Linked

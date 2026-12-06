@@ -9,6 +9,7 @@ import {
   addProposal,
   type Agent,
   listProposals,
+  partialResult,
   type ProposalOp,
   staleReason,
 } from "../shared/proposals";
@@ -216,7 +217,7 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     "list_proposals",
     {
       description:
-        "List proposals on a deck and whether people accepted or rejected them.",
+        "List proposals on a deck and whether people accepted or rejected them. A person can accept only some of a box update's changes: then `taken` and `left` show which. What was left is dropped; propose it again from a fresh read_deck if it still matters.",
       inputSchema: { deck: deckId },
       annotations: { readOnlyHint: true },
     },
@@ -229,6 +230,7 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
             summary: p.summary,
             status: p.status,
             stale: p.status === "pending" ? staleReason(doc, p.op) : null,
+            ...partialResult(p),
           })),
         ),
       ),

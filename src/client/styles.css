@@ -927,6 +927,24 @@ button.swatch.on {
   word-break: break-word;
 }
 
+.proposal .changes.pick {
+  list-style: none;
+  padding-left: 0;
+}
+
+.proposal .changes.pick label {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 6px;
+  color: inherit;
+  cursor: pointer;
+}
+
+.proposal .changes.pick input {
+  flex: none;
+  margin: 1px 0 0;
+}
+
 .stale-note {
   color: #b45309;
   font-size: 12px;

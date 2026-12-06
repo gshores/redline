@@ -20,7 +20,7 @@ import {
 } from "../shared/deck";
 import { readPptx } from "../shared/importPptx";
 import { lintDeck } from "../shared/lint";
-import { listProposals } from "../shared/proposals";
+import { listProposals, type Proposal } from "../shared/proposals";
 import { renderSlideSvg } from "../shared/render";
 import { createUndoManager } from "../shared/undo";
 import { listVersions } from "../shared/versions";
@@ -136,7 +136,8 @@ function Editor({
   }, [doc, revision]);
   const [slideId, setSlideId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [previewId, setPreviewId] = useState<string | null>(null);
+  // The proposal as the review card shows it, with only the ticked changes.
+  const [previewed, setPreviewed] = useState<Proposal | null>(null);
 
   const slide =
     deck.slides.find((s) => s.id === slideId) ?? deck.slides[0] ?? null;
@@ -228,7 +229,8 @@ function Editor({
   const pending = proposals.filter((p) => p.status === "pending");
   // Once decided, a proposal's card goes away without a mouseleave, so only
   // preview it while it's still pending.
-  const previewing = pending.find((p) => p.id === previewId) ?? null;
+  const previewing =
+    previewed && pending.some((p) => p.id === previewed.id) ? previewed : null;
   const highlights: Record<string, string> = {};
   for (const issue of issues) highlights[issue.elementId] = LINT_COLOR;
   for (const p of pending) {
@@ -588,7 +590,7 @@ function Editor({
             deck={deck}
             proposals={proposals}
             me={me.name}
-            onPreview={(p) => setPreviewId(p?.id ?? null)}
+            onPreview={setPreviewed}
             onShow={(p) => {
               const id = slideOf(deck, p.op);
               if (id) setSlideId(id);
