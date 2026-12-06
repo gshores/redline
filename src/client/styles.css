@@ -943,7 +943,65 @@ button.swatch.on {
 .decided {
   font-size: 12px;
   color: var(--muted);
+  margin: 6px 0;
+}
+
+.reject-note {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  min-width: 160px;
+}
+
+.reject-note input {
+  flex: 1;
+  min-width: 0;
+}
+
+.version-tag {
+  font-size: 10px;
+  font-weight: 600;
+  color: #374151;
+  background: var(--line);
+  border-radius: 999px;
+  padding: 0 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.revised-after {
+  font-size: 12px;
+  color: #374151;
+  background: #f3f4f6;
+  border-radius: var(--radius);
+  padding: 4px 8px;
   margin: 4px 0;
+}
+
+.outcome {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.earlier {
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.earlier summary {
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.earlier ol {
+  list-style: none;
+  margin: 4px 0 0;
+  padding-left: 8px;
+  border-left: 2px solid var(--line);
+}
+
+.earlier li {
+  margin: 4px 0;
+  color: #374151;
 }
 
 .issue {

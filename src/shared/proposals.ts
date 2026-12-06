@@ -33,7 +33,9 @@ export type ProposalOp =
   | { kind: "deleteElement"; elementId: string; baseVersion: string }
   | { kind: "addSlide"; index?: number };
 
-export type ProposalStatus = "pending" | "accepted" | "rejected";
+// "superseded" is a pending proposal its own agent replaced with a revision
+// before anyone decided on it.
+export type ProposalStatus = "pending" | "accepted" | "rejected" | "superseded";
 
 export interface Proposal {
   id: string;
@@ -45,6 +47,10 @@ export interface Proposal {
   decidedBy?: string;
   // Set when the proposal adds something, so the UI can point at it.
   createdId?: string;
+  // Why it was rejected, written by decidedBy, for the agent to act on.
+  note?: string;
+  // The id of the earlier proposal this one is a revised version of.
+  revises?: string;
 }
 
 export function proposalsMap(doc: Y.Doc): Y.Map<Proposal> {
@@ -65,7 +71,13 @@ export function addProposal(
   summary: string,
   op: ProposalOp,
 ): Proposal {
-  const proposal: Proposal = {
+  const proposal = newProposal(agent, summary, op);
+  doc.transact(() => proposalsMap(doc).set(proposal.id, proposal));
+  return proposal;
+}
+
+function newProposal(agent: Agent, summary: string, op: ProposalOp): Proposal {
+  return {
     id: newId(),
     agent,
     summary,
@@ -73,8 +85,79 @@ export function addProposal(
     status: "pending",
     createdAt: Date.now(),
   };
-  doc.transact(() => proposalsMap(doc).set(proposal.id, proposal));
-  return proposal;
+}
+
+export type RevisionResult =
+  { ok: true; proposal: Proposal } | { ok: false; reason: string };
+
+// Adds a new version of one of the agent's own proposals. Revising a pending
+// proposal supersedes it, so a person never sees two live versions of the same
+// edit and can't accept both. Each version can be revised once, which keeps a
+// chain a single line from v1 to the newest.
+export function reviseProposal(
+  doc: Y.Doc,
+  agent: Agent,
+  revises: string,
+  summary: string,
+  op: ProposalOp,
+): RevisionResult {
+  let result: RevisionResult = { ok: false, reason: "No such proposal." };
+  doc.transact(() => {
+    const map = proposalsMap(doc);
+    const old = map.get(revises);
+    if (!old) return;
+    if (old.agent.name !== agent.name) {
+      result = {
+        ok: false,
+        reason: `Only ${old.agent.name} can revise their own proposal.`,
+      };
+      return;
+    }
+    const newer = [...map.values()].find((p) => p.revises === revises);
+    if (newer) {
+      result = {
+        ok: false,
+        reason: `It was already revised by ${newer.id}. Revise the newest version instead.`,
+      };
+      return;
+    }
+    if (old.status === "accepted") {
+      result = { ok: false, reason: "It was accepted. Propose a new edit." };
+      return;
+    }
+    if (old.status === "pending")
+      map.set(revises, { ...old, status: "superseded", decidedBy: agent.name });
+    const proposal = { ...newProposal(agent, summary, op), revises };
+    map.set(proposal.id, proposal);
+    result = { ok: true, proposal };
+  });
+  return result;
+}
+
+// Every version of the proposal with this id, oldest first.
+export function proposalChain(proposals: Proposal[], id: string): Proposal[] {
+  const byId = new Map(proposals.map((p) => [p.id, p]));
+  const next = new Map<string, Proposal>();
+  for (const p of proposals) if (p.revises) next.set(p.revises, p);
+  let first = byId.get(id);
+  if (!first) return [];
+  // The seen set guards against a loop, which no agent can make but a broken
+  // document could hold.
+  const seen = new Set([first.id]);
+  while (first.revises && byId.has(first.revises) && !seen.has(first.revises)) {
+    first = byId.get(first.revises) as Proposal;
+    seen.add(first.id);
+  }
+  const chain = [first];
+  for (let p = next.get(first.id); p && !chain.includes(p); p = next.get(p.id))
+    chain.push(p);
+  return chain;
+}
+
+// The proposals no later version replaces, in the order they were made.
+export function latestVersions(proposals: Proposal[]): Proposal[] {
+  const revised = new Set(proposals.map((p) => p.revises));
+  return proposals.filter((p) => !revised.has(p.id));
 }
 
 // Why a proposal can't be applied as-is, or null if it can.
@@ -167,6 +250,7 @@ export function rejectProposal(
   doc: Y.Doc,
   proposalId: string,
   decidedBy: string,
+  note = "",
 ): DecisionResult {
   let result: DecisionResult = { ok: false, reason: "No such proposal." };
   doc.transact(() => {
@@ -180,6 +264,7 @@ export function rejectProposal(
       ...proposal,
       status: "rejected",
       decidedBy,
+      ...(note.trim() ? { note: note.trim() } : {}),
     });
     result = { ok: true };
   });

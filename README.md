@@ -84,6 +84,15 @@ tables, render a slide, lint, and propose edits. None of them change the deck: p
 editor's Suggestions panel until a person accepts or rejects them. If someone
 changed a box after Claude read it, Claude's edit to that box is held as stale.
 
+**Reject** can carry a short reason ("too wordy", "keep the brand blue"):
+type it and press Enter, or just press Enter to reject without one. Claude
+finds proposals rejected with a note through `list_proposals` with
+`needsRevision`, and sends a better version with `revises` set to the one it
+replaces. The card then shows the newest version on top, the note that led to
+it, and the earlier versions folded underneath. Only the agent that made a
+proposal can revise it, and revising one that's still pending replaces it, so
+there's never more than one live version of the same edit to accept.
+
 ## Source tables and the linter
 
 Edit cells in the **Source tables** panel. Select a box and use **Linked

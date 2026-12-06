@@ -23,6 +23,7 @@ import {
   acceptProposal,
   addProposal,
   rejectProposal,
+  reviseProposal,
 } from "../src/shared/proposals";
 import { seedDemoDeck } from "../src/shared/seed";
 import { createUndoManager } from "../src/shared/undo";
@@ -122,7 +123,12 @@ const changes: [string, (s: Setup) => unknown, ((s: Setup) => unknown)?][] = [
   ["seedDemoDeck", (s) => seedDemoDeck(s.doc)],
   ["addProposal", (s) => addProposal(s.doc, claude, "s", { kind: "addSlide" })],
   ["acceptProposal", (s) => acceptProposal(s.doc, s.toAccept, "Jordan")],
-  ["rejectProposal", (s) => rejectProposal(s.doc, s.toReject, "Jordan")],
+  ["rejectProposal", (s) => rejectProposal(s.doc, s.toReject, "Jordan", "no")],
+  [
+    "reviseProposal",
+    (s) => reviseProposal(s.doc, claude, s.toReject, "s", { kind: "addSlide" }),
+    (s) => rejectProposal(s.doc, s.toReject, "Jordan", "no"),
+  ],
   ["saveVersion", (s) => saveVersion(s.doc, "w", "Jordan")],
   ["restoreVersion", (s) => restoreVersion(s.doc, s.versionId, "Jordan")],
   ["deleteVersion", (s) => deleteVersion(s.doc, s.versionId)],
