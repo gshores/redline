@@ -1,12 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { readDeck, setNotes } from "../src/shared/deck";
-import { listProposals } from "../src/shared/proposals";
+import { listProposals, rejectProposal } from "../src/shared/proposals";
 import {
   callJson,
   CLAUDE,
   connectAgent,
   memoryDecks,
+  SAM,
   startMcpOnly,
 } from "./helpers";
 
@@ -263,5 +264,90 @@ describe("MCP server on its own", () => {
     });
     expect(listProposals(decks.docs.get("other") as Y.Doc)).toHaveLength(1);
     await client.close();
+  });
+
+  it("shows rejection notes so an agent can send a revised version", async () => {
+    const client = await connectAgent(mcp.url);
+    const sam = await connectAgent(mcp.url, SAM.token);
+    const { slides } = await callJson<ReadDeck>(client, "read_deck", {
+      deck: "revise",
+    });
+    const title = slides[0].boxes[0];
+    const propose = (agent: typeof client, text: string, revises?: string) =>
+      callJson<{ proposalId: string; version?: number }>(
+        agent,
+        "propose_update_box",
+        {
+          deck: "revise",
+          summary: text,
+          boxId: title.id,
+          baseVersion: title.version,
+          changes: { text },
+          ...(revises ? { revises } : {}),
+        },
+      );
+    const v1 = await propose(client, "A very long title for the review");
+    const unrelated = await propose(client, "Rejected without a word");
+    const doc = decks.docs.get("revise") as Y.Doc;
+    rejectProposal(doc, v1.proposalId, "Jordan", "too wordy");
+    rejectProposal(doc, unrelated.proposalId, "Jordan");
+
+    type Listed = {
+      id: string;
+      note: string | null;
+      version: number;
+      revises: string | null;
+      revisedBy: string | null;
+      op?: { changes: { text: string } };
+    };
+    const todo = await callJson<Listed[]>(client, "list_proposals", {
+      deck: "revise",
+      needsRevision: true,
+    });
+    expect(todo).toHaveLength(1);
+    expect(todo[0]).toMatchObject({
+      id: v1.proposalId,
+      note: "too wordy",
+      version: 1,
+      op: { changes: { text: "A very long title for the review" } },
+    });
+    // Another agent has nothing to revise, and can't take this one over.
+    expect(
+      await callJson(sam, "list_proposals", {
+        deck: "revise",
+        needsRevision: true,
+      }),
+    ).toEqual([]);
+    await expect(propose(sam, "Mine", v1.proposalId)).rejects.toThrow(
+      /Only Claude can revise/,
+    );
+
+    const v2 = await propose(client, "FY26 review", v1.proposalId);
+    expect(v2.version).toBe(2);
+    expect(
+      await callJson(client, "list_proposals", {
+        deck: "revise",
+        needsRevision: true,
+      }),
+    ).toEqual([]);
+    const all = await callJson<Listed[]>(client, "list_proposals", {
+      deck: "revise",
+    });
+    expect(all.find((p) => p.id === v1.proposalId)).toMatchObject({
+      revisedBy: v2.proposalId,
+      note: "too wordy",
+    });
+    expect(all.find((p) => p.id === v2.proposalId)).toMatchObject({
+      revises: v1.proposalId,
+      version: 2,
+      note: null,
+    });
+    // Revising the pending v2 replaces it rather than queueing a rival.
+    const v3 = await propose(client, "FY26", v2.proposalId);
+    expect(v3.version).toBe(3);
+    const statuses = listProposals(doc).map((p) => p.status);
+    expect(statuses).toEqual(["rejected", "rejected", "superseded", "pending"]);
+    await client.close();
+    await sam.close();
   });
 });

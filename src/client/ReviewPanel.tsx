@@ -1,9 +1,12 @@
+import { useState } from "react";
 import type * as Y from "yjs";
 import type { Deck, SlideElement } from "../shared/deck";
 import {
   acceptProposal,
   canOverride,
+  latestVersions,
   type Proposal,
+  proposalChain,
   rejectProposal,
   staleReason,
 } from "../shared/proposals";
@@ -57,10 +60,77 @@ function describe(
   }
 }
 
+// Reject asks for an optional reason, so the agent can send a better version.
+function RejectButton({ onReject }: { onReject: (note: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  if (!open) return <button onClick={() => setOpen(true)}>Reject</button>;
+  return (
+    <span className="reject-note">
+      <input
+        autoFocus
+        value={note}
+        placeholder="Why? (optional)"
+        aria-label="Why reject it? Optional, the agent reads it"
+        onChange={(e) => setNote(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") onReject(note);
+          if (e.key === "Escape") setOpen(false);
+        }}
+      />
+      <button onClick={() => onReject(note)}>Reject</button>
+    </span>
+  );
+}
+
+function outcome(p: Proposal): string {
+  if (p.status === "superseded") return "Replaced before review";
+  const how = `${p.status[0].toUpperCase()}${p.status.slice(1)} by ${p.decidedBy}`;
+  return p.note ? `${how}: “${p.note}”` : how;
+}
+
+// The versions before the newest, newest first, folded away by default.
+function EarlierVersions({ chain }: { chain: Proposal[] }) {
+  const earlier = chain.slice(0, -1).reverse();
+  if (earlier.length === 0) return null;
+  return (
+    <details className="earlier" onClick={(e) => e.stopPropagation()}>
+      <summary>Earlier versions ({earlier.length})</summary>
+      <ol>
+        {earlier.map((p) => (
+          <li key={p.id}>
+            <span className="version-tag">v{chain.indexOf(p) + 1}</span>{" "}
+            {p.summary}
+            <div className="outcome">{outcome(p)}</div>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+// What led to this version: the note on the one it replaced.
+function RevisedAfter({ chain }: { chain: Proposal[] }) {
+  const before = chain.at(-2);
+  if (!before?.note) return null;
+  return (
+    <div className="revised-after">
+      Revised after {before.decidedBy}: “{before.note}”
+    </div>
+  );
+}
+
+function VersionTag({ chain }: { chain: Proposal[] }) {
+  if (chain.length < 2) return null;
+  return <span className="version-tag">v{chain.length}</span>;
+}
+
 export function ReviewPanel(props: Props) {
   const { doc, deck, proposals, me } = props;
-  const pending = proposals.filter((p) => p.status === "pending");
-  const decided = proposals.filter((p) => p.status !== "pending").reverse();
+  // Each chain of revisions shows once, as its newest version.
+  const latest = latestVersions(proposals);
+  const pending = latest.filter((p) => p.status === "pending");
+  const decided = latest.filter((p) => p.status !== "pending").reverse();
   const boxes = boxesById(deck);
 
   return (
@@ -75,6 +145,7 @@ export function ReviewPanel(props: Props) {
       )}
       {pending.map((p) => {
         const stale = staleReason(doc, p.op);
+        const chain = proposalChain(proposals, p.id);
         return (
           <div
             key={p.id}
@@ -85,9 +156,10 @@ export function ReviewPanel(props: Props) {
             onClick={() => props.onShow(p)}
           >
             <div className="who" style={{ color: p.agent.color }}>
-              {p.agent.name}
+              {p.agent.name} <VersionTag chain={chain} />
             </div>
             <div className="summary">{p.summary}</div>
+            <RevisedAfter chain={chain} />
             <ul className="changes">
               {describe(boxes, deck, p).map((line) => (
                 <li key={line}>{line}</li>
@@ -112,22 +184,28 @@ export function ReviewPanel(props: Props) {
                   Apply anyway
                 </button>
               )}
-              <button onClick={() => rejectProposal(doc, p.id, me)}>
-                Reject
-              </button>
+              <RejectButton
+                onReject={(note) => rejectProposal(doc, p.id, me, note)}
+              />
             </div>
+            <EarlierVersions chain={chain} />
           </div>
         );
       })}
       {decided.length > 0 && (
         <details>
           <summary>History ({decided.length})</summary>
-          {decided.map((p) => (
-            <div key={p.id} className="decided">
-              <span style={{ color: p.agent.color }}>{p.agent.name}</span>{" "}
-              {p.summary} — {p.status} by {p.decidedBy}
-            </div>
-          ))}
+          {decided.map((p) => {
+            const chain = proposalChain(proposals, p.id);
+            return (
+              <div key={p.id} className="decided">
+                <span style={{ color: p.agent.color }}>{p.agent.name}</span>{" "}
+                <VersionTag chain={chain} /> {p.summary}
+                <div className="outcome">{outcome(p)}</div>
+                <EarlierVersions chain={chain} />
+              </div>
+            );
+          })}
         </details>
       )}
     </section>

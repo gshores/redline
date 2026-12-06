@@ -19,6 +19,7 @@ import {
   acceptProposal,
   addProposal,
   rejectProposal,
+  reviseProposal,
 } from "../src/shared/proposals";
 import { createUndoManager } from "../src/shared/undo";
 import {
@@ -71,7 +72,11 @@ describe("every deck change is one Yjs transaction", () => {
     ["unlinkNumber", () => unlinkNumber(doc, boxId, 0)],
     ["addProposal", () => addProposal(doc, claude, "s", { kind: "addSlide" })],
     ["acceptProposal", () => acceptProposal(doc, toAccept, "Jordan")],
-    ["rejectProposal", () => rejectProposal(doc, toReject, "Jordan")],
+    ["rejectProposal", () => rejectProposal(doc, toReject, "Jordan", "no")],
+    [
+      "reviseProposal",
+      () => reviseProposal(doc, claude, toReject, "s", { kind: "addSlide" }),
+    ],
     ["saveVersion", () => (versionId = saveVersion(doc, "v", "Jordan"))],
     ["restoreVersion", () => restoreVersion(doc, versionId, "Jordan")],
     ["deleteVersion", () => deleteVersion(doc, versionId)],

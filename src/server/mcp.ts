@@ -9,7 +9,9 @@ import {
   addProposal,
   type Agent,
   listProposals,
+  proposalChain,
   type ProposalOp,
+  reviseProposal,
   staleReason,
 } from "../shared/proposals";
 import { renderSlideSvg } from "../shared/render";
@@ -29,6 +31,13 @@ const summaryField = z
   .string()
   .min(1)
   .describe("One line telling the reviewer what this edit does and why.");
+
+const revisesField = z
+  .string()
+  .optional()
+  .describe(
+    "When this is a revised version of one of your proposals, its id. Use it after a person rejects a proposal with a note (list_proposals with needsRevision), so the reviewer sees the versions as one chain. Revising a proposal that's still pending replaces it.",
+  );
 
 const boxFields = {
   text: z.string().optional(),
@@ -118,15 +127,34 @@ function error(message: string) {
 export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
   const server = new McpServer({ name: "redline", version: "0.1.0" });
 
-  const propose = (deck: string, text: string, op: ProposalOp) =>
+  const propose = (
+    deck: string,
+    text: string,
+    op: ProposalOp,
+    revises: string | undefined,
+  ) =>
     decks.withDeck(deck, (doc) => {
       const stale = staleReason(doc, op);
       if (stale) return error(`${stale} Read the deck again and retry.`);
-      const proposal = addProposal(doc, agent, text, op);
+      let proposal;
+      if (revises) {
+        const revised = reviseProposal(doc, agent, revises, text, op);
+        if (!revised.ok)
+          return error(`Can't revise ${revises}: ${revised.reason}`);
+        proposal = revised.proposal;
+      } else {
+        proposal = addProposal(doc, agent, text, op);
+      }
       return json({
         proposalId: proposal.id,
         status: proposal.status,
-        note: "Waiting for a person to accept or reject it.",
+        ...(revises
+          ? {
+              revises,
+              version: proposalChain(listProposals(doc), proposal.id).length,
+            }
+          : {}),
+        note: "Waiting for a person to accept or reject it. If they reject it with a note, list_proposals with needsRevision shows it.",
       });
     });
 
@@ -216,22 +244,48 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     "list_proposals",
     {
       description:
-        "List proposals on a deck and whether people accepted or rejected them.",
-      inputSchema: { deck: deckId },
+        'List proposals on a deck and whether people accepted or rejected them. A rejection can carry a `note` saying why ("too wordy", "keep the brand blue"). Check for those with needsRevision, then read the deck again and send a revised proposal with `revises` set to the rejected one\'s id. `version` counts from 1 along each chain of revisions; `revisedBy` is the next version.',
+      inputSchema: {
+        deck: deckId,
+        needsRevision: z
+          .boolean()
+          .optional()
+          .describe(
+            "Only your own proposals that were rejected with a note and not yet revised.",
+          ),
+      },
       annotations: { readOnlyHint: true },
     },
-    ({ deck }) =>
-      decks.withDeck(deck, (doc) =>
-        json(
-          listProposals(doc).map((p) => ({
+    ({ deck, needsRevision }) =>
+      decks.withDeck(deck, (doc) => {
+        const all = listProposals(doc);
+        const revisedBy = new Map(all.map((p) => [p.revises, p.id]));
+        const shown = needsRevision
+          ? all.filter(
+              (p) =>
+                p.agent.name === agent.name &&
+                p.status === "rejected" &&
+                p.note &&
+                !revisedBy.has(p.id),
+            )
+          : all;
+        return json(
+          shown.map((p) => ({
             id: p.id,
             agent: p.agent.name,
             summary: p.summary,
             status: p.status,
+            decidedBy: p.decidedBy ?? null,
+            note: p.note ?? null,
+            version: proposalChain(all, p.id).indexOf(p) + 1,
+            revises: p.revises ?? null,
+            revisedBy: revisedBy.get(p.id) ?? null,
             stale: p.status === "pending" ? staleReason(doc, p.op) : null,
+            // So an agent can see exactly what it proposed before revising.
+            ...(needsRevision ? { op: p.op } : {}),
           })),
-        ),
-      ),
+        );
+      }),
   );
 
   server.registerTool(
@@ -245,17 +299,18 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
         boxId: z.string(),
         baseVersion: z.string().describe("The box's version from read_deck."),
         changes: z.object(boxFields),
+        revises: revisesField,
       },
     },
-    ({ deck, summary, boxId, baseVersion, changes }) => {
+    ({ deck, summary, boxId, baseVersion, changes, revises }) => {
       if (Object.values(changes).every((v) => v === undefined))
         return error("`changes` is empty.");
-      return propose(deck, summary, {
-        kind: "updateElement",
-        elementId: boxId,
-        baseVersion,
-        changes,
-      });
+      return propose(
+        deck,
+        summary,
+        { kind: "updateElement", elementId: boxId, baseVersion, changes },
+        revises,
+      );
     },
   );
 
@@ -270,10 +325,11 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
         slideId: z.string(),
         type: z.enum(["text", ...SHAPES, ...LINES]),
         ...boxFields,
+        revises: revisesField,
       },
     },
-    ({ deck, summary, slideId, ...element }) =>
-      propose(deck, summary, { kind: "addElement", slideId, element }),
+    ({ deck, summary, slideId, revises, ...element }) =>
+      propose(deck, summary, { kind: "addElement", slideId, element }, revises),
   );
 
   server.registerTool(
@@ -286,14 +342,16 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
         summary: summaryField,
         boxId: z.string(),
         baseVersion: z.string().describe("The box's version from read_deck."),
+        revises: revisesField,
       },
     },
-    ({ deck, summary, boxId, baseVersion }) =>
-      propose(deck, summary, {
-        kind: "deleteElement",
-        elementId: boxId,
-        baseVersion,
-      }),
+    ({ deck, summary, boxId, baseVersion, revises }) =>
+      propose(
+        deck,
+        summary,
+        { kind: "deleteElement", elementId: boxId, baseVersion },
+        revises,
+      ),
   );
 
   server.registerTool(
@@ -310,13 +368,19 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
           .positive()
           .optional()
           .describe("Slide number the new slide gets. Defaults to the end."),
+        revises: revisesField,
       },
     },
-    ({ deck, summary, position }) =>
-      propose(deck, summary, {
-        kind: "addSlide",
-        index: position === undefined ? undefined : position - 1,
-      }),
+    ({ deck, summary, position, revises }) =>
+      propose(
+        deck,
+        summary,
+        {
+          kind: "addSlide",
+          index: position === undefined ? undefined : position - 1,
+        },
+        revises,
+      ),
   );
 
   return server;
