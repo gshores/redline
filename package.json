@@ -4,7 +4,7 @@
   "scripts": {
     "dev": "tsx watch --clear-screen=false src/server/index.ts",
     "test": "vitest run",
-    "test:fuzz": "vitest run --mode fuzz tests/convergence.test.ts",
+    "test:fuzz": "vitest run --mode fuzz --silent=false tests/convergence.test.ts",
     "bench": "tsx bench/bench.ts",
     "bench:compare": "tsx bench/compare.ts",
     "lint": "prettier --check . && eslint . && tsc"
