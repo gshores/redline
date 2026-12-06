@@ -70,9 +70,16 @@ export function createSync(dataDir: string) {
   });
 
   // Editors connect over WebSocket at /collab on the app's own HTTP server.
-  const attach = (httpServer: Server) =>
+  const attach = (
+    httpServer: Server,
+    allowed: (req: IncomingMessage) => boolean = () => true,
+  ) =>
     httpServer.on("upgrade", (req, socket, head) => {
       if (!req.url?.startsWith("/collab")) return;
+      if (!allowed(req)) {
+        socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+        return;
+      }
       wss.handleUpgrade(req, socket, head, (ws) =>
         wss.emit("connection", ws, req),
       );

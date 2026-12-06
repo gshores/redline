@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createServer as createVite } from "vite";
 import { readDeck } from "../shared/deck";
 import { exportPptx } from "./export";
+import { mcpAddCommand, passcodeGate, publicOrigin } from "./hosting";
 import { createImages } from "./images";
 import { mcpRouter } from "./mcp";
 import { createSync, DECK_ID } from "./sync";
@@ -12,13 +13,18 @@ import { addToken, readTokens } from "./tokens";
 const PORT = Number(process.env.PORT ?? 4321);
 const DATA_DIR = process.env.REDLINE_DATA ?? join(process.cwd(), "data");
 const TOKENS_FILE = join(DATA_DIR, "tokens.json");
-const origin = `http://localhost:${PORT}`;
+const origin = publicOrigin(process.env.PUBLIC_URL, PORT);
+const PASSCODE = process.env.REDLINE_PASSCODE;
 
 const app = express();
 const httpServer = createServer(app);
 const sync = createSync(DATA_DIR);
 const images = createImages(DATA_DIR);
+const gate = PASSCODE
+  ? passcodeGate(PASSCODE, origin.startsWith("https:"))
+  : null;
 
+if (gate) app.use(gate.router);
 app.use(mcpRouter(() => readTokens(TOKENS_FILE), sync.decks));
 app.use(images.router);
 
@@ -29,7 +35,7 @@ app.post("/api/tokens", express.json(), (req, res) => {
       .trim()
       .slice(0, 40) || "Claude";
   const { token } = addToken(TOKENS_FILE, name);
-  res.json({ name, command: mcpAddCommand(token) });
+  res.json({ name, command: mcpAddCommand(origin, token) });
 });
 
 app.get("/api/decks/:deck/export.pptx", async (req, res) => {
@@ -51,14 +57,15 @@ app.get("/api/decks/:deck/export.pptx", async (req, res) => {
     .send(await exportPptx(deck, images.read));
 });
 
-function mcpAddCommand(token: string) {
-  return `claude mcp add --transport http redline ${origin}/mcp --header "Authorization: Bearer ${token}"`;
-}
-
-sync.attach(httpServer);
+sync.attach(httpServer, gate?.signedIn);
 
 const vite = await createVite({
-  server: { middlewareMode: true, hmr: { server: httpServer } },
+  server: {
+    middlewareMode: true,
+    hmr: { server: httpServer },
+    // Vite only answers to localhost unless told the public name.
+    allowedHosts: process.env.PUBLIC_URL ? [new URL(origin).hostname] : [],
+  },
   appType: "spa",
 });
 app.use(vite.middlewares);
@@ -67,5 +74,9 @@ httpServer.listen(PORT, () => {
   console.log(`Redline is running at ${origin}`);
   const tokens = readTokens(TOKENS_FILE);
   const token = tokens[0] ?? addToken(TOKENS_FILE, "Claude");
-  console.log(`Connect Claude Code:\n  ${mcpAddCommand(token.token)}`);
+  console.log(`Connect Claude Code:\n  ${mcpAddCommand(origin, token.token)}`);
+  if (!gate)
+    console.log(
+      "No REDLINE_PASSCODE is set, so anyone who can reach this server can edit.",
+    );
 });

@@ -16,6 +16,32 @@ Open http://localhost:4321. Open it in a second tab to edit the same deck live.
 Each deck is picked by `?deck=<id>` (default `demo`, which starts with a sample
 deck). Decks and tokens are saved in `data/`.
 
+## Host it for a group
+
+To let people edit together from anywhere, run Redline on a machine they can
+reach and set two things:
+
+```sh
+REDLINE_PASSCODE="pick something long" PUBLIC_URL=https://redline.example.com npm run dev
+```
+
+In PowerShell:
+
+```powershell
+$env:REDLINE_PASSCODE = "pick something long"; $env:PUBLIC_URL = "https://redline.example.com"; npm run dev
+```
+
+- `REDLINE_PASSCODE` puts a passcode page in front of the editor, its API and
+  live sync. Share it with your group. Signing in lasts 30 days, and changing
+  the passcode signs everyone out. Agents skip it and use their own tokens.
+- `PUBLIC_URL` is the address people open. **Connect Claude** gives out
+  commands that point there, and the server only answers to that name and
+  localhost.
+- Use https, so the passcode isn't sent in the clear. On your own computer,
+  `cloudflared tunnel --url http://localhost:4321` gives you an https address
+  for as long as it runs. On a hosting service, keep `data/` on a disk that
+  survives restarts, or set `REDLINE_DATA` to one.
+
 ## Editing
 
 The editor is laid out like PowerPoint: a ribbon along the top, slides down
@@ -134,9 +160,10 @@ transparency, pictures, backgrounds and speaker notes.
 
 ## Known limits
 
-- **No sign-in for people yet.** OAuth is planned for later, so anyone who can
-  reach the server can open the editor and make an agent token. Run it on a
-  network you trust.
+- **One shared passcode, not accounts.** Everyone who has the passcode can
+  edit, and the editor shows the name each person picks, not who they are.
+  Without `REDLINE_PASSCODE`, anyone who can reach the server can edit and
+  make agent tokens.
 - **Stale checks see what the accepting person sees.** If someone else's edit
   to a box is still on its way over the network at the moment a suggestion is
   accepted, Yjs keeps one of the two, just as when two people type into the
