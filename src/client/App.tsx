@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type * as Y from "yjs";
+import { setEditor } from "../shared/blame";
 import {
   addElement,
   addSlide,
@@ -25,6 +26,7 @@ import { renderSlideSvg } from "../shared/render";
 import { createUndoManager } from "../shared/undo";
 import { listVersions } from "../shared/versions";
 import { ConnectClaude } from "./ConnectClaude";
+import { BoxHistory } from "./BoxHistory";
 import { addImage, uploadImage } from "./images";
 import { Icon } from "./Icon";
 import { Inspector, NAMES, SlideSettings } from "./Inspector";
@@ -142,6 +144,9 @@ function Editor({
     deck.slides.find((s) => s.id === slideId) ?? deck.slides[0] ?? null;
   const selected = slide?.elements.find((el) => el.id === selectedId) ?? null;
   const slideIndex = slide ? deck.slides.indexOf(slide) : -1;
+
+  // Edits made here are credited to this person in each box's history.
+  useEffect(() => setEditor(doc, me), [doc, me]);
 
   useEffect(() => {
     provider.setAwarenessField("user", me);
@@ -281,7 +286,12 @@ function Editor({
         await file.arrayBuffer(),
         (bytes) => uploadImage(new Blob([bytes as BlobPart])),
       );
-      const ids = addSlides(doc, slides, slideIndex + 1);
+      const ids = addSlides(
+        doc,
+        slides,
+        slideIndex + 1,
+        `Imported from ${file.name}`,
+      );
       if (ids[0]) setSlideId(ids[0]);
       const left = Object.entries(skipped).map(
         ([kind, n]) => `${n} ${kind}${n === 1 ? "" : "s"}`,
@@ -322,6 +332,7 @@ function Editor({
         elements: LAYOUTS[layout].boxes.map((box) =>
           withDefaults({ ...defaultElement("text"), ...box, id: newId() }),
         ),
+        note: "Added",
       }),
     );
   const duplicateCurrent = () =>
@@ -574,12 +585,15 @@ function Editor({
 
         <aside className="side">
           {selected ? (
-            <Inspector
-              doc={doc}
-              el={selected}
-              tables={deck.tables}
-              onSelect={setSelectedId}
-            />
+            <>
+              <Inspector
+                doc={doc}
+                el={selected}
+                tables={deck.tables}
+                onSelect={setSelectedId}
+              />
+              <BoxHistory doc={doc} el={selected} proposals={proposals} />
+            </>
           ) : (
             slide && <SlideSettings doc={doc} slide={slide} />
           )}
