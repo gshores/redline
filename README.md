@@ -84,6 +84,16 @@ tables, render a slide, lint, and propose edits. None of them change the deck: p
 editor's Suggestions panel until a person accepts or rejects them. If someone
 changed a box after Claude read it, Claude's edit to that box is held as stale.
 
+For a bigger change, like restructuring a section across several slides,
+Claude can send related edits together with `propose_change_set`. The set is
+one card in the Suggestions panel: its summary, each edit numbered, and a
+button for every slide it touches, new slides included. Hover the card to
+preview all its edits on the canvas, and click a slide's button to step to it.
+Accept applies every edit in one transaction with one saved version, Reject
+discards them all, and one Undo takes the whole set back. If any edit is stale,
+the whole set is held and the card says which edit. A slide the set adds can be
+named with a `ref`, so later edits in the set can put boxes on it.
+
 ## Source tables and the linter
 
 Edit cells in the **Source tables** panel. Select a box and use **Linked

@@ -1,10 +1,87 @@
-import { defaultElement, type Deck, type Slide } from "../shared/deck";
-import type { ProposalOp } from "../shared/proposals";
+import {
+  DEFAULT_BACKGROUND,
+  defaultElement,
+  type Deck,
+  type Slide,
+} from "../shared/deck";
+import { type ChangeSet, opsOf, type ProposalOp } from "../shared/proposals";
 
-export const PREVIEW_ID = "__preview";
+type Change = ProposalOp | ChangeSet;
 
-// The slide as it would look if the proposal were accepted.
-export function previewSlide(slide: Slide, op: ProposalOp): Slide | null {
+const PREVIEW_ID = "__preview";
+
+// Boxes and slides a proposal adds have no ids until it's accepted, so the
+// preview names them by the edit that adds them.
+const newBoxId = (i: number) => `${PREVIEW_ID}${i}`;
+const newSlideId = (op: { ref?: string }, i: number) =>
+  op.ref ?? `${PREVIEW_ID}slide${i}`;
+
+// The slide one edit of a proposal lands on.
+export function slideOfOp(
+  deck: Deck,
+  op: ProposalOp,
+  i: number,
+): string | null {
+  if (op.kind === "addSlide") return newSlideId(op, i);
+  if (op.kind === "addElement") return op.slideId;
+  const id = op.elementId;
+  return (
+    deck.slides.find((s) => s.elements.some((el) => el.id === id))?.id ?? null
+  );
+}
+
+export interface Touched {
+  id: string;
+  // The slide's number now, or for a new slide, the number it would get.
+  number: number;
+  isNew: boolean;
+}
+
+// The slides a proposal changes or adds, in the order they'd be in once
+// it's accepted.
+export function touchedSlides(deck: Deck, change: Change): Touched[] {
+  const ids = deck.slides.map((s) => s.id);
+  const numbers = new Map(ids.map((id, i) => [id, i + 1]));
+  const touched = new Set<string>();
+  opsOf(change).forEach((op, i) => {
+    if (op.kind === "addSlide") {
+      const at = Math.min(op.index ?? ids.length, ids.length);
+      ids.splice(Math.max(0, at), 0, newSlideId(op, i));
+    }
+    const id = slideOfOp(deck, op, i);
+    if (id) touched.add(id);
+  });
+  return ids.flatMap((id, i) =>
+    touched.has(id)
+      ? [{ id, number: numbers.get(id) ?? i + 1, isNew: !numbers.has(id) }]
+      : [],
+  );
+}
+
+// The slide behind a touched slide: the deck's own, or a blank one the
+// proposal adds.
+export function baseSlide(deck: Deck, id: string): Slide {
+  return (
+    deck.slides.find((s) => s.id === id) ?? {
+      id,
+      background: DEFAULT_BACKGROUND,
+      notes: "",
+      elements: [],
+    }
+  );
+}
+
+// The slide as it would look if the proposal were accepted, or null if the
+// proposal doesn't touch it.
+export function previewSlide(slide: Slide, change: Change): Slide | null {
+  let result: Slide | null = null;
+  opsOf(change).forEach((op, i) => {
+    result = previewOp(result ?? slide, op, i) ?? result;
+  });
+  return result;
+}
+
+function previewOp(slide: Slide, op: ProposalOp, i: number): Slide | null {
   switch (op.kind) {
     case "updateElement":
       if (!slide.elements.some((el) => el.id === op.elementId)) return null;
@@ -22,26 +99,23 @@ export function previewSlide(slide: Slide, op: ProposalOp): Slide | null {
         ...slide,
         elements: [
           ...slide.elements,
-          { ...defaultElement(op.element.type), ...op.element, id: PREVIEW_ID },
+          {
+            ...defaultElement(op.element.type),
+            ...op.element,
+            id: newBoxId(i),
+          },
         ],
       };
     case "addSlide":
-      return null;
+      return newSlideId(op, i) === slide.id ? slide : null;
   }
 }
 
-export function targetId(op: ProposalOp): string | null {
-  if (op.kind === "updateElement" || op.kind === "deleteElement")
-    return op.elementId;
-  if (op.kind === "addElement") return PREVIEW_ID;
-  return null;
-}
-
-export function slideOf(deck: Deck, op: ProposalOp): string | null {
-  if (op.kind === "addElement") return op.slideId;
-  if (op.kind === "addSlide") return null;
-  const id = op.elementId;
-  return (
-    deck.slides.find((s) => s.elements.some((el) => el.id === id))?.id ?? null
-  );
+// The boxes a proposal changes, deletes or adds.
+export function targetIds(change: Change): string[] {
+  return opsOf(change).flatMap((op, i) => {
+    if (op.kind === "addSlide") return [];
+    if (op.kind === "addElement") return [newBoxId(i)];
+    return [op.elementId];
+  });
 }

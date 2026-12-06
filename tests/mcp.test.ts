@@ -42,6 +42,7 @@ describe("MCP server on its own", () => {
       "list_proposals",
       "propose_add_box",
       "propose_add_slide",
+      "propose_change_set",
       "propose_delete_box",
       "propose_update_box",
       "read_deck",

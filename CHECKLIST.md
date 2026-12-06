@@ -96,6 +96,17 @@ test, or a manual run that's noted in the Notes column).
 | Agents can't save or restore versions                      | [x]   | [x]      | No MCP tool for it. `tests/safety.test.ts` now also counts any agent change to saved versions: 0.                                                                                                                                                                             |
 | Saves and restores converge                                | [x]   | [x]      | `tests/fuzz.ts` now saves and restores versions among the random edits and compares versions too. 12/2: 64 seeds × 10,000 ops with 2–16 clients all converged (about 18 min; full deck copies make the fuzz slower than before). `npm test` runs it in the 32 × 1,000 sample. |
 
+## After the MVP: change sets
+
+| Feature                                                   | Built | Verified | Notes                                                                                                                                                              |
+| --------------------------------------------------------- | ----- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| An agent proposes several edits as one change set         | [x]   | [x]      | `propose_change_set` MCP tool; `list_proposals` shows how many edits a set holds. `tests/changesets.test.ts`, and `tests/safety.test.ts` fuzzes it too.            |
+| Later edits can use a slide an earlier edit adds          | [x]   | [x]      | `ref` on an added slide, swapped for the real id on accept. Refs used before they're added, or taken twice, are refused. `tests/changesets.test.ts`.               |
+| Accept is one transaction and one saved version           | [x]   | [x]      | `tests/changesets.test.ts` counts one document update. In the editor, accepting a 6-edit set retitled slide 1, added an agenda slide and resized slide 3's title.  |
+| A stale edit holds the whole set and says which           | [x]   | [x]      | "Edit 6 of 6: Someone changed the box…"; "Apply anyway" applies all of it if every target still exists. `tests/changesets.test.ts` and checked in the editor.      |
+| Reject and Undo take the whole set                        | [x]   | [x]      | `tests/changesets.test.ts`; one Undo in the editor put back all 6 edits and the set went back to pending.                                                          |
+| One card that previews every edit and steps across slides | [x]   | [x]      | Card lists the edits and a button per slide (new ones marked). Hover previews; buttons step the canvas to each slide, a new slide included. Checked in the editor. |
+
 ## Project setup
 
 | Item                                          | Built | Verified | Notes                                                                                                                                                                                |
