@@ -3,6 +3,7 @@ import {
   addSlide,
   addTable,
   type Deck,
+  hasAllFields,
   newId,
   readDeck,
   slidesArray,
@@ -32,19 +33,22 @@ export function versionsMap(doc: Y.Doc): Y.Map<Version> {
 
 // Versions saved before a slide or box field existed read with its default,
 // as the deck does. Each saved version is filled in once, so it keeps one deck
-// object and its strings stay cached below.
+// object and its strings stay cached below. Versions that have every field
+// are used as they are: a copy of each would double what versions take up.
 const filledIn = new WeakMap<Version, Version>();
 
 function withDefaults(version: Version): Version {
   let found = filledIn.get(version);
   if (!found) {
-    found = {
-      ...version,
-      deck: {
-        ...version.deck,
-        slides: version.deck.slides.map(slideWithDefaults),
-      },
-    };
+    found = version.deck.slides.every(hasAllFields)
+      ? version
+      : {
+          ...version,
+          deck: {
+            ...version.deck,
+            slides: version.deck.slides.map(slideWithDefaults),
+          },
+        };
     filledIn.set(version, found);
   }
   return found;

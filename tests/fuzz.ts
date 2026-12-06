@@ -40,6 +40,12 @@ interface Client {
   outbox: Uint8Array[][];
 }
 
+// Decks stay about as big as real ones. Unchecked, adds outpace deletes and
+// 10,000 operations grow a deck to hundreds of slides, with every saved
+// version a full copy of it, until 16 clients in one worker run out of memory.
+const MAX_SLIDES = 30;
+const MAX_BOXES = 12;
+
 // A random slide and a random box on it, found without walking the whole deck.
 function randomTargets(r: Rng, doc: Y.Doc) {
   const slides = slidesArray(doc);
@@ -52,6 +58,7 @@ function randomTargets(r: Rng, doc: Y.Doc) {
       : null;
   return {
     slideCount: slides.length,
+    boxCount: elements?.length ?? 0,
     slide: slide?.get("id") as string | undefined,
     element: element?.get("id") as string | undefined,
     tables: [...tablesMap(doc).keys()],
@@ -60,11 +67,17 @@ function randomTargets(r: Rng, doc: Y.Doc) {
 
 // One random edit, the kind a person (or an accepted proposal) makes.
 function randomOp(r: Rng, doc: Y.Doc) {
-  const { slideCount, slide, element, tables } = randomTargets(r, doc);
+  const { slideCount, boxCount, slide, element, tables } = randomTargets(
+    r,
+    doc,
+  );
   const roll = r.next();
-  if (!slide || roll < 0.05) addSlide(doc, { index: r.int(slideCount + 1) });
+  // When a deck is full, an add falls through to the delete after it.
+  const roomForSlides = slideCount < MAX_SLIDES;
+  if (!slide || (roll < 0.05 && roomForSlides))
+    addSlide(doc, { index: r.int(slideCount + 1) });
   else if (roll < 0.08 && slideCount > 2) deleteSlide(doc, slide);
-  else if (roll < 0.25 || !element)
+  else if ((roll < 0.25 && boxCount < MAX_BOXES) || !element)
     addElement(doc, slide, {
       type: r.pick(["text", "rect", "ellipse", "star", "arrow"] as const),
       x: r.int(900),
@@ -73,12 +86,12 @@ function randomOp(r: Rng, doc: Y.Doc) {
     });
   else if (roll < 0.31) deleteElement(doc, element);
   else if (roll < 0.32) duplicateElement(doc, element);
-  else if (roll < 0.325) duplicateSlide(doc, slide);
+  else if (roll < 0.325 && roomForSlides) duplicateSlide(doc, slide);
   else if (roll < 0.33) moveSlide(doc, slide, r.int(slideCount));
   else if (roll < 0.34) moveElement(doc, element, r.int(6));
   else if (roll < 0.345)
     setBackground(doc, slide, r.pick(["#000000", "#fef3c7"]));
-  else if (roll < 0.347)
+  else if (roll < 0.347 && roomForSlides)
     addSlides(
       doc,
       [

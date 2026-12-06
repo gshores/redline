@@ -13,7 +13,12 @@ import {
 import { indentParagraphs, MAX_LEVEL } from "../src/shared/indent";
 import { lintDeck } from "../src/shared/lint";
 import { renderSlideSvg } from "../src/shared/render";
-import { restoreVersion, saveVersion } from "../src/shared/versions";
+import {
+  listVersions,
+  restoreVersion,
+  saveVersion,
+  versionsMap,
+} from "../src/shared/versions";
 
 function deckWith(...boxes: Parameters<typeof addElement>[2][]) {
   const doc = new Y.Doc();
@@ -187,6 +192,16 @@ describe("speaker notes", () => {
     setNotes(doc, first, "");
     restoreVersion(doc, saved, "Jordan");
     expect(notes()[first]).toBe("Open with the numbers");
+  });
+});
+
+describe("saved versions", () => {
+  it("uses a version that has every field as it is, without a copy", () => {
+    const doc = new Y.Doc();
+    const slideId = addSlide(doc);
+    addElement(doc, slideId, { type: "star" });
+    const id = saveVersion(doc, "Now", "Jordan");
+    expect(listVersions(doc)[0]).toBe(versionsMap(doc).get(id));
   });
 });
 

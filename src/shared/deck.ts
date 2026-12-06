@@ -192,6 +192,17 @@ export function withDefaults(el: Partial<SlideElement>): SlideElement {
   return json as unknown as SlideElement;
 }
 
+// Whether a slide, as saved, already has every field, so it needs no defaults.
+export function hasAllFields(slide: Partial<Slide>): boolean {
+  return (
+    slide.background !== undefined &&
+    slide.notes !== undefined &&
+    (slide.elements ?? []).every((el) =>
+      ELEMENT_KEYS.every((key) => el[key] !== undefined),
+    )
+  );
+}
+
 export function slideWithDefaults(slide: Partial<Slide>): Slide {
   return {
     id: slide.id ?? "",
