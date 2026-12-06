@@ -605,8 +605,10 @@ function Editor({
           <TablesPanel doc={doc} tables={deck.tables} />
           <VersionsPanel
             doc={doc}
+            deckId={deckId}
             deck={deck}
             versions={versions}
+            proposals={proposals}
             me={me.name}
           />
         </aside>

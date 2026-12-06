@@ -100,6 +100,16 @@ suggestion and before each restore, so both can be undone. It keeps the 20
 latest automatic versions and every named one. Agents can't save or restore
 versions.
 
+**Compare** (or **Compare with now** on a version) puts any two versions, or a
+version and the current deck, side by side, or as a before/after toggle. Added,
+removed and changed boxes are outlined, each change is listed property by
+property (old → new), and the agent suggestion behind it is named, with who
+accepted it and when. The arrow keys step through only the slides that
+changed. **Download report** saves the same comparison as one standalone HTML
+file: every suggestion accepted or rejected in the range, with its agent,
+summary, who decided and when, and each changed slide drawn before and after.
+It opens in any browser and can be emailed or attached as it is.
+
 ## Export
 
 **Export** downloads the deck as a PowerPoint file, with fonts and text

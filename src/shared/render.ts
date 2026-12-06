@@ -161,7 +161,7 @@ export function layoutText(el: SlideElement) {
   return { lines, lineHeight, step, align: el.align, valign: el.valign };
 }
 
-function escapeXml(text: string): string {
+export function escapeXml(text: string): string {
   // Most text has nothing to escape, so skip the four replaces for it.
   if (!/[&<>"]/.test(text)) return text;
   return text

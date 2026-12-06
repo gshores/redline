@@ -11,7 +11,7 @@ import {
   newId,
   updateElement,
 } from "./deck";
-import { saveVersion } from "./versions";
+import { nextTime, saveVersion } from "./versions";
 
 export interface Agent {
   name: string;
@@ -43,6 +43,9 @@ export interface Proposal {
   status: ProposalStatus;
   createdAt: number;
   decidedBy?: string;
+  // When it was accepted or rejected, so a review report can say when and
+  // tell which versions it falls between.
+  decidedAt?: number;
   // Set when the proposal adds something, so the UI can point at it.
   createdId?: string;
 }
@@ -133,6 +136,7 @@ export function acceptProposal(
       ...proposal,
       status: "accepted",
       decidedBy,
+      decidedAt: nextTime(doc),
       ...(createdId ? { createdId } : {}),
     });
     result = { ok: true };
@@ -180,6 +184,7 @@ export function rejectProposal(
       ...proposal,
       status: "rejected",
       decidedBy,
+      decidedAt: nextTime(doc),
     });
     result = { ok: true };
   });
