@@ -1,5 +1,6 @@
 // A simulated network of editors making random edits, for convergence fuzzing.
 import * as Y from "yjs";
+import { blameMap, setEditor } from "../src/shared/blame";
 import {
   addElement,
   addSlide,
@@ -179,6 +180,8 @@ function state(doc: Y.Doc) {
     deck: readDeck(doc),
     proposals: listProposals(doc),
     versions: listVersions(doc),
+    // Sorted, since keys come in the order each client heard of them.
+    blame: [...blameMap(doc).entries()].sort(([a], [b]) => a.localeCompare(b)),
   });
 }
 
@@ -221,9 +224,11 @@ export function runSeed(seed: number, ops: number, network: Network = "mesh") {
   try {
     const r = rng(seed);
     const count = 2 + (seed % 15);
-    const docs = Array.from({ length: count }, () => {
+    const docs = Array.from({ length: count }, (_, i) => {
       const doc = new Y.Doc();
       doc.clientID = pinned.clientId();
+      // So every edit records who made it, as it does in the editor.
+      setEditor(doc, { name: `p${i}`, color: "#2563eb" });
       return doc;
     });
     const stuck =

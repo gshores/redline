@@ -1,4 +1,5 @@
 import * as Y from "yjs";
+import { type Change, changeBy } from "./blame";
 import {
   addElement,
   addSlide,
@@ -211,7 +212,14 @@ export function acceptProposal(
       decidedBy,
       { auto: true },
     );
-    const createdId = applyOp(doc, proposal.op);
+    const createdId = applyOp(
+      doc,
+      proposal.op,
+      changeBy(doc, decidedBy, {
+        proposalId: proposal.id,
+        agent: proposal.agent,
+      }),
+    );
     proposalsMap(doc).set(proposalId, {
       ...proposal,
       status: "accepted",
@@ -231,16 +239,19 @@ export function canOverride(doc: Y.Doc, op: ProposalOp): boolean {
   return true;
 }
 
-function applyOp(doc: Y.Doc, op: ProposalOp): string | null {
+function applyOp(doc: Y.Doc, op: ProposalOp, change: Change): string | null {
   switch (op.kind) {
     case "updateElement":
-      updateElement(doc, op.elementId, op.changes);
+      updateElement(doc, op.elementId, op.changes, change);
       return null;
     case "deleteElement":
       deleteElement(doc, op.elementId);
       return null;
     case "addElement":
-      return addElement(doc, op.slideId, op.element);
+      return addElement(doc, op.slideId, op.element, {
+        ...change,
+        note: "Added",
+      });
     case "addSlide":
       return addSlide(doc, { index: op.index });
   }

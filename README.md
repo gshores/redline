@@ -109,6 +109,22 @@ suggestion and before each restore, so both can be undone. It keeps the 20
 latest automatic versions and every named one. Agents can't save or restore
 versions.
 
+## Box history
+
+Select a box and the **History** section under its format panel shows who
+last changed each property (text, position, size, colors, font and so on),
+when, and how: a person's own edit, or an agent's suggestion with the agent
+and the person who accepted it. Click a change that came from a suggestion to
+see the suggestion. **Earlier changes** lists the box's last 10 changes.
+
+It's kept in the deck's Yjs document beside the slides, written in the same
+transaction as each change, so it syncs to everyone, goes back with undo and
+redo, and stays with a box when it or its slide moves or a version is
+restored (a restore is credited only with the properties it changed). A
+duplicate keeps the original's history. Edits by one person within 30 seconds
+count as one change, so a drag or a burst of typing is written once. Agents
+don't see it when they read the deck.
+
 ## Export
 
 **Export** downloads the deck as a PowerPoint file, with fonts and text
@@ -128,6 +144,11 @@ transparency, pictures, backgrounds and speaker notes.
 - **A restore replaces the whole deck.** An edit someone makes while a restore
   is still on its way to them is lost, and a pending suggestion for a box the
   restore changed is held as stale.
+- **Box history is kept from when it was added.** Boxes from before then, and
+  ones the server makes (like the demo deck), show "Not recorded" until
+  someone changes them. If two people change the same box at the same moment,
+  each property's last change is right but one of their two entries can drop
+  out of Earlier changes. Changing which boxes are in front isn't recorded.
 - **Moving a slide puts in a copy of it.** Yjs lists can't move items, so
   an edit someone makes to that slide while the move is on its way to them is
   lost, and if two people move the same slide at the same moment it shows up

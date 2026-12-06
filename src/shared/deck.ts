@@ -1,4 +1,11 @@
 import * as Y from "yjs";
+import {
+  type Change,
+  editorChange,
+  recordChange,
+  recordCopy,
+  recordMade,
+} from "./blame";
 
 export const SLIDE_WIDTH = 960;
 export const SLIDE_HEIGHT = 540;
@@ -102,7 +109,7 @@ export interface Deck {
   tables: SourceTable[];
 }
 
-const ELEMENT_KEYS: (keyof ElementFields)[] = [
+export const ELEMENT_KEYS: (keyof ElementFields)[] = [
   "type",
   "x",
   "y",
@@ -308,6 +315,8 @@ export function addSlide(
     background?: string;
     notes?: string;
     elements?: SlideElement[];
+    // Credits the boxes to the person adding them, e.g. "Added".
+    note?: string;
   } = {},
 ): string {
   const id = options.id ?? newId();
@@ -322,6 +331,9 @@ export function addSlide(
     slide.set("elements", elements);
     const index = Math.min(options.index ?? slides.length, slides.length);
     slides.insert(Math.max(0, index), [slide]);
+    const made = options.note ? editorChange(doc, options.note) : null;
+    if (made)
+      for (const el of options.elements ?? []) recordMade(doc, el.id, made);
   });
   return id;
 }
@@ -331,6 +343,7 @@ export function addSlides(
   doc: Y.Doc,
   slides: (Omit<Slide, "id" | "notes"> & { notes?: string })[],
   index = slidesArray(doc).length,
+  note = "Added",
 ): string[] {
   const ids: string[] = [];
   doc.transact(() => {
@@ -341,6 +354,7 @@ export function addSlides(
           background: slide.background,
           notes: slide.notes,
           elements: slide.elements,
+          note,
         }),
       ),
     );
@@ -373,14 +387,19 @@ export function duplicateSlide(doc: Y.Doc, slideId: string): string | null {
   doc.transact(() => {
     const found = findSlide(doc, slideId);
     if (!found) return;
+    const originals = elementsOf(found.slide).map(elementToJSON);
+    const copies = originals.map((el) => copyElement(el, newId()));
     id = addSlide(doc, {
       index: found.index + 1,
       background: found.slide.get("background") as string | undefined,
       notes: found.slide.get("notes") as string | undefined,
-      elements: elementsOf(found.slide).map((el) =>
-        copyElement(elementToJSON(el), newId()),
-      ),
+      elements: copies,
     });
+    const made = editorChange(doc, "Duplicated");
+    if (made)
+      originals.forEach((el, i) =>
+        recordCopy(doc, el.id, copies[i].id, ELEMENT_KEYS, [], made),
+      );
   });
   return id;
 }
@@ -409,6 +428,11 @@ export function moveSlide(
   return moved;
 }
 
+// Links are an array, so two equal ones aren't the same object.
+export function sameValue(a: unknown, b: unknown): boolean {
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
+}
+
 function copyElement(el: SlideElement, id: string): SlideElement {
   return { ...el, id, links: el.links.map((link) => ({ ...link })) };
 }
@@ -424,6 +448,7 @@ export function addElement(
   doc: Y.Doc,
   slideId: string,
   fields: Partial<ElementFields> & { type: ElementType; id?: string },
+  made = editorChange(doc, "Added"),
 ): string | null {
   const id = fields.id ?? newId();
   let added = false;
@@ -432,6 +457,7 @@ export function addElement(
     if (!found) return;
     const el = { ...defaultElement(fields.type), ...fields, id };
     elementsOf(found.slide).push([elementToYMap(el)]);
+    if (made) recordMade(doc, id, made);
     added = true;
   });
   return added ? id : null;
@@ -441,14 +467,20 @@ export function updateElement(
   doc: Y.Doc,
   elementId: string,
   changes: Partial<ElementFields>,
+  change: Change | null = editorChange(doc),
 ): boolean {
   let updated = false;
   doc.transact(() => {
     const found = findElement(doc, elementId);
     if (!found) return;
+    const changed: string[] = [];
     for (const key of ELEMENT_KEYS) {
-      if (changes[key] !== undefined) found.element.set(key, changes[key]);
+      if (changes[key] === undefined) continue;
+      if (!sameValue(found.element.get(key), changes[key])) changed.push(key);
+      found.element.set(key, changes[key]);
     }
+    if (change && changed.length > 0)
+      recordChange(doc, elementId, changed, change);
     updated = true;
   });
   return updated;
@@ -466,6 +498,8 @@ export function duplicateElement(doc: Y.Doc, elementId: string): string | null {
     elementsOf(found.slide).push([
       elementToYMap({ ...copyElement(el, id), x: el.x + 20, y: el.y + 20 }),
     ]);
+    const made = editorChange(doc, "Duplicated");
+    if (made) recordCopy(doc, el.id, id, ELEMENT_KEYS, ["x", "y"], made);
   });
   return id;
 }

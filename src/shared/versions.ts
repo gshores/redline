@@ -1,11 +1,15 @@
 import type * as Y from "yjs";
+import { changeBy, recordChange } from "./blame";
 import {
   addSlide,
   addTable,
   type Deck,
+  ELEMENT_KEYS,
   hasAllFields,
   newId,
   readDeck,
+  sameValue,
+  type SlideElement,
   slidesArray,
   slideWithDefaults,
   tablesMap,
@@ -105,6 +109,9 @@ export function restoreVersion(
     saveVersion(doc, `Before restoring "${version.name}"`, restoredBy, {
       auto: true,
     });
+    const before = new Map<string, SlideElement>();
+    for (const slide of readDeck(doc).slides)
+      for (const el of slide.elements) before.set(el.id, el);
     const slides = slidesArray(doc);
     slides.delete(0, slides.length);
     for (const slide of version.deck.slides)
@@ -118,6 +125,19 @@ export function restoreVersion(
     for (const id of [...tables.keys()]) tables.delete(id);
     for (const table of version.deck.tables)
       addTable(doc, table.name, table.cells, table.id);
+    // Boxes keep their ids through a restore, so only what it changed is
+    // credited to it.
+    const change = changeBy(doc, restoredBy, {
+      note: `Restored "${version.name}"`,
+    });
+    for (const slide of version.deck.slides)
+      for (const el of slide.elements) {
+        const old = before.get(el.id);
+        const keys = ELEMENT_KEYS.filter(
+          (key) => !old || !sameValue(old[key], el[key]),
+        );
+        if (keys.length > 0) recordChange(doc, el.id, keys, change);
+      }
     restored = true;
   });
   return restored;

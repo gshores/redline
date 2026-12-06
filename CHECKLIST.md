@@ -98,10 +98,20 @@ test, or a manual run that's noted in the Notes column).
 | Agents can't save or restore versions                      | [x]   | [x]      | No MCP tool for it. `tests/safety.test.ts` now also counts any agent change to saved versions: 0.                                                                                                                                                                             |
 | Saves and restores converge                                | [x]   | [x]      | `tests/fuzz.ts` now saves and restores versions among the random edits and compares versions too. 12/2: 64 seeds × 10,000 ops with 2–16 clients all converged (about 18 min; full deck copies make the fuzz slower than before). `npm test` runs it in the 32 × 1,000 sample. |
 
+## After the MVP: box history
+
+| Feature                                                       | Built | Verified | Notes                                                                                                                                                                             |
+| ------------------------------------------------------------- | ----- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Who last changed each property of a box, and when             | [x]   | [x]      | `src/shared/blame.ts`, written in the same transaction as the edit. `tests/blame.test.ts`. In the editor, nudging a box showed "Position · Guest 907".                            |
+| Changes from suggestions show the agent and who accepted them | [x]   | [x]      | `tests/blame.test.ts`. In the editor, accepting Claude's title edit (made over MCP) showed "Text, text color · Claude, accepted by Guest 907"; clicking it opened the suggestion. |
+| A box's earlier changes                                       | [x]   | [x]      | Last 10 per box; one person's edits within 30 s count as one, so a drag is one change. `tests/blame.test.ts`.                                                                     |
+| Survives undo/redo, moves, duplicates, restores and imports   | [x]   | [x]      | `tests/blame.test.ts`; Ctrl+Z on an accept in the editor took its history entries back too.                                                                                       |
+| History converges and agents don't see it                     | [x]   | [x]      | `tests/fuzz.ts` gives every client an editor and compares the history too: 32 × 1,000 converged. `tests/blame.test.ts` checks `readDeck` has none of it.                          |
+
 ## Project setup
 
 | Item                                          | Built | Verified | Notes                                                                                                                                                                                |
 | --------------------------------------------- | ----- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `npm run dev` serves the app on :4321         | [x]   | [x]      | Serves editor, `/collab`, `/mcp` and export on :4321. (The preview pane uses `node --import tsx` because `tsx watch` hangs under its runner; `npm run dev` works in a normal shell.) |
-| `npm test` passes                             | [x]   | [x]      | 112 tests in 17 files pass (12/5, after the lists, shapes, notes and slide show work).                                                                                               |
+| `npm test` passes                             | [x]   | [x]      | 197 tests in 21 files pass, plus 1 todo (12/6, after the test review and merging reject-with-note and box history).                                                                  |
 | `npm run lint` passes (Prettier, ESLint, tsc) | [x]   | [x]      | Prettier, ESLint and tsc pass (12/5).                                                                                                                                                |
