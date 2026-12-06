@@ -7,11 +7,13 @@ import {
   rejectProposal,
   staleReason,
 } from "../shared/proposals";
+import type { AgentRequest } from "../shared/requests";
 
 interface Props {
   doc: Y.Doc;
   deck: Deck;
   proposals: Proposal[];
+  requests: AgentRequest[];
   me: string;
   onPreview: (proposal: Proposal | null) => void;
   onShow: (proposal: Proposal) => void;
@@ -58,8 +60,12 @@ function describe(
 }
 
 export function ReviewPanel(props: Props) {
-  const { doc, deck, proposals, me } = props;
-  const pending = proposals.filter((p) => p.status === "pending");
+  const { doc, deck, proposals, requests, me } = props;
+  // Suggestions that answer the same request sit together.
+  const groups = [...new Set(proposals.map((p) => p.requestId))];
+  const pending = proposals
+    .filter((p) => p.status === "pending")
+    .sort((a, b) => groups.indexOf(a.requestId) - groups.indexOf(b.requestId));
   const decided = proposals.filter((p) => p.status !== "pending").reverse();
   const boxes = boxesById(deck);
 
@@ -75,6 +81,7 @@ export function ReviewPanel(props: Props) {
       )}
       {pending.map((p) => {
         const stale = staleReason(doc, p.op);
+        const request = requests.find((r) => r.id === p.requestId);
         return (
           <div
             key={p.id}
@@ -87,6 +94,11 @@ export function ReviewPanel(props: Props) {
             <div className="who" style={{ color: p.agent.color }}>
               {p.agent.name}
             </div>
+            {request && (
+              <div className="for-request">
+                For {request.askedBy}: “{request.text}”
+              </div>
+            )}
             <div className="summary">{p.summary}</div>
             <ul className="changes">
               {describe(boxes, deck, p).map((line) => (

@@ -84,6 +84,22 @@ tables, render a slide, lint, and propose edits. None of them change the deck: p
 editor's Suggestions panel until a person accepts or rejects them. If someone
 changed a box after Claude read it, Claude's edit to that box is held as stale.
 
+## Ask Claude from the editor
+
+Type a request in the **Ask Claude** panel, such as "make this slide
+punchier", and pick what it's about: the whole deck, the current slide or the
+selected box. The request is saved with the deck, and a connected Claude
+picks it up over MCP: `wait_for_request` waits up to 55 seconds for a new
+one, `list_requests` lists them, `claim_request` tells people who's on it,
+and `finish_request` marks it done with a note. Claude answers with ordinary
+suggestions that carry the request's id, so they show under the request in
+the Ask Claude panel and say which request they're for in Suggestions. The
+request itself never changes the deck; a person still accepts or rejects
+each suggestion, and can close a request no one picked up.
+
+Claude Code can't be woken by the server, so **Connect Claude** also shows a
+prompt to paste into Claude Code that has it loop on `wait_for_request`.
+
 ## Source tables and the linter
 
 Edit cells in the **Source tables** panel. Select a box and use **Linked

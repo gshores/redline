@@ -20,6 +20,12 @@ import {
   addProposal,
   rejectProposal,
 } from "../src/shared/proposals";
+import {
+  askAgent,
+  claimRequest,
+  closeRequest,
+  finishRequest,
+} from "../src/shared/requests";
 import { createUndoManager } from "../src/shared/undo";
 import {
   deleteVersion,
@@ -45,6 +51,7 @@ describe("every deck change is one Yjs transaction", () => {
   let boxId = "";
   let tableId = "";
   let versionId = "";
+  let requestId = "";
   // Proposals to decide, made before anything is counted.
   const toAccept = addProposal(doc, claude, "s", { kind: "addSlide" }).id;
   const toReject = addProposal(doc, claude, "s", { kind: "addSlide" }).id;
@@ -72,6 +79,10 @@ describe("every deck change is one Yjs transaction", () => {
     ["addProposal", () => addProposal(doc, claude, "s", { kind: "addSlide" })],
     ["acceptProposal", () => acceptProposal(doc, toAccept, "Jordan")],
     ["rejectProposal", () => rejectProposal(doc, toReject, "Jordan")],
+    ["askAgent", () => (requestId = askAgent(doc, "r", {}, "Jordan").id)],
+    ["claimRequest", () => claimRequest(doc, requestId, claude)],
+    ["finishRequest", () => finishRequest(doc, requestId, claude)],
+    ["closeRequest", () => closeRequest(doc, requestId, "Jordan")],
     ["saveVersion", () => (versionId = saveVersion(doc, "v", "Jordan"))],
     ["restoreVersion", () => restoreVersion(doc, versionId, "Jordan")],
     ["deleteVersion", () => deleteVersion(doc, versionId)],

@@ -13,6 +13,7 @@ import {
   listProposals,
   rejectProposal,
 } from "../src/shared/proposals";
+import { askAgent, listRequests } from "../src/shared/requests";
 import { versionsMap } from "../src/shared/versions";
 import {
   CLAUDE,
@@ -39,6 +40,13 @@ function randomCall(r: Rng, doc: Y.Doc) {
     "deadbeef",
   ]);
   const deckArg = r.pick([undefined, "demo", "demo", "other", "../../etc"]);
+  const requestId = r.pick([
+    undefined,
+    undefined,
+    undefined,
+    r.pick(listRequests(doc))?.id,
+    "nope",
+  ]);
   const changes = r.pick<Record<string, unknown>>([
     { text: `agent ${r.int(1000)}` },
     { x: r.int(2000) - 500, y: r.int(1000) },
@@ -53,7 +61,17 @@ function randomCall(r: Rng, doc: Y.Doc) {
     { name: "read_deck", arguments: { deck: deckArg } },
     { name: "read_tables", arguments: { deck: deckArg } },
     { name: "lint_deck", arguments: { deck: deckArg } },
-    { name: "list_proposals", arguments: { deck: deckArg } },
+    // The queue and request tools share a turn, so proposals stay as common.
+    r.pick([
+      { name: "list_proposals", arguments: { deck: deckArg } },
+      { name: "list_requests", arguments: { deck: deckArg } },
+      { name: "wait_for_request", arguments: { deck: deckArg, seconds: 0 } },
+      { name: "claim_request", arguments: { deck: deckArg, requestId } },
+      {
+        name: "finish_request",
+        arguments: { deck: deckArg, requestId, note: "done" },
+      },
+    ]),
     { name: "render_slide", arguments: { slide: 1 + r.int(5) } },
     {
       name: "propose_update_box",
@@ -81,7 +99,7 @@ function randomCall(r: Rng, doc: Y.Doc) {
     },
     {
       name: "propose_add_slide",
-      arguments: { summary: "slide", position: r.int(6) },
+      arguments: { summary: "slide", position: r.int(6), requestId },
     },
     // Tools that don't exist, in case one sneaks in.
     { name: "accept_proposal", arguments: { proposalId: "x" } },
@@ -106,11 +124,16 @@ describe("suggestion safety", () => {
     await mcp.close();
   });
 
-  it("offers no tool that writes anything but a proposal", async () => {
+  it("offers no tool that writes anything but a proposal or a request's status", async () => {
     const { tools } = await agents[0].listTools();
+    const requestTools = ["claim_request", "finish_request"];
     for (const tool of tools) {
       const readOnly = tool.annotations?.readOnlyHint === true;
-      expect(readOnly || tool.name.startsWith("propose_")).toBe(true);
+      expect(
+        readOnly ||
+          tool.name.startsWith("propose_") ||
+          requestTools.includes(tool.name),
+      ).toBe(true);
     }
   });
 
@@ -162,6 +185,7 @@ describe("suggestion safety", () => {
           humanChanges++;
         else if (p) rejectProposal(doc, p.id, "Jordan");
       }
+      if (r.chance(0.05)) askAgent(doc, `request ${i}`, {}, "Jordan");
       if (r.chance(0.05)) {
         const box = r.pick(readDeck(doc).slides[0]?.elements ?? []);
         if (box) updateElement(doc, box.id, { text: `person ${i}` });

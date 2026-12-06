@@ -45,6 +45,8 @@ export interface Proposal {
   decidedBy?: string;
   // Set when the proposal adds something, so the UI can point at it.
   createdId?: string;
+  // The request in the editor that this proposal answers, if any.
+  requestId?: string;
 }
 
 export function proposalsMap(doc: Y.Doc): Y.Map<Proposal> {
@@ -64,6 +66,7 @@ export function addProposal(
   agent: Agent,
   summary: string,
   op: ProposalOp,
+  requestId?: string,
 ): Proposal {
   const proposal: Proposal = {
     id: newId(),
@@ -72,6 +75,7 @@ export function addProposal(
     op,
     status: "pending",
     createdAt: Date.now(),
+    ...(requestId ? { requestId } : {}),
   };
   doc.transact(() => proposalsMap(doc).set(proposal.id, proposal));
   return proposal;
