@@ -678,7 +678,11 @@ export function getCell(
   col: number,
 ): string | null {
   const table = deck.tables.find((t) => t.id === tableId);
-  if (!table || row >= table.rows || col >= table.cols) return null;
+  // A link anyone wrote into the shared document can say any number.
+  const inside = (n: number, size: number) =>
+    Number.isInteger(n) && n >= 0 && n < size;
+  if (!table || !inside(row, table.rows) || !inside(col, table.cols))
+    return null;
   return table.cells[row][col];
 }
 

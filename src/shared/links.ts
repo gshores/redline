@@ -37,23 +37,39 @@ const SCALE: Record<string, number> = {
   billion: 1e9,
 };
 
-// "$4.6M", "4,600,000", "62%", "1,240", "3.5 million". Not a number glued to
-// letters ("FY2026", "Q3", "3x"), which is a name, not an amount.
+// "$4.6M", "4,600,000", "62%", "1,240", "3.5 million", "-5%", "$-1,300".
+// Not a number glued to letters ("FY2026", "Q3", "3x"), which is a name, not
+// an amount. A minus sign counts only at the start of a word, so the "15%"
+// in "10-15%" stays positive.
 const NUMBER =
-  /(?<![\p{L}\d.,$])(\$)?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(%|[KMB]|\s(?:thousand|million|billion))?(?![\p{L}\d]|[.,]\d)/gu;
+  /(?<![\p{L}\d.,$])((?<![^\s(])-)?(\$)?(-)?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(%|[KMB]|\s(?:thousand|million|billion))?(?![\p{L}\d]|[.,]\d)/gu;
 
 export function writtenNumbers(text: string): WrittenNumber[] {
   return [...text.matchAll(NUMBER)].map((m) => {
-    const [whole, dollar, digits, decimals = "", suffix = ""] = m;
+    const [
+      whole,
+      minus,
+      dollar,
+      dollarMinus,
+      digits,
+      decimals = "",
+      suffix = "",
+    ] = m;
     const scale = SCALE[suffix.trim()] ?? 1;
     const places = Math.max(0, decimals.length - 1);
+    const sign = minus || dollarMinus ? -1 : 1;
     return {
       text: whole,
       at: m.index,
-      value: Number(digits.replace(/,/g, "") + decimals) * scale,
+      value: sign * Number(digits.replace(/,/g, "") + decimals) * scale,
       step: 10 ** -places * scale,
       kind: dollar ? "money" : suffix === "%" ? "percent" : "count",
-      year: !dollar && !suffix && !decimals && /^(19|20)\d\d$/.test(digits),
+      year:
+        sign > 0 &&
+        !dollar &&
+        !suffix &&
+        !decimals &&
+        /^(19|20)\d\d$/.test(digits),
     };
   });
 }
@@ -86,20 +102,23 @@ const SAME_THING = { below: 0.8, above: 1.25 };
 // A number the cell's new value replaces is at most ten times off.
 const REPLACEABLE = { below: 0.1, above: 10 };
 
+// How big a number is, for telling how far apart two are. Sign aside, so a
+// value that went negative still finds the number it replaces, and at least
+// one of the linked number's last digit, so a value of 0 has a size.
+const size = (n: WrittenNumber, want: WrittenNumber) =>
+  Math.max(Math.abs(n.value), want.step);
+
 function within(
   n: WrittenNumber,
   want: WrittenNumber,
   band: typeof SAME_THING,
 ) {
-  return (
-    n.kind === want.kind &&
-    n.value >= band.below * want.value &&
-    n.value <= band.above * want.value
-  );
+  const ratio = size(n, want) / size(want, want);
+  return n.kind === want.kind && ratio >= band.below && ratio <= band.above;
 }
 
 const distance = (n: WrittenNumber, want: WrittenNumber) =>
-  Math.abs(Math.log(n.value / want.value));
+  Math.abs(Math.log(size(n, want) / size(want, want)));
 
 export interface LinkCheck {
   link: NumberLink;
@@ -108,6 +127,9 @@ export interface LinkCheck {
   ok: boolean;
   // The number on the slide that stands where the cell's value should be.
   wrong?: WrittenNumber;
+  // When more than one number could be the one that went stale: which one
+  // is for a person to say, so there's no one-click fix.
+  unsure?: WrittenNumber[];
   // Numbers next to a correct one that say something else about it.
   conflicts: WrittenNumber[];
 }
@@ -156,20 +178,24 @@ export function checkLinks(
 
   const loose = () => written.filter((n) => !used.has(n) && !n.year);
 
-  // Each linked number that's missing takes the loose number of its kind
-  // closest in size as the one it should replace, passing over values from
-  // the tables ("up from $3.9M").
+  // Each linked number that's missing takes the loose number of its kind it
+  // could be as the one it should replace, passing over values from the
+  // tables ("up from $3.9M"). Without knowing the old value, two such numbers
+  // ("Revenue $1.2M, costs $1.25M") can't be told apart, and guessing would
+  // overwrite the wrong one.
   for (const check of checks) {
     const want = check.want;
     if (check.ok || !want) continue;
     const rank = (n: WrittenNumber) =>
       (inTables(deck, n) ? 100 : 0) + distance(n, want);
-    const [closest] = loose()
+    const candidates = loose()
       .filter((n) => within(n, want, REPLACEABLE))
       .sort((a, b) => rank(a) - rank(b));
-    if (closest) {
-      check.wrong = closest;
-      used.add(closest);
+    const notInTables = candidates.filter((n) => !inTables(deck, n));
+    if (notInTables.length > 1) check.unsure = notInTables;
+    else if (candidates.length > 0) {
+      check.wrong = candidates[0];
+      used.add(candidates[0]);
     }
   }
 
@@ -186,11 +212,12 @@ export function checkLinks(
     owner?.conflicts.push(n);
   }
 
-  return checks.map(({ link, expected, ok, wrong, conflicts }) => ({
+  return checks.map(({ link, expected, ok, wrong, unsure, conflicts }) => ({
     link,
     expected,
     ok,
     wrong,
+    unsure,
     conflicts,
   }));
 }
@@ -214,11 +241,13 @@ export function linkNumber(
     const el = getElement(doc, elementId);
     if (!el) return;
     const tables = readTables(doc);
-    const [check] = checkLinks({ tables }, { ...el, links: [link] });
+    // Checked with the box's other links, which each own a number already.
+    const links = [...el.links, link];
+    const check = checkLinks({ tables }, { ...el, links }).at(-1)!;
     if (check.expected === null) return;
     updateElement(doc, elementId, {
       text: check.ok ? el.text : `${el.text} ${check.expected}`.trim(),
-      links: [...el.links, link],
+      links,
     });
   });
 }
@@ -233,7 +262,7 @@ export function refreshNumber(
   doc.transact(() => {
     const el = getElement(doc, elementId);
     const check = el && checkLinks({ tables: readTables(doc) }, el)[index];
-    if (!el || !check || check.ok || !check.expected) return;
+    if (!el || !check || check.ok || check.unsure || !check.expected) return;
     const { wrong, expected } = check;
     const text = wrong
       ? el.text.slice(0, wrong.at) +

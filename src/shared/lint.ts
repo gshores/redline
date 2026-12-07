@@ -59,6 +59,11 @@ export function lintDeck(deck: Deck): LintIssue[] {
             ...issue,
             message: `A number here is linked to ${source}, which is empty.`,
           });
+        else if (check.unsure)
+          issues.push({
+            ...issue,
+            message: `${source} is ${expected}, but it's not clear which of ${check.unsure.map((n) => `"${n.text}"`).join(", ")} should say so.`,
+          });
         else if (!check.ok)
           issues.push({
             ...issue,
