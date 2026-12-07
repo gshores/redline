@@ -1,4 +1,6 @@
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
+import express from "express";
+import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readDeck, setNotes } from "../src/shared/deck";
 import {
@@ -7,12 +9,14 @@ import {
   rejectProposal,
 } from "../src/shared/proposals";
 import { askAgent, listRequests } from "../src/shared/requests";
+import { mcpRouter } from "../src/server/mcp";
 import {
   callJson,
   CLAUDE,
   connectAgent,
   memoryDecks,
   SAM,
+  saved,
   startMcpOnly,
 } from "./helpers";
 
@@ -589,6 +593,40 @@ describe("requests from the editor over MCP", () => {
     });
     expect(Date.now() - started).toBeLessThan(5000);
     await client.close();
+  });
+
+  it("stops a wait the moment its token is revoked", async () => {
+    let tokens = saved(CLAUDE);
+    const app = express();
+    app.use(mcpRouter(() => tokens, decks));
+    const server = app.listen(0);
+    await new Promise((resolve) => server.once("listening", resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+    const client = await connectAgent(url);
+    await callJson(client, "propose_add_slide", {
+      deck: "revoked",
+      summary: "One more",
+    });
+    const doc = decks.docs.get("revoked")!;
+
+    for (const [tool, args] of [
+      ["wait_for_request", { deck: "revoked", seconds: 10 }],
+      ["wait_for_decision", { deck: "revoked", seconds: 10 }],
+    ] as const) {
+      tokens = saved(CLAUDE);
+      const started = Date.now();
+      const waiting = client.callTool({ name: tool, arguments: args });
+      setTimeout(() => {
+        tokens = [];
+        askAgent(doc, "Anything", {}, "Riley");
+      }, 300);
+      const result = await waiting;
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("revoked");
+      expect(Date.now() - started).toBeLessThan(5000);
+    }
+    await client.close();
+    await new Promise((r) => server.close(r));
   });
 
   it("keeps a second agent off a request another agent claimed", async () => {

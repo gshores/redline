@@ -38,62 +38,112 @@ function where(deck: Deck, scope: RequestScope): string {
   return boxes ? `${slide}, ${boxes} box${boxes === 1 ? "" : "es"}` : slide;
 }
 
-// The agents in wait_for_request on this deck, the only ones that pick up
-// an ask without someone telling them to.
-export function listeningAgents(peers: Presence[]): string[] {
-  const names = peers
-    .filter((p) => p.agent && p.activity === "listening")
-    .map((p) => p.user?.name ?? "An agent");
-  return [...new Set(names)];
+// Which agents on this deck will hear an ask. Those in wait_for_request
+// pick one up now. Those working on an ask go back to waiting when they
+// finish it, so they'll get to the next one. `here` is every agent on the
+// deck at all.
+export interface Hearing {
+  listening: string[];
+  busy: string[];
+  here: string[];
+}
+
+export function whoHears(peers: Presence[]): Hearing {
+  const agents = peers.filter((p) => p.agent);
+  const names = (list: Presence[]) => [
+    ...new Set(list.map((p) => p.user?.name ?? "An agent")),
+  ];
+  const listening = names(agents.filter((p) => p.activity === "listening"));
+  return {
+    listening,
+    busy: names(agents.filter((p) => p.request)).filter(
+      (name) => !listening.includes(name),
+    ),
+    here: names(agents),
+  };
 }
 
 // An open ask says whether anyone will hear it, so nobody waits on an agent
 // that isn't listening.
 export function requestStatus(
   request: AgentRequest,
-  listening: string[],
+  { listening, busy, here }: Hearing,
 ): { text: string; unheard: boolean } {
-  if (request.status === "claimed")
+  if (request.status === "claimed") {
+    const name = request.claimedBy?.name ?? "Claude";
     return {
-      text: `${request.claimedBy?.name ?? "Claude"} is on it`,
+      text: here.includes(name)
+        ? `${name} is on it`
+        : `${name} took it, but isn't active here now`,
       unheard: false,
     };
+  }
   if (request.status === "done") return { text: "Done", unheard: false };
   const forAgent = request.forAgent;
-  if (forAgent)
-    return listening.includes(forAgent)
-      ? { text: `${forAgent} is listening, picking it up`, unheard: false }
-      : { text: `Waiting for ${forAgent}, who isn't listening`, unheard: true };
-  return listening.length
-    ? { text: `Waiting · ${listening.join(", ")} listening`, unheard: false }
-    : { text: "Waiting · no agent is listening", unheard: true };
+  if (forAgent) {
+    if (listening.includes(forAgent))
+      return {
+        text: `${forAgent} is listening, picking it up`,
+        unheard: false,
+      };
+    if (busy.includes(forAgent))
+      return {
+        text: `Waiting for ${forAgent}, who's on another ask`,
+        unheard: false,
+      };
+    return {
+      text: `Waiting for ${forAgent}, who isn't listening`,
+      unheard: true,
+    };
+  }
+  if (listening.length)
+    return {
+      text: `Waiting · ${listening.join(", ")} listening`,
+      unheard: false,
+    };
+  if (busy.length)
+    return {
+      text: `Waiting · ${busy.join(", ")} on another ask`,
+      unheard: false,
+    };
+  return { text: "Waiting · no agent is listening", unheard: true };
 }
 
 // Lets a person ask a connected agent for something. The agent picks it up
 // over MCP and answers with suggestions, which show under the request.
 export function RequestsPanel(props: Props) {
   const { doc, deck, requests, proposals, me, mine, slide, selected } = props;
-  const listening = listeningAgents(props.peers);
+  const hearing = whoHears(props.peers);
+  const { listening, busy } = hearing;
   const [text, setText] = useState("");
-  const [agents, setAgents] = useState<string[]>([]);
+  // Null until the list of agents has loaded.
+  const [agents, setAgents] = useState<string[] | null>(null);
   const [askFor, setAskFor] = useState(
     () => localStorage.getItem(ASK_FOR_KEY) ?? "",
   );
-  // A remembered agent that's gone, revoked or renamed, means any agent.
-  const forAgent = agents.includes(askFor) ? askFor : "";
+  // A remembered agent that's gone, revoked or renamed, means any agent. Until
+  // the list loads it's kept, so an ask meant for one agent can't go to all.
+  const forAgent = !agents || agents.includes(askFor) ? askFor : "";
 
   // Agents get connected while the editor is open, so the list is read
   // again whenever someone goes to open the choice.
   const loadAgents = async () => {
-    const res = await fetch("/api/tokens");
-    if (!res.ok) return;
-    const names = ((await res.json()) as { name: string }[]).map((a) => a.name);
-    setAgents([...new Set(names)]);
+    try {
+      const res = await fetch("/api/tokens");
+      if (!res.ok) return;
+      const names = ((await res.json()) as { name: string }[]).map(
+        (a) => a.name,
+      );
+      setAgents([...new Set(names)]);
+    } catch {
+      // Offline for now; the list is read again when the choice is opened.
+    }
   };
   useEffect(() => void loadAgents(), []);
+  const known = agents ?? (askFor ? [askFor] : []);
   const ordered = [
-    ...agents.filter((a) => mine.includes(a)),
-    ...agents.filter((a) => !mine.includes(a)),
+    ...known.filter((a) => mine.includes(a)),
+    ...known.filter((a) => !mine.includes(a)),
   ];
   const [choice, setChoice] = useState<ScopeChoice>("deck");
   // A box choice falls back to the slide once nothing is selected.
@@ -116,7 +166,7 @@ export function RequestsPanel(props: Props) {
 
   const card = (r: AgentRequest) => {
     const answers = proposals.filter((p) => p.requestId === r.id);
-    const status = requestStatus(r, listening);
+    const status = requestStatus(r, hearing);
     return (
       <div
         key={r.id}
@@ -165,13 +215,19 @@ export function RequestsPanel(props: Props) {
         Ask Claude <span className="count">{active.length}</span>
       </h3>
       {listening.length > 0 ? (
-        <p className="listening on">
+        <p className="ask-listening on">
           <span className="listening-dot" />
           {listening.join(", ")} {listening.length === 1 ? "is" : "are"}{" "}
           listening for asks
         </p>
+      ) : busy.length > 0 ? (
+        <p className="ask-listening on">
+          <span className="listening-dot" />
+          {busy.join(", ")} {busy.length === 1 ? "is" : "are"} on an ask, and
+          will pick up the next one after
+        </p>
       ) : (
-        <p className="listening off">
+        <p className="ask-listening off">
           <span className="listening-dot" />
           No agent is listening, so an ask waits. Tell your Claude to “wait for
           asks in Redline”, or connect one with Connect Claude.

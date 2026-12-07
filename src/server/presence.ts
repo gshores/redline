@@ -20,6 +20,8 @@ interface Shown {
 // Shows agents in a deck's awareness. Each agent gets its own awareness
 // client id, so several agents on one deck show up apart, and editors treat
 // them like any other collaborator. Nothing here touches the deck itself.
+// Agents are told apart by token, not name: two people may both call theirs
+// "Claude".
 export function createAgentPresence() {
   // Keyed by the deck's awareness, which is new each time a deck is loaded.
   const shown = new WeakMap<Awareness, Map<string, Shown>>();
@@ -31,10 +33,15 @@ export function createAgentPresence() {
       "agent",
     );
 
-  return function showAgent(deck: Awareness, agent: Agent, look: AgentLook) {
+  return function showAgent(
+    deck: Awareness,
+    tokenId: string,
+    agent: Agent,
+    look: AgentLook,
+  ) {
     let agents = shown.get(deck);
     if (!agents) shown.set(deck, (agents = new Map()));
-    const entry = agents.get(agent.name);
+    const entry = agents.get(tokenId);
     if (entry) clearTimeout(entry.timer);
     const own = entry?.own ?? new Awareness(new Y.Doc());
     // Only ever sent from, so it needs no timeout checks of its own.
@@ -53,8 +60,8 @@ export function createAgentPresence() {
       own.setLocalState(null);
       send(deck, own);
       own.destroy();
-      agents.delete(agent.name);
+      agents.delete(tokenId);
     }, fadeMs);
-    agents.set(agent.name, { own, timer });
+    agents.set(tokenId, { own, timer });
   };
 }

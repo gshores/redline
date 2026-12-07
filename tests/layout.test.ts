@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { dismisses } from "../src/client/dismiss";
-import { claudeTabLive, tabAfterSelect } from "../src/client/sideTabs";
+import {
+  claudeTabLive,
+  tabAfterSelect,
+  workingAgents,
+} from "../src/client/sideTabs";
 
 describe("side panel tabs", () => {
   it("brings up Format when a person picks a box", () => {
@@ -29,6 +33,24 @@ describe("the Claude tab's live dot", () => {
     expect(claudeTabLive("format", [], seen, ["Claude", "Writer"])).toBe(
       "Claude, Writer working",
     );
+  });
+
+  it("counts an agent only listening for asks as not working", () => {
+    const agent = (name: string, activity: "listening" | "proposing") => ({
+      clientId: name.length,
+      user: { name, color: "#000000" },
+      agent: true as const,
+      activity,
+    });
+    const peers = [
+      agent("Claude", "listening"),
+      agent("Writer", "proposing"),
+      { clientId: 9, user: { name: "Gabe", color: "#000000" } },
+    ];
+    expect(workingAgents(peers)).toEqual(["Writer"]);
+    expect(
+      claudeTabLive("format", [], seen, workingAgents(peers.slice(0, 1))),
+    ).toBeNull();
   });
 
   it("shows suggestions that came in since the Claude tab was open", () => {

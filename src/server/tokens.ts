@@ -1,5 +1,11 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname } from "node:path";
 import express from "express";
 import type { AgentInfo, AgentLook } from "../shared/presence";
@@ -48,7 +54,11 @@ export function readTokens(file: string): AgentToken[] {
 
 function writeTokens(file: string, tokens: AgentToken[]) {
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(tokens, null, 2));
+  // Written often, to note when each token was last used. Renamed into place
+  // so a crash mid-write can't leave a broken file that locks every agent out.
+  const partial = `${file}.${process.pid}.tmp`;
+  writeFileSync(partial, JSON.stringify(tokens, null, 2));
+  renameSync(partial, file);
 }
 
 function newTokenId() {

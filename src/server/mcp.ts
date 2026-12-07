@@ -59,7 +59,12 @@ export interface DeckSource {
   // Every deck withDeck can open.
   deckIds(): string[];
   // Shows people in the editor where an agent is looking. Never a deck change.
-  showAgent(deckId: string, agent: Agent, look: AgentLook): void;
+  showAgent(
+    deckId: string,
+    tokenId: string,
+    agent: Agent,
+    look: AgentLook,
+  ): void;
 }
 
 const deckId = z
@@ -178,6 +183,12 @@ const colorField = z
 // request limit, a person can read its card, and accepting it stays one
 // quick transaction. A bigger restyle goes in one set per section.
 export const MAX_EDITS = 500;
+
+// Far more than a slide holds. Measuring is quick, but its answer grows with
+// the text, so a megabyte of it would answer with tens of megabytes.
+export const MAX_MEASURE_TEXT = 10_000;
+
+const REVOKED = "This token was revoked.";
 
 const requestIdField = z
   .string()
@@ -441,7 +452,11 @@ function onRequest(
       ? named
       : listRequests(doc)
           .filter(
-            (r) => r.status === "claimed" && r.claimedBy?.name === agent.name,
+            // Name and color, since two agents can share a name.
+            (r) =>
+              r.status === "claimed" &&
+              r.claimedBy?.name === agent.name &&
+              r.claimedBy?.color === agent.color,
           )
           .at(-1);
   // Enough of what was asked to recognize it; it goes to every editor.
@@ -455,9 +470,11 @@ function onRequest(
 }
 
 function createMcpServer(
+  tokenId: string,
   agent: Agent,
   decks: DeckSource,
   noteUse: (deckId: string, look: AgentLook) => void,
+  revoked: () => boolean,
 ): McpServer {
   const server = new McpServer({ name: "redline", version: "0.1.0" });
 
@@ -474,7 +491,7 @@ function createMcpServer(
         ? undefined
         : onRequest(doc, agent, requestId);
     const shown = request ? { ...look, request } : look;
-    decks.showAgent(deck, agent, shown);
+    decks.showAgent(deck, tokenId, agent, shown);
     noteUse(deck, shown);
   };
 
@@ -634,6 +651,7 @@ function createMcpServer(
       inputSchema: {
         text: z
           .string()
+          .max(MAX_MEASURE_TEXT)
           .describe("The box's text; each line of it is a paragraph."),
         w: z
           .number()
@@ -871,6 +889,8 @@ function createMcpServer(
       const deadline = Date.now() + seconds * 1000;
       let shownAt = -Infinity;
       for (;;) {
+        // A token revoked mid-wait hears nothing more and stops listening.
+        if (revoked()) return error(REVOKED);
         const found = await decks.withDeck(deck, (doc) => {
           // Shown again before it fades, for as long as the wait lasts.
           if (Date.now() - shownAt >= LISTEN_REFRESH_MS) {
@@ -995,7 +1015,7 @@ function createMcpServer(
     "preview_proposal",
     {
       description:
-        "See a proposal as it would be once accepted, before a person decides: one of your pending proposals by id, or a dry run of edits you haven't sent (the same edits propose_change_set takes; one edit is previewed as that edit alone). Returns the lint warnings it would add and clear, then the SVG of each slide it touches, in the proposed state. Nothing is queued and the deck doesn't change.",
+        "See a proposal as it would be once accepted, before a person decides: one of your pending proposals by id, or a dry run of edits you haven't sent (the same edits propose_change_set takes, checked the same way). Returns the lint warnings it would add and clear, then the SVG of each slide it touches, in the proposed state. Nothing is queued and the deck doesn't change.",
       inputSchema: {
         deck: deckId,
         proposalId: z
@@ -1027,7 +1047,7 @@ function createMcpServer(
           change = proposal.op;
           stale = staleReason(doc, change);
         } else {
-          change = editsToChange(edits!, false);
+          change = editsToChange(edits!, true);
           if (typeof change === "string") return error(change);
           const problem = proposalProblem(doc, change);
           if (problem) return error(problem);
@@ -1059,7 +1079,7 @@ function createMcpServer(
     "list_decks",
     {
       description:
-        "List the decks you can reach, with each one's slide count, how many requests from people are not done yet, and how many proposals (and how many of yours) wait for a decision.",
+        "List the decks you can reach, with each one's slide count, how many requests from people wait for you to pick up, and how many proposals (and how many of yours) wait for a decision.",
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
@@ -1074,8 +1094,9 @@ function createMcpServer(
             return {
               deck: id,
               slides: slidesArray(doc).length,
-              openRequests: listRequests(doc).filter((r) => r.status !== "done")
-                .length,
+              openRequests: listRequests(doc).filter(
+                (r) => r.status === "open" && isFor(r, agent.name),
+              ).length,
               pendingProposals: pending.length,
               yourPendingProposals: pending.filter(
                 (p) => p.agent.name === agent.name,
@@ -1130,6 +1151,7 @@ function createMcpServer(
       if (typeof ids === "string") return error(ids);
       const deadline = Date.now() + seconds * 1000;
       for (;;) {
+        if (revoked()) return error(REVOKED);
         const found = await decks.withDeck(deck, (doc) => {
           const all = listProposals(doc);
           const decided = [];
@@ -1193,8 +1215,12 @@ export function mcpRouter(
     }
     const { tokenId, agent } = found;
     noteUse(tokenId);
-    const server = createMcpServer(agent, decks, (deckId, look) =>
-      noteUse(tokenId, deckId, look),
+    const server = createMcpServer(
+      tokenId,
+      agent,
+      decks,
+      (deckId, look) => noteUse(tokenId, deckId, look),
+      () => !getTokens().some((t) => t.id === tokenId),
     );
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,

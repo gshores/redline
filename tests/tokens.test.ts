@@ -1,8 +1,14 @@
 import express from "express";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import {
   addToken,
@@ -50,6 +56,8 @@ describe("agent tokens", () => {
     expect(findAgent(readTokens(file), `Bearer ${token}`)?.agent.name).toBe(
       "Claude",
     );
+    // Written whole and renamed into place, with nothing left beside it.
+    expect(readdirSync(dirname(file))).toEqual(["tokens.json"]);
   });
 
   it("hashes the tokens in a file from before they were hashed", () => {

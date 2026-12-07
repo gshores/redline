@@ -2,6 +2,7 @@ import JSZip from "jszip";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { exportPptx } from "../src/server/export";
+import { MAX_MEASURE_TEXT } from "../src/server/mcp";
 import {
   addElement,
   addSlide,
@@ -120,6 +121,35 @@ describe("wrapping", () => {
     expect(at("One two", room("One"))).toEqual(["One", "two"]);
   });
 
+  it("reads a size or spacing of 0 or less as the default", () => {
+    // Lines 0 apart would pile up, and lint would never see them overflow.
+    for (const bad of [0, -1])
+      expect(box({ fontSize: bad, lineSpacing: bad })).toMatchObject({
+        fontSize: 24,
+        lineSpacing: 1,
+      });
+  });
+
+  it("moves a word after leading spaces down whole", () => {
+    const w = Math.ceil(textWidth("    hell", "Arial", 24)) + 2 * TEXT_PADDING;
+    expect(linesOf({ text: "    hello", w })).toEqual(["", "hello"]);
+  });
+
+  it("fills a line with Chinese, Japanese or Korean, which has no spaces", () => {
+    const text = "Hi 数据数据数据数据";
+    const w =
+      Math.ceil(textWidth("Hi 数据数据", "Arial", 24)) + 2 * TEXT_PADDING;
+    expect(linesOf({ text, w })).toEqual(["Hi 数据数据", "数据数据"]);
+    // "。" never starts a line.
+    const end = Math.ceil(textWidth("数据数", "Arial", 24)) + 2 * TEXT_PADDING;
+    expect(linesOf({ text: "数据数。", w: end })).toEqual(["数据", "数。"]);
+  });
+
+  it("keeps a no-break space or tab at a line's end in the line", () => {
+    const w = Math.ceil(textWidth("ab ", "Arial", 24)) + 2 * TEXT_PADDING;
+    expect(linesOf({ text: "ab  cd", w })).toEqual(["ab ", "cd"]);
+  });
+
   it("breaks a word too wide for a line between its letters", () => {
     const lines = linesOf({ text: "a supercalifragilistic word", w: 120 });
     expect(lines[0]).toBe("a");
@@ -177,6 +207,16 @@ describe("measure_text", () => {
     lineHeight: number;
     boxHeight: number;
   }
+
+  it("refuses more text than a slide could hold", async () => {
+    const client = await connectAgent(mcp.url);
+    const result = await client.callTool({
+      name: "measure_text",
+      arguments: { text: "a-".repeat(MAX_MEASURE_TEXT), w: 1 },
+    });
+    expect(result.isError).toBe(true);
+    await client.close();
+  });
 
   it("breaks lines where the renderer, the editor and lint do", async () => {
     const client = await connectAgent(mcp.url);

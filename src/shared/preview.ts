@@ -116,8 +116,14 @@ function previewOp(slide: Slide, op: ProposalOp, i: number): Slide | null {
     case "addSlide":
       return newSlideId(op, i) === slide.id ? slide : null;
     case "setBackground":
-      if (op.slideId !== slide.id || typeof op.color !== "string") return null;
-      return { ...slide, background: op.color };
+      if (op.slideId !== slide.id) return null;
+      // Accepting writes whatever the proposal holds, and the deck reads
+      // anything but a string as the default.
+      return {
+        ...slide,
+        background:
+          typeof op.color === "string" ? op.color : DEFAULT_BACKGROUND,
+      };
   }
 }
 

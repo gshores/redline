@@ -66,12 +66,14 @@ export function agentRows(
   now: number,
 ): AgentRow[] {
   const live = peers.filter((p) => p.agent && p.user && p.activity);
-  const named = new Set(agents.map((a) => a.name));
+  // Two tokens can share a name, but each has its own color.
+  const same = (p: Presence, agent: { name: string; color: string }) =>
+    p.user!.name === agent.name && p.user!.color === agent.color;
   const all = [
     ...agents,
     // Agents shown here before the list of tokens has caught up.
     ...live
-      .filter((p) => !named.has(p.user!.name))
+      .filter((p) => !agents.some((a) => same(p, a)))
       .map((p) => ({ ...p.user!, lastUsedAt: now, deckId, look: null })),
   ];
   const rows = all.map((agent): AgentRow => {
@@ -80,10 +82,13 @@ export function agentRows(
       color: agent.color,
       lastUsedAt: agent.lastUsedAt,
       waiting: proposals.filter(
-        (p) => p.status === "pending" && p.agent.name === agent.name,
+        (p) =>
+          p.status === "pending" &&
+          p.agent.name === agent.name &&
+          p.agent.color === agent.color,
       ).length,
     };
-    const here = live.find((p) => p.user!.name === agent.name);
+    const here = live.find((p) => same(p, agent));
     if (here) {
       const look = here as AgentLook;
       const number = look.slideId ? slideIds.indexOf(look.slideId) + 1 : 0;
@@ -164,8 +169,12 @@ export function AgentsPanel({
 
   useEffect(() => {
     const load = async () => {
-      const res = await fetch("/api/tokens");
-      if (res.ok) setAgents((await res.json()) as AgentInfo[]);
+      try {
+        const res = await fetch("/api/tokens");
+        if (res.ok) setAgents((await res.json()) as AgentInfo[]);
+      } catch {
+        // Offline for now; tried again on the next refresh.
+      }
       setNow(Date.now());
     };
     void load();

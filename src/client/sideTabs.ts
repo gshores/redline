@@ -1,3 +1,5 @@
+import type { Presence } from "./useDeck";
+
 export type SideTab = "format" | "claude" | "checks" | "tables" | "versions";
 
 // Picking a different box brings up its format pane, like PowerPoint's Shape
@@ -18,10 +20,18 @@ export function claudeTabLive(
   tab: SideTab,
   pendingIds: string[],
   seen: ReadonlySet<string>,
-  workingAgents: string[],
+  working: string[],
 ): string | null {
   if (tab === "claude") return null;
-  if (workingAgents.length) return `${workingAgents.join(", ")} working`;
+  if (working.length) return `${working.join(", ")} working`;
   if (pendingIds.some((id) => !seen.has(id))) return "New suggestions";
   return null;
+}
+
+// Agents doing something now. One only listening for asks is waiting, not
+// working, and would keep the dot pulsing for as long as its loop runs.
+export function workingAgents(peers: Presence[]): string[] {
+  return peers
+    .filter((p) => p.agent && p.activity !== "listening")
+    .map((p) => p.user?.name ?? "An agent");
 }

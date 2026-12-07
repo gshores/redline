@@ -230,6 +230,9 @@ function fits(key: keyof ElementFields, value: unknown, fallback: unknown) {
   const choices = CHOICES[key];
   if (choices) return choices.includes(value as string);
   if (key === "links") return Array.isArray(value) && value.every(isLink);
+  // Text of size 0, or lines 0 apart, would stack up and never overflow.
+  if (key === "fontSize" || key === "lineSpacing")
+    return isFiniteNumber(value) && value > 0;
   if (typeof fallback === "number") return isFiniteNumber(value);
   return typeof value === typeof fallback;
 }
@@ -678,7 +681,11 @@ export function getCell(
   col: number,
 ): string | null {
   const table = deck.tables.find((t) => t.id === tableId);
-  if (!table || row >= table.rows || col >= table.cols) return null;
+  // A link anyone wrote into the shared document can say any number.
+  const inside = (n: number, size: number) =>
+    Number.isInteger(n) && n >= 0 && n < size;
+  if (!table || !inside(row, table.rows) || !inside(col, table.cols))
+    return null;
   return table.cells[row][col];
 }
 

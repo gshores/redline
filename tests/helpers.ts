@@ -50,7 +50,7 @@ export function memoryDecks(): DeckSource & {
     deckIds() {
       return [...docs.keys()].sort();
     },
-    showAgent(deckId, agent, look) {
+    showAgent(deckId, _tokenId, agent, look) {
       shown.push({ deckId, agent: agent.name, look });
     },
     async withDeck(deckId, fn) {

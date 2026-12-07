@@ -26,7 +26,7 @@
 // With a second folder that has the Microsoft fonts too, it checks that the
 // open fonts really have the same widths, and prints the scale that makes
 // each stand-in as wide as the font it stands in for, style by style (these
-// are STAND_INS in src/shared/render.ts):
+// are the scales in METRICS in src/shared/render.ts):
 //
 //   npx tsx scripts/font-widths.ts <open fonts> --check <Microsoft fonts>
 //

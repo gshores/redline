@@ -1,6 +1,13 @@
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import express from "express";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -106,6 +113,33 @@ describe("live sync", () => {
       (doc) => readDeck(doc).slides[0].elements[0].text,
     );
     expect(text).toBe("Saved");
+  });
+
+  it("saves a deck an agent changes, and leaves one it only reads alone", async () => {
+    const dir = tempDir();
+    const { sync, url } = await startSync(dir);
+    const file = join(dir, "decks", "demo.ydoc");
+    const { doc: editor, provider } = await openEditor(url);
+    updateElement(editor, readDeck(editor).slides[0].elements[0].id, {
+      text: "Saved",
+    });
+    await until(() => !provider.hasUnsyncedChanges);
+    provider.destroy();
+    await until(() => existsSync(file));
+    const long = new Date("2020-01-01");
+    utimesSync(file, long, long);
+
+    await sync.decks.withDeck("demo", (doc) => readDeck(doc));
+    await sync.decks.withDeck("demo", (doc) => readDeck(doc));
+    expect(statSync(file).mtimeMs).toBe(long.getTime());
+
+    await sync.decks.withDeck("demo", (doc) =>
+      addProposal(doc, CLAUDE, "Hi", { kind: "addSlide" }),
+    );
+    await until(() => statSync(file).mtimeMs !== long.getTime());
+    const saved = new Y.Doc();
+    Y.applyUpdate(saved, readFileSync(file));
+    expect(listProposals(saved)).toHaveLength(1);
   });
 
   it("refuses deck names that aren't plain ids", async () => {

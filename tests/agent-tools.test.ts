@@ -10,6 +10,7 @@ import {
   deleteSlide,
   elementVersion,
   readDeck,
+  setBackground,
 } from "../src/shared/deck";
 import {
   acceptProposal,
@@ -20,7 +21,7 @@ import {
   staleReason,
 } from "../src/shared/proposals";
 import { previewSlide, proposedDeck } from "../src/shared/preview";
-import { askAgent } from "../src/shared/requests";
+import { askAgent, claimRequest } from "../src/shared/requests";
 import { seedDemoDeck } from "../src/shared/seed";
 import { createUndoManager } from "../src/shared/undo";
 import {
@@ -152,6 +153,19 @@ describe("a proposed slide background", () => {
     undo.undo();
     expect(readDeck(server).slides[1].background).toBe("#ffffff");
     expect(listProposals(server)[0].status).toBe("pending");
+  });
+
+  it("previews a color that isn't text the way accepting it reads", () => {
+    const doc = seeded();
+    const slide = readDeck(doc).slides[1];
+    setBackground(doc, slide.id, "#0f172a");
+    const dark = readDeck(doc).slides[1];
+    // Only someone writing to the shared document directly can send this.
+    const op = { kind: "setBackground", slideId: slide.id, color: 7 };
+    const { id } = addProposal(doc, claude, "Odd", op as never);
+    const previewed = previewSlide(dark, listProposals(doc)[0].op);
+    expect(acceptProposal(doc, id, "Jordan").ok).toBe(true);
+    expect(previewed?.background).toBe(readDeck(doc).slides[1].background);
   });
 
   it("reaches a slide its change set adds, and is held once its slide is gone", () => {
@@ -293,6 +307,13 @@ describe("agent tools", () => {
         edits: [{ kind: "add_box", slideId: "gone", box: { type: "text" } }],
       }),
     ).rejects.toThrow(/slide was deleted/);
+    // One edit is checked like a set of one, as propose_change_set would.
+    await expect(
+      preview(client, {
+        deck,
+        edits: [{ kind: "add_slide", ref: slide.id }],
+      }),
+    ).rejects.toThrow(/taken/);
     await expect(preview(client, { deck })).rejects.toThrow(/either/);
 
     expect(changes).toBe(0);
@@ -370,6 +391,9 @@ describe("agent tools", () => {
     const doc = await openDeck("busy");
     await openDeck("quiet");
     askAgent(doc, "Tighten slide 2", {}, "Riley");
+    // Not for this agent, and already taken: list_requests shows neither.
+    askAgent(doc, "Only for Sam", {}, "Riley", SAM.name);
+    claimRequest(doc, askAgent(doc, "Taken", {}, "Riley").id, SAM);
     const sam = await connectAgent(mcp.url, SAM.token);
     for (const agent of [client, sam])
       await callJson(agent, "propose_add_slide", {

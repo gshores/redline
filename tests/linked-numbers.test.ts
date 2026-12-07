@@ -272,6 +272,38 @@ describe("the one-click fix", () => {
     expect(textOf(doc, id)).toBe("Revenue grew from $3.9M to $4.2M");
   });
 
+  it("doesn't guess between two numbers that could be the stale one", () => {
+    const { doc, tableId, id } = box("Revenue $4.6M, costs $4.5M", REVENUE);
+    setCell(doc, tableId, 1, 1, "4800000");
+    const issues = numberIssues(doc);
+    expect(issues.map((i) => i.message)).toEqual([
+      `Figures B2 is $4.8M, but it's not clear which of "$4.6M", "$4.5M" should say so.`,
+    ]);
+    expect(issues[0].expected).toBeUndefined();
+    refreshNumber(doc, id, 0);
+    expect(textOf(doc, id)).toBe("Revenue $4.6M, costs $4.5M");
+  });
+
+  it("replaces negative numbers and zeros instead of adding after them", () => {
+    const cases = [
+      ["Margin -5%", "-5", "-6", "Margin -6%"],
+      ["Growth 5%", "5", "-2", "Growth -2%"],
+      ["Churn 5%", "5", "0", "Churn 0%"],
+      ["Churn 0%", "0", "3", "Churn 3%"],
+      // A dash between numbers isn't a minus sign.
+      ["Growth 10-15%", "15", "18", "Growth 10-18%"],
+    ] as const;
+    for (const [text, from, to, fixed] of cases) {
+      const { doc, tableId, id } = box(text, MARGIN);
+      setCell(doc, tableId, 2, 1, from);
+      expect(numberIssues(doc)).toEqual([]);
+      setCell(doc, tableId, 2, 1, to);
+      refreshNumber(doc, id, 0);
+      expect(textOf(doc, id)).toBe(fixed);
+      expect(numberIssues(doc)).toEqual([]);
+    }
+  });
+
   it("adds the value when nothing on the slide stands for it", () => {
     const { doc, id } = box("Revenue TBD", REVENUE);
     expect(numberIssues(doc)[0].message).toBe(
@@ -327,6 +359,22 @@ describe("links stay right as the text changes", () => {
 
     undo.redo();
     expect(numberIssues(doc).map((i) => i.slideNumber)).toEqual([2]);
+  });
+
+  it("linking the same cell twice adds the number a second time", () => {
+    const { doc, tableId, id } = box("1,240 customers", CUSTOMERS);
+    linkNumber(doc, id, { tableId, ...CUSTOMERS });
+    expect(textOf(doc, id)).toBe("1,240 customers 1,240");
+    expect(numberIssues(doc)).toEqual([]);
+  });
+
+  it("reads a link to a cell that can't exist as a missing cell", () => {
+    for (const row of [-1, 0.5, 99]) {
+      const { doc } = box("$4.6M", { ...REVENUE, row });
+      const [issue, ...more] = numberIssues(doc);
+      expect(issue.message).toMatch(/which no longer exists/);
+      expect(more).toEqual([]);
+    }
   });
 
   it("linking a number already on the slide in another format doesn't add it again", () => {

@@ -35,6 +35,12 @@ export function ConnectClaude(props: {
   const [now, setNow] = useState(() => Date.now());
   const [appAddress, setAppAddress] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
+  // The command holds a token, which is shown only the once: closing the
+  // popover forgets it.
+  const close = () => {
+    setOpen(false);
+    setCommand(null);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -42,7 +48,7 @@ export function ConnectClaude(props: {
       if (!dismisses(e as KeyboardEvent, box.current)) return;
       // Escape closes this, not the box selection behind it too.
       if (e.type === "keydown") e.stopPropagation();
-      setOpen(false);
+      close();
     };
     window.addEventListener("keydown", onEvent, true);
     window.addEventListener("pointerdown", onEvent, true);
@@ -53,9 +59,13 @@ export function ConnectClaude(props: {
   }, [open]);
 
   const load = async () => {
-    const res = await fetch("/api/tokens");
-    if (res.ok) setConnected((await res.json()) as AgentInfo[]);
-    setNow(Date.now());
+    try {
+      const res = await fetch("/api/tokens");
+      if (res.ok) setConnected((await res.json()) as AgentInfo[]);
+      setNow(Date.now());
+    } catch {
+      // Offline for now; the list is read again next time it's opened.
+    }
   };
 
   useEffect(() => {
@@ -63,20 +73,22 @@ export function ConnectClaude(props: {
     void load();
     void fetch("/api/apps")
       .then((res) => (res.ok ? res.json() : { address: null }))
-      .then((body: { address: string | null }) => setAppAddress(body.address));
+      .then((body: { address: string | null }) => setAppAddress(body.address))
+      .catch(() => setAppAddress(null));
   }, [open]);
 
   const create = async () => {
-    const res = await fetch("/api/tokens", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: name || `${me}'s Claude` }),
-    });
-    const body = (await res.json()) as {
-      name?: string;
-      command?: string;
-      error?: string;
-    };
+    let body: { name?: string; command?: string; error?: string };
+    try {
+      const res = await fetch("/api/tokens", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name || `${me}'s Claude` }),
+      });
+      body = (await res.json()) as typeof body;
+    } catch {
+      body = { error: "Couldn't reach Redline. Try again." };
+    }
     if (body.name) onMine(body.name, true);
     setCommand(body.command ?? null);
     setError(body.error ?? null);
@@ -95,7 +107,7 @@ export function ConnectClaude(props: {
       <button
         className="primary"
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        onClick={() => (open ? close() : setOpen(true))}
       >
         Connect Claude
       </button>
