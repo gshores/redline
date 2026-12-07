@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Slide } from "../shared/deck";
 import { renderSlideSvg } from "../shared/render";
 import { nextIndex } from "./slideshowKeys";
+import { deckWord } from "../shared/transitions";
 import { TransitionPlayer } from "./TransitionPlayer";
 
 // The deck full screen, one slide at a time, as PowerPoint presents it.
@@ -86,6 +87,7 @@ export function Slideshow({
               from={from}
               to={slide}
               transition={slide.transition}
+              word={deckWord(slides)}
               onDone={() => setFrom(undefined)}
             />
           )}
