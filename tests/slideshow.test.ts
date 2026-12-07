@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextIndex } from "../src/client/slideshowKeys";
+import { nextIndex, type OnSlide, showStep } from "../src/client/slideshowKeys";
 
 const press = (key: string, index: number, count = 3) =>
   nextIndex({ key }, index, count);
@@ -42,5 +42,41 @@ describe("slide show keys", () => {
     expect(nextIndex({ key: "p", ctrlKey: true }, 1, 3)).toBeNull();
     expect(nextIndex({ key: "n", metaKey: true }, 1, 3)).toBeNull();
     expect(nextIndex({ key: "ArrowLeft", altKey: true }, 1, 3)).toBeNull();
+  });
+});
+
+describe("slide show clicks", () => {
+  // On slide 2 of a show, with three clicks of animations.
+  const at = (fields: Partial<OnSlide>): OnSlide => ({
+    index: 1,
+    transitioning: false,
+    playing: false,
+    done: 0,
+    clicks: 3,
+    startsItself: false,
+    ...fields,
+  });
+
+  it("plays each click before moving on, and finishes what's playing first", () => {
+    expect(showStep(2, at({ transitioning: true }))).toBe("arrive");
+    expect(showStep(2, at({}))).toBe("play");
+    expect(showStep(2, at({ playing: true, done: 1 }))).toBe("finish");
+    expect(showStep(2, at({ done: 3 }))).toBe("go");
+    expect(showStep(2, at({ clicks: 0 }))).toBe("go");
+  });
+
+  it("goes back a click at a time, but not past one that played by itself", () => {
+    expect(showStep(0, at({ done: 2 }))).toBe("undo");
+    expect(showStep(0, at({ done: 2, playing: true }))).toBe("unplay");
+    expect(showStep(0, at({ done: 0 }))).toBe("go");
+    expect(showStep(0, at({ done: 1, startsItself: true }))).toBe("go");
+    expect(
+      showStep(0, at({ done: 0, playing: true, startsItself: true })),
+    ).toBe("go");
+    expect(showStep(0, at({ done: 2, transitioning: true }))).toBe("go");
+  });
+
+  it("jumps to another slide whatever is playing", () => {
+    expect(showStep(3, at({ playing: true }))).toBe("go");
   });
 });

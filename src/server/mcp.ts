@@ -1282,7 +1282,7 @@ function createMcpServer(
               text: JSON.stringify(
                 {
                   ...result.summary,
-                  frames: result.frames.map(({ svg: _, ...rest }) => rest),
+                  frames: result.frames.map((f) => ({ ...f, svg: undefined })),
                   note: "Each frame's SVG follows, in this order.",
                 },
                 null,

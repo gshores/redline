@@ -4,7 +4,7 @@ import type { Slide } from "../shared/deck";
 import { slideAtStart, slideMotion } from "../shared/motion";
 import { renderSlideSvg } from "../shared/render";
 import { AnimationPlayer } from "./AnimationPlayer";
-import { nextIndex } from "./slideshowKeys";
+import { nextIndex, showStep } from "./slideshowKeys";
 import { TransitionPlayer } from "./TransitionPlayer";
 
 // The deck full screen, one slide at a time, as PowerPoint presents it.
@@ -63,21 +63,22 @@ export function Slideshow({
   const go = (to: ReturnType<typeof nextIndex>) => {
     if (to === "close") return onClose();
     if (to === null) return;
-    if (to === index + 1) {
-      // A click during a transition or a step finishes it, as in PowerPoint.
-      if (from !== undefined) return arrived();
-      if (playing) {
-        setPlaying(false);
-        setDone(done + 1);
-        return;
-      }
-      if (done < clicks.length) return setPlaying(true);
-    }
-    if (to === index - 1 && from === undefined) {
-      // Back undoes a click, but not one that played by itself.
-      const floor = startsItself(slide) ? 1 : 0;
-      if (playing && done >= floor) return setPlaying(false);
-      if (!playing && done > floor) return setDone(done - 1);
+    const step = showStep(to, {
+      index,
+      transitioning: from !== undefined,
+      playing,
+      done,
+      clicks: clicks.length,
+      startsItself: startsItself(slide),
+    });
+    if (step === "arrive") return arrived();
+    if (step === "play") return setPlaying(true);
+    if (step === "unplay") return setPlaying(false);
+    if (step === "undo") return setDone(done - 1);
+    if (step === "finish") {
+      setPlaying(false);
+      setDone(done + 1);
+      return;
     }
     const back = to === index - 1;
     setFrom(to === index + 1 ? (slides[index] ?? null) : undefined);

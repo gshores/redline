@@ -169,12 +169,19 @@ class Writer {
   }
 
   // A run of behaviors as PowerPoint wrote them for a `base` ms effect,
-  // with "@" for the target, timed for `dur` ms instead.
+  // with "@" for the target, timed for `dur` ms instead. Each behavior's
+  // start and end are scaled, not its length, so the last one still ends
+  // at exactly `dur`.
   raw(template: string, base: number, dur: number, target: string) {
+    const scale = (ms: number) => Math.round((ms * dur) / base);
     return template
       .replace(
-        / (dur|delay)="(\d+)"/g,
-        (_, key, ms) => ` ${key}="${Math.round((Number(ms) * dur) / base)}"`,
+        / dur="(\d+)"([^>]*>)(?:<p:stCondLst><p:cond delay="(\d+)"\/>)?/g,
+        (_, length: string, rest: string, delay?: string) => {
+          const start = Number(delay ?? 0);
+          const at = scale(start);
+          return ` dur="${scale(start + Number(length)) - at}"${rest}${delay === undefined ? "" : `<p:stCondLst><p:cond delay="${at}"/>`}`;
+        },
       )
       .replace(/<p:cTn /g, () => `<p:cTn id="${this.id()}" `)
       .replace(/@/g, target);
@@ -688,7 +695,6 @@ function readEffect(
     (cls === "path" ? { effect: "customPath" as const, option: "" } : null);
   if (!found) return null;
   let { option } = found;
-  const tns = descendants(effectTn, "p:cTn");
   const ms = (v: string | undefined) => (v && /^\d+$/.test(v) ? Number(v) : 0);
   // How long it runs: until its last behavior ends, not counting the
   // instant it's shown or hidden.
