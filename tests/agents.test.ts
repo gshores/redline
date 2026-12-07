@@ -5,7 +5,10 @@ import {
   agentsSummary,
   lastActive,
 } from "../src/client/AgentsPanel";
+import { initial, newArrivals } from "../src/client/LiveActivity";
 import { type Presence, presenceLabel } from "../src/client/useDeck";
+import { elementVersion, readDeck } from "../src/shared/deck";
+import { seedDemoDeck } from "../src/shared/seed";
 import {
   AGENT_IDLE_MS,
   type AgentInfo,
@@ -52,13 +55,25 @@ const ask = { id: "r1", askedBy: "Gabe", text: "Shorter title" };
 describe("what people read about an agent", () => {
   it("says what it's doing, and whose ask it's on", () => {
     expect(presenceLabel(agentHere("Claude", { activity: "listening" }))).toBe(
-      "Claude · waiting for asks",
+      "Claude · listening for asks",
     );
     expect(
       presenceLabel(
         agentHere("Claude", { activity: "proposing", request: ask }),
       ),
     ).toBe("Claude · proposing · on Gabe's ask");
+    // Where the slide isn't plain to see, as in the header, it's named.
+    const reading = agentHere("Claude", { activity: "reading" });
+    expect(presenceLabel(reading, 3)).toBe("Claude · reading slide 3");
+    expect(
+      presenceLabel(
+        agentHere("Claude", { activity: "proposing", request: ask }),
+        5,
+      ),
+    ).toBe("Claude · proposing on slide 5 · on Gabe's ask");
+    expect(
+      presenceLabel(agentHere("Claude", { activity: "listening" }), 2),
+    ).toBe("Claude · listening for asks");
     expect(
       presenceLabel({ clientId: 2, user: { name: "Gabe", color: "" } }),
     ).toBe("Gabe");
@@ -114,8 +129,8 @@ describe("the Agents panel's rows", () => {
     );
     // Listening and working keep the tokens' own order.
     expect(rows.map((r) => [r.name, r.state, r.text])).toEqual([
-      ["Listening", "listening", "waiting for asks"],
-      ["Working", "working", "slide 2 · proposing · on Gabe's ask"],
+      ["Listening", "listening", "listening for asks"],
+      ["Working", "working", "proposing on slide 2 · on Gabe's ask"],
       ["Idle", "idle", "last active 5 min ago"],
       ["Idle long", "idle", "last active 1 h ago"],
       ["Never", "never", "never used"],
@@ -193,9 +208,44 @@ describe("the Agents panel's rows", () => {
       expect.objectContaining({
         name: "New",
         state: "working",
-        text: "slide 3 · reading",
+        text: "reading slide 3",
         slideId: "s3",
       }),
     ]);
+  });
+});
+
+describe("suggestions arriving", () => {
+  it("says which slide each new one landed on, once", () => {
+    const doc = new Y.Doc();
+    seedDemoDeck(doc);
+    const deck = readDeck(doc);
+    const before = addProposal(doc, CLAUDE, "Old", { kind: "addSlide" });
+    const seen = new Set([before.id]);
+    const box = deck.slides[1].elements[0];
+    const added = addProposal(doc, SAM, "Shorter title", {
+      kind: "updateElement",
+      elementId: box.id,
+      baseVersion: elementVersion(box),
+      changes: { text: "Short" },
+    });
+    const decided = addProposal(doc, CLAUDE, "Gone", { kind: "addSlide" });
+    rejectProposal(doc, decided.id, "Gabe");
+
+    expect(newArrivals(seen, listProposals(doc), deck)).toEqual([
+      {
+        id: added.id,
+        name: SAM.name,
+        color: SAM.color,
+        summary: "Shorter title",
+        slides: [{ id: deck.slides[1].id, number: 2, isNew: false }],
+      },
+    ]);
+    expect(newArrivals(seen, listProposals(doc), deck)).toEqual([]);
+  });
+
+  it("marks people and agents by their initial", () => {
+    expect(initial(" sam's Claude")).toBe("S");
+    expect(initial(undefined)).toBe("");
   });
 });

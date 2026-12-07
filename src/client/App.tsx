@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type * as Y from "yjs";
 import { setEditor } from "../shared/blame";
 import {
@@ -16,6 +22,7 @@ import {
   newId,
   readDeck,
   setNotes,
+  slidesArray,
   updateElement,
   withDefaults,
 } from "../shared/deck";
@@ -26,7 +33,7 @@ import { renderSlideSvg } from "../shared/render";
 import { listRequests } from "../shared/requests";
 import { createUndoManager } from "../shared/undo";
 import { listVersions } from "../shared/versions";
-import { AgentsPanel, agentsSummary, showAgentsPanel } from "./AgentsPanel";
+import { AgentsPanel } from "./AgentsPanel";
 import { ConnectClaude } from "./ConnectClaude";
 import { BoxHistory } from "./BoxHistory";
 import { addImage, uploadImage } from "./images";
@@ -34,6 +41,7 @@ import { Icon } from "./Icon";
 import { Inspector, NAMES, SlideSettings } from "./Inspector";
 import { LAYOUTS } from "./layouts";
 import { LintPanel } from "./LintPanel";
+import { ArrivalNotes, LiveStrip, OnSlide, useArrivals } from "./LiveActivity";
 import { baseSlide, previewSlide, targetIds, touchedSlides } from "./preview";
 import { RequestsPanel } from "./RequestsPanel";
 import { ReviewPanel } from "./ReviewPanel";
@@ -41,12 +49,7 @@ import { nextSize, Ribbon } from "./Ribbon";
 import { SlideCanvas } from "./SlideCanvas";
 import { Slideshow } from "./Slideshow";
 import { TablesPanel } from "./TablesPanel";
-import {
-  type Connection,
-  type Person,
-  presenceLabel,
-  useDeck,
-} from "./useDeck";
+import { type Connection, type Person, useDeck } from "./useDeck";
 import { VersionsPanel } from "./VersionsPanel";
 
 const LINT_COLOR = "#dc2626";
@@ -71,9 +74,6 @@ export function App() {
     () => sessionStorage.setItem("redline-me", JSON.stringify(me)),
     [me],
   );
-  // People each get a chip; agents share one once there's more than one, so
-  // the header stays readable however many are connected.
-  const agents = peers.filter((p) => p.agent);
 
   return (
     <div className="app">
@@ -86,43 +86,14 @@ export function App() {
           {deckId}
         </span>
         <div className="people">
-          {peers
-            .filter((p) => !p.agent)
-            .map((p) => (
-              <span
-                key={p.clientId}
-                className="person"
-                style={{ background: p.user?.color }}
-              >
-                {presenceLabel(p)}
-              </span>
-            ))}
-          {agents.length === 1 && (
-            <button
-              className="person agent"
-              style={{ background: agents[0].user?.color }}
-              title="See what each agent is doing"
-              onClick={showAgentsPanel}
-            >
-              {presenceLabel(agents[0])}
-            </button>
-          )}
-          {agents.length > 1 && (
-            <button
-              className="person agent agents-summary"
-              title={agents.map(presenceLabel).join("\n")}
-              onClick={showAgentsPanel}
-            >
-              {agents.map((p) => (
-                <span
-                  key={p.clientId}
-                  className="agent-dot"
-                  style={{ background: p.user?.color }}
-                />
-              ))}
-              {agentsSummary(agents)}
-            </button>
-          )}
+          <LiveStrip
+            peers={peers}
+            slideIds={
+              connection
+                ? slidesArray(connection.doc).map((s) => s.get("id") as string)
+                : []
+            }
+          />
           <input
             className="me"
             style={{ borderColor: me.color }}
@@ -298,6 +269,10 @@ function Editor({
     previewHighlights[id] = previewing!.agent.color;
   // A proposal can be previewed on a slide other than the open one.
   const shown = preview && shownBase ? shownBase : slide;
+  const arrivals = useArrivals(proposals, deck);
+  const landedOn = new Map(
+    arrivals.flatMap((a) => a.slides.map((s) => [s.id, a.color])),
+  );
   const waitingBySlide = new Map<string, Proposal[]>();
   for (const p of pending)
     for (const t of touchedSlides(deck, p.op))
@@ -463,10 +438,19 @@ function Editor({
               const waiting = waitingBySlide.get(s.id) ?? [];
               const flagged = issues.filter((issue) => issue.slideId === s.id);
               const current = s.id === slide?.id;
+              const here = peers.filter((p) => p.slideId === s.id);
+              // Ringed in the color of an agent working on it, or flashed in
+              // the color of one whose suggestion just landed on it.
+              const agentHere = here.find((p) => p.agent);
+              const landed = landedOn.get(s.id);
+              const ring = landed ?? agentHere?.user?.color;
               return (
                 <div
                   key={s.id}
-                  className={`thumb${current ? " current" : ""}${dropAt === i ? " drop-before" : ""}${dropAt === i + 1 && i === deck.slides.length - 1 ? " drop-after" : ""}`}
+                  className={`thumb${current ? " current" : ""}${dropAt === i ? " drop-before" : ""}${dropAt === i + 1 && i === deck.slides.length - 1 ? " drop-after" : ""}${ring ? " agent-on" : ""}${landed ? " landed" : ""}`}
+                  style={
+                    ring ? ({ "--ring": ring } as CSSProperties) : undefined
+                  }
                   onClick={() => setSlideId(s.id)}
                   draggable
                   onDragStart={(e) => {
@@ -522,16 +506,7 @@ function Editor({
                       {waiting.length}
                     </span>
                   )}
-                  {peers
-                    .filter((p) => p.slideId === s.id)
-                    .map((p) => (
-                      <span
-                        key={p.clientId}
-                        className={p.agent ? "here agent" : "here"}
-                        style={{ background: p.user?.color }}
-                        title={presenceLabel(p)}
-                      />
-                    ))}
+                  <OnSlide peers={here} />
                   {current && (
                     <button
                       className="slide-menu-button"
@@ -618,6 +593,7 @@ function Editor({
           ) : (
             <p className="hint">This deck has no slides yet.</p>
           )}
+          <ArrivalNotes arrivals={arrivals} onShow={setSlideId} />
           {previewing && (
             <p
               className="preview-note"

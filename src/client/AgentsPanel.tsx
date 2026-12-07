@@ -90,9 +90,7 @@ export function agentRows(
       return {
         ...base,
         state: lookState(look),
-        text: [number ? `slide ${number}` : "", agentDoing(look)]
-          .filter(Boolean)
-          .join(" · "),
+        text: agentDoing(look, number),
         ask: look.request?.text,
         slideId: number ? look.slideId : undefined,
       };

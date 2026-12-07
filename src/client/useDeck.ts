@@ -19,10 +19,10 @@ export interface Presence extends Partial<Omit<AgentPresence, "user">> {
 }
 
 // "Claude · proposing" for an agent, just the name for a person.
-export function presenceLabel(p: Presence): string {
+export function presenceLabel(p: Presence, slideNumber = 0): string {
   const name = p.user?.name ?? "";
   return p.agent && p.activity
-    ? `${name} · ${agentDoing({ ...p, activity: p.activity })}`
+    ? `${name} · ${agentDoing({ ...p, activity: p.activity }, slideNumber)}`
     : name;
 }
 

@@ -44,9 +44,13 @@ export interface AgentInfo extends Agent {
   look: AgentLook | null;
 }
 
-// "proposing · on Gabe's ask", for people to read.
-export function agentDoing(look: AgentLook): string {
+// "proposing on slide 5 · on Gabe's ask", for people to read. Leave out the
+// slide number where the slide is plain to see, as on the canvas.
+export function agentDoing(look: AgentLook, slideNumber = 0): string {
+  const on = look.activity === "proposing" ? " on" : "";
   const doing =
-    look.activity === "listening" ? "waiting for asks" : look.activity;
+    look.activity === "listening"
+      ? "listening for asks"
+      : look.activity + (slideNumber ? `${on} slide ${slideNumber}` : "");
   return look.request ? `${doing} · on ${look.request.askedBy}'s ask` : doing;
 }

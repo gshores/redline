@@ -185,10 +185,88 @@ header {
 }
 
 .people {
-  margin-left: auto;
+  flex: 1;
+  min-width: 0;
   display: flex;
   gap: 6px;
   align-items: center;
+}
+
+/* Everyone in the deck. Fills the header's free space and keeps to the
+   right, like the row of people it replaces. */
+.live-strip {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.live-strip-measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: max-content;
+  display: flex;
+  gap: 6px;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.live-strip > .person,
+.live-strip-measure > .person {
+  flex: none;
+  white-space: nowrap;
+}
+
+.avatar {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Plays each time an agent does something, so its activity feels live. */
+.live-strip .person.agent {
+  animation: chip-pulse 0.9s ease-out;
+}
+
+@keyframes chip-pulse {
+  from {
+    box-shadow: 0 0 0 0 rgb(17 24 39 / 0.45);
+    transform: scale(1.06);
+  }
+  to {
+    box-shadow: 0 0 0 8px rgb(17 24 39 / 0);
+    transform: scale(1);
+  }
+}
+
+.person.agent.listening::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fff;
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+.agent-dot.listening {
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.3;
+  }
 }
 
 .person {
@@ -674,17 +752,52 @@ input.me {
   box-shadow: 0 0 0 2px #fff;
 }
 
-.thumb .here {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  margin: 2px;
+/* Who is on the slide: people round, agents square. */
+.thumb .on-slide {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  display: flex;
+  gap: 2px;
+}
+
+.thumb .who {
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
   box-shadow: 0 0 0 1.5px #fff;
 }
 
-.thumb .here.agent {
-  border-radius: 2px;
+.thumb .who.agent {
+  border-radius: 3px;
+  animation: chip-pulse 0.9s ease-out;
+}
+
+.thumb .who.agent.listening {
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+/* Inside the current slide's outline, so both show. */
+.thumb.agent-on .thumb-image {
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.thumb.landed {
+  animation: landed 1s ease-out 3;
+}
+
+@keyframes landed {
+  from {
+    box-shadow: 0 0 0 0 var(--ring);
+  }
+  to {
+    box-shadow: 0 0 0 10px transparent;
+  }
 }
 
 .thumb .flag {
@@ -868,6 +981,62 @@ button.slide-menu-button {
 /* Fades over the agent's idle time, until the server takes it away. */
 .agent-look {
   animation: agent-fade linear forwards;
+}
+
+/* A pulse each time the agent acts. Reading and checking are dashed, so a
+   proposal, drawn solid, stands out. */
+.agent-look .peer-selection {
+  animation: look-pulse 1.2s ease-out;
+}
+
+.agent-look.reading .peer-selection,
+.agent-look.checking .peer-selection {
+  border-style: dashed;
+}
+
+@keyframes look-pulse {
+  from {
+    box-shadow: 0 0 0 0 currentColor;
+  }
+  to {
+    box-shadow: 0 0 0 16px transparent;
+  }
+}
+
+.canvas-area {
+  position: relative;
+}
+
+/* Suggestions that just came in, and the slide each landed on. */
+.arrivals {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 80%;
+}
+
+.arrival {
+  height: auto;
+  min-height: 30px;
+  justify-content: flex-start;
+  gap: 4px;
+  border-left: 4px solid;
+  box-shadow: 0 4px 14px rgb(17 24 39 / 0.14);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: arrive 0.3s ease-out;
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
 }
 
 @keyframes agent-fade {
@@ -1714,4 +1883,17 @@ button.link:hover {
   font-size: 12px;
   color: var(--muted);
   cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-strip .person.agent,
+  .person.agent.listening::before,
+  .agent-dot.listening,
+  .thumb .who.agent,
+  .thumb.landed,
+  .agent-look .peer-selection,
+  .agent-row.listening .agent-dot,
+  .arrival {
+    animation: none;
+  }
 }
