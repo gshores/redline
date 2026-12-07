@@ -891,6 +891,57 @@ input.me {
   cursor: pointer;
 }
 
+/* Under the slide number, where PowerPoint marks a slide's transition. */
+button.transition-mark {
+  position: absolute;
+  left: -25px;
+  top: 20px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+
+button.transition-mark svg {
+  width: 15px;
+  height: 15px;
+}
+
+button.transition-mark:hover {
+  color: var(--blue);
+}
+
+.transition-picker {
+  margin-top: 12px;
+}
+
+.transition-picker select {
+  width: 100%;
+}
+
+.custom-3d {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.custom-3d label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.play-transitions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+
 button.slide-menu-button {
   position: absolute;
   right: 4px;
@@ -951,7 +1002,29 @@ button.slide-menu-button {
 }
 
 .slide-frame {
+  position: relative;
   flex-shrink: 0;
+}
+
+/* A transition playing: layers of slides on black, over the still slide. */
+.transition-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  overflow: hidden;
+  background: #000;
+  pointer-events: none;
+}
+
+.transition-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.transition-layer svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .status-bar {
@@ -2050,8 +2123,14 @@ button.link:hover {
   cursor: none;
 }
 
-.slideshow-slide,
-.slideshow-slide svg {
+.slideshow-slide {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.slideshow-still,
+.slideshow-still svg {
   width: 100%;
   height: 100%;
 }

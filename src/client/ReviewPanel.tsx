@@ -3,6 +3,7 @@ import type * as Y from "yjs";
 import {
   DEFAULT_BACKGROUND,
   type Deck,
+  type Slide,
   type SlideElement,
 } from "../shared/deck";
 import {
@@ -23,7 +24,18 @@ import {
   togglePart,
 } from "../shared/proposals";
 import type { AgentRequest } from "../shared/requests";
-import { slideOfOp, type Touched, touchedSlides } from "../shared/preview";
+import {
+  proposedDeck,
+  slideOfOp,
+  type Touched,
+  touchedSlides,
+} from "../shared/preview";
+import {
+  describeTransition,
+  NO_TRANSITION,
+  type Transition,
+  transitionWithDefaults,
+} from "../shared/transitions";
 import {
   filterSuggestions,
   SHOW_ALL,
@@ -46,6 +58,8 @@ interface Props {
   shown: { proposalId: string; slideId: string } | null;
   onPreview: (proposal: Proposal | null) => void;
   onShow: (proposal: Proposal, slideId?: string) => void;
+  // Plays a transition on the canvas, from the slide before.
+  onPlay: (from: Slide | null, to: Slide, transition: Transition) => void;
 }
 
 // The first box with each id, as getElement finds it, read once per render
@@ -118,7 +132,51 @@ function describeOp(
         `${slideName(where)} background: ${JSON.stringify(before ?? DEFAULT_BACKGROUND)} → ${JSON.stringify(op.color)}`,
       ];
     }
+    case "setTransition": {
+      const where = touched.find((t) => t.id === op.slideId);
+      const before = deck.slides.find((s) => s.id === op.slideId)?.transition;
+      return [
+        `${slideName(where)} transition: ${describeTransition(before ?? NO_TRANSITION)} → ${describeTransition(transitionWithDefaults(op.transition))}`,
+      ];
+    }
   }
+}
+
+// A button for each transition a proposal sets, playing it on the canvas
+// between the slides as they'd be once it's accepted.
+function PlayTransitions({
+  deck,
+  proposal,
+  onPlay,
+}: {
+  deck: Deck;
+  proposal: Proposal;
+  onPlay: (slideId: string, from: Slide | null, to: Slide) => void;
+}) {
+  const ops = opsOf(proposal.op);
+  if (!ops.some((op) => op.kind === "setTransition")) return null;
+  const after = proposedDeck(deck, proposal.op);
+  return (
+    <div className="play-transitions">
+      {ops.map((op, i) => {
+        if (op.kind !== "setTransition") return null;
+        const id = slideOfOp(deck, op, i);
+        const k = after.slides.findIndex((s) => s.id === id);
+        if (k < 0) return null;
+        return (
+          <button
+            key={i}
+            onClick={(e) => {
+              e.stopPropagation();
+              onPlay(id!, after.slides[k - 1] ?? null, after.slides[k]);
+            }}
+          >
+            ▶ Play slide {k + 1}'s transition
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 // Reject asks for an optional reason, so the agent can send a better version.
@@ -367,6 +425,14 @@ export function ReviewPanel(props: Props) {
                 ))}
               </ul>
             )}
+            <PlayTransitions
+              deck={deck}
+              proposal={ticked(p)}
+              onPlay={(slideId, from, to) => {
+                props.onShow(ticked(p), slideId);
+                props.onPlay(from, to, to.transition);
+              }}
+            />
             {stale && <div className="stale-note">Held: {stale}</div>}
             <div className="actions">
               {!stale && (

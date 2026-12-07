@@ -11,8 +11,10 @@ import {
   getElement,
   newId,
   setBackground,
+  setTransition,
   updateElement,
 } from "./deck";
+import type { Transition } from "./transitions";
 import { nextTime, saveVersion } from "./versions";
 
 export interface Agent {
@@ -36,7 +38,20 @@ export type ProposalOp =
   | { kind: "deleteElement"; elementId: string; baseVersion: string }
   | { kind: "addSlide"; index?: number; ref?: string }
   // slideId, like addElement's, can be a ref in a change set.
-  | { kind: "setBackground"; slideId: string; color: string };
+  | { kind: "setBackground"; slideId: string; color: string }
+  | { kind: "setTransition"; slideId: string; transition: Transition };
+
+type SlideOp = Extract<ProposalOp, { slideId: string }>;
+
+// Edits that put something on a slide by its id, or by the ref of a slide
+// an earlier edit in the set adds.
+export function onSlide(op: ProposalOp): op is SlideOp {
+  return (
+    op.kind === "addElement" ||
+    op.kind === "setBackground" ||
+    op.kind === "setTransition"
+  );
+}
 
 // Related edits an agent sends together. They're one proposal, so they're
 // previewed, accepted, rejected and undone together, and never half applied.
@@ -178,7 +193,7 @@ export function pickParts(
 // The edit that adds the slide edit `i` puts something on, or -1.
 function slideEdit(ops: ProposalOp[], i: number): number {
   const op = ops[i];
-  if (op.kind !== "addElement" && op.kind !== "setBackground") return -1;
+  if (!onSlide(op)) return -1;
   return ops.findIndex((o) => o.kind === "addSlide" && o.ref === op.slideId);
 }
 
@@ -418,6 +433,7 @@ function opStaleReason(
     }
     case "addElement":
     case "setBackground":
+    case "setTransition":
       return refs.has(op.slideId) || findSlide(doc, op.slideId)
         ? null
         : "The slide was deleted after the agent read it.";
@@ -437,7 +453,7 @@ export function changeSetProblem(doc: Y.Doc, ops: ProposalOp[]): string | null {
       refs.add(op.ref);
     }
     if (
-      (op.kind === "addElement" || op.kind === "setBackground") &&
+      onSlide(op) &&
       !refs.has(op.slideId) &&
       ops.some((later) => later.kind === "addSlide" && later.ref === op.slideId)
     )
@@ -534,7 +550,7 @@ export function canOverride(
     if (one.kind === "addSlide" && one.ref) refs.add(one.ref);
     if (one.kind === "updateElement" || one.kind === "deleteElement")
       return getElement(doc, one.elementId) !== null;
-    if (one.kind === "addElement" || one.kind === "setBackground")
+    if (onSlide(one))
       return refs.has(one.slideId) || findSlide(doc, one.slideId) !== null;
     return true;
   });
@@ -548,9 +564,7 @@ function applyOps(doc: Y.Doc, ops: ProposalOp[], change: Change): string[] {
   for (const op of ops) {
     const id = applyOp(
       doc,
-      op.kind === "addElement" || op.kind === "setBackground"
-        ? { ...op, slideId: refs.get(op.slideId) ?? op.slideId }
-        : op,
+      onSlide(op) ? { ...op, slideId: refs.get(op.slideId) ?? op.slideId } : op,
       change,
     );
     if (id) created.push(id);
@@ -576,6 +590,9 @@ function applyOp(doc: Y.Doc, op: ProposalOp, change: Change): string | null {
       return addSlide(doc, { index: op.index });
     case "setBackground":
       setBackground(doc, op.slideId, op.color);
+      return null;
+    case "setTransition":
+      setTransition(doc, op.slideId, op.transition);
       return null;
   }
 }

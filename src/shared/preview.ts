@@ -4,7 +4,13 @@ import {
   type Deck,
   type Slide,
 } from "./deck";
-import { type ProposedChange, opsOf, type ProposalOp } from "./proposals";
+import {
+  onSlide,
+  type ProposedChange,
+  opsOf,
+  type ProposalOp,
+} from "./proposals";
+import { NO_TRANSITION, transitionWithDefaults } from "./transitions";
 
 const PREVIEW_ID = "__preview";
 
@@ -21,8 +27,7 @@ export function slideOfOp(
   i: number,
 ): string | null {
   if (op.kind === "addSlide") return newSlideId(op, i);
-  if (op.kind === "addElement" || op.kind === "setBackground")
-    return op.slideId;
+  if (onSlide(op)) return op.slideId;
   const id = op.elementId;
   return (
     deck.slides.find((s) => s.elements.some((el) => el.id === id))?.id ?? null
@@ -73,6 +78,7 @@ export function baseSlide(deck: Deck, id: string): Slide {
       id,
       background: DEFAULT_BACKGROUND,
       notes: "",
+      transition: NO_TRANSITION,
       elements: [],
     }
   );
@@ -124,6 +130,9 @@ function previewOp(slide: Slide, op: ProposalOp, i: number): Slide | null {
         background:
           typeof op.color === "string" ? op.color : DEFAULT_BACKGROUND,
       };
+    case "setTransition":
+      if (op.slideId !== slide.id) return null;
+      return { ...slide, transition: transitionWithDefaults(op.transition) };
   }
 }
 
@@ -150,8 +159,8 @@ export function proposedDeck(deck: Deck, change: ProposedChange): Deck {
 // The boxes a proposal changes, deletes or adds.
 export function targetIds(change: ProposedChange): string[] {
   return opsOf(change).flatMap((op, i) => {
-    if (op.kind === "addSlide" || op.kind === "setBackground") return [];
     if (op.kind === "addElement") return [newBoxId(i)];
+    if (op.kind === "addSlide" || onSlide(op)) return [];
     return [op.elementId];
   });
 }

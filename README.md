@@ -106,14 +106,38 @@ and WebP up to 20 MB are stored in `data/images/` and named by their
 contents. Agents can move, resize and border pictures but can't change which
 picture a box shows.
 
+## Transitions
+
+With no box selected, the Format tab picks the transition that plays as the
+slide comes on: every one of PowerPoint's, in its Subtle, Exciting and
+Dynamic content groups, with its effect options and length. Changing it plays
+it on the slide, **Preview** plays it again, and **Apply to all** sets it on
+every slide. A slide with a transition has a mark under its number in the
+slide list; click it to play. The slide show plays each slide's transition
+as you move forward, and the first slide's from black.
+
+- **Morph** moves and changes boxes between a slide and the one before: a
+  box pairs with the box of the same **Name** (in the Format tab), or else
+  with one of the same kind and text. Its position, size, rotation, colors,
+  text size and transparency blend; other boxes fade out and in.
+- **Custom 3D** is Redline's own: the new slide swings in from a tilt, turn,
+  spin and depth you set. PowerPoint can't play custom transitions, so the
+  exported file plays the PowerPoint transition you pick instead.
+
+Redline draws its own version of each transition, close to PowerPoint's but
+not frame for frame. The export writes the transition itself, so PowerPoint
+plays its own. Agents propose transitions with `propose_slide_transition`, or
+`set_transition` in a change set, and `list_transitions` lists them; a person
+can play a proposed one from its card before accepting it.
+
 ## Import .pptx
 
 Click **Import** or drop a .pptx file on the slide. Its slides are added after
 the current one in a single step, so one Undo takes them all back. Redline
 reads text boxes, placeholders with the look they inherit from the layout and
 master, bullets and numbering with their levels, shapes, lines and arrows,
-groups, pictures, rotation, flips, transparency, theme colors, backgrounds
-and speaker notes, and scales the slides to fit. It leaves out tables and
+groups, pictures, rotation, flips, transparency, theme colors, backgrounds,
+speaker notes, slide transitions and Morph's "!!" box names, and scales the slides to fit. It leaves out tables and
 charts and says how many it skipped.
 
 ## Connect Claude Code
@@ -429,7 +453,10 @@ don't see it when they read the deck.
 **Export** downloads the deck as a PowerPoint file, with fonts and text
 styles, PowerPoint's own bullets and numbering, alignment and spacing,
 shapes, lines and arrows, borders, rounded corners, rotation, flips,
-transparency, pictures, backgrounds and speaker notes.
+transparency, pictures, backgrounds, speaker notes and slide transitions.
+Each transition is written as PowerPoint writes it, with a fade (or the same
+older transition) for versions of PowerPoint before it. Boxes Morph pairs get
+the same "!!" name, so PowerPoint pairs the boxes Redline does.
 
 ## Known limits
 

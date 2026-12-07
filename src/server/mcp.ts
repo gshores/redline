@@ -26,6 +26,7 @@ import {
   type ProposedChange,
   changeSetProblem,
   listProposals,
+  onSlide,
   partialResult,
   opsOf,
   proposalChain,
@@ -52,6 +53,14 @@ import {
   listRequests,
   requestsMap,
 } from "../shared/requests";
+import {
+  FALLBACK_TYPES,
+  MAX_DURATION,
+  TRANSITION_TYPES,
+  TRANSITIONS,
+  type TransitionType,
+  transitionWithDefaults,
+} from "../shared/transitions";
 import { IMAGE_SRC } from "./images";
 import { type AgentToken, findAgent, type NoteUse } from "./tokens";
 
@@ -166,7 +175,67 @@ const boxFields = {
     .describe(
       "For picture boxes only: the `src` of a picture already in this deck, from read_deck. Other addresses are refused.",
     ),
+  name: z
+    .string()
+    .max(60)
+    .optional()
+    .describe(
+      "The box's name, as PowerPoint's Selection Pane shows it. Morph pairs a box with the box of the same name on the slide before; use each name once per slide.",
+    ),
 };
+
+const MORPH =
+  'Morph animates every box that is on both this slide and the one before from how it was to how it is: position, size, rotation, fill, text and border color, text size and transparency. Boxes only on the slide before fade out and new ones fade in. Boxes pair up by `name` (used once on each slide); unnamed boxes pair when they are the same type with the same text. To design a Morph, propose a change set: add_slide with a `ref` right after the slide, add_box edits that copy its boxes with the same names and new x/y/w/h/rotation/colors, and a set_transition edit with the ref and type morph. Name the boxes on the slide before with update_box edits in the same set if they have no names. Several such slides make a sequence, and an in-between slide makes a two-step move. The export names paired boxes "!!name" so PowerPoint pairs the same boxes.';
+
+const CUSTOM_3D =
+  "custom3d is Redline's own: the new slide swings in from the pose in `custom` (rotateX, rotateY, rotateZ in degrees, depth in px toward the viewer) and the old one leaves to the mirror of it. PowerPoint can't play custom transitions, so the exported file plays `custom.fallback`, a PowerPoint transition (flip unless you say), instead; Redline's own import reads the custom settings back.";
+
+const transitionType = z
+  .enum(TRANSITION_TYPES as [TransitionType, ...TransitionType[]])
+  .describe(
+    "A PowerPoint transition, or none, or custom3d. list_transitions has each type's effect options and default length.",
+  );
+
+const transitionFields = {
+  type: transitionType,
+  option: z
+    .string()
+    .optional()
+    .describe(
+      'One of the type\'s effect options from list_transitions, like "l" for Push from the right. Leave out for the first.',
+    ),
+  duration: z
+    .number()
+    .min(0)
+    .max(MAX_DURATION)
+    .optional()
+    .describe("Length in ms. Leave out for PowerPoint's default for the type."),
+  custom: z
+    .object({
+      rotateX: z.number().min(-720).max(720).optional(),
+      rotateY: z.number().min(-720).max(720).optional(),
+      rotateZ: z.number().min(-720).max(720).optional(),
+      depth: z.number().min(-2000).max(2000).optional(),
+      fallback: z
+        .enum(FALLBACK_TYPES as [TransitionType, ...TransitionType[]])
+        .optional(),
+    })
+    .optional()
+    .describe("Only for custom3d. " + CUSTOM_3D),
+};
+type TransitionInput = z.infer<z.ZodObject<typeof transitionFields>>;
+
+// The transition an agent asked for, or why it can't be one.
+function transitionFrom(input: TransitionInput) {
+  const { options } = TRANSITIONS[input.type];
+  if (input.option !== undefined && !options.some(([o]) => o === input.option))
+    return options.length
+      ? `${input.type} has no option "${input.option}". Use one of: ${options.map(([o]) => o).join(", ")}.`
+      : `${input.type} has no options.`;
+  if (input.custom && input.type !== "custom3d")
+    return "Only custom3d takes `custom`.";
+  return transitionWithDefaults(input);
+}
 
 // How the renderer lays out text, from its own numbers, so agents can plan
 // boxes that fit without guessing.
@@ -256,6 +325,15 @@ const editField = z.discriminatedUnion("kind", [
       ),
     color: colorField,
   }),
+  z.object({
+    kind: z.literal("set_transition"),
+    slideId: z
+      .string()
+      .describe(
+        "A slide id from read_deck, or the ref of a slide an earlier edit in this set adds. The transition plays as this slide comes on.",
+      ),
+    ...transitionFields,
+  }),
 ]);
 type Edit = z.infer<typeof editField>;
 
@@ -291,6 +369,12 @@ function editToOp(edit: Edit): ProposalOp | string {
         slideId: edit.slideId,
         color: edit.color,
       };
+    case "set_transition": {
+      const transition = transitionFrom(edit);
+      return typeof transition === "string"
+        ? transition
+        : { kind: "setTransition", slideId: edit.slideId, transition };
+    }
   }
 }
 
@@ -423,18 +507,14 @@ function lookAt(doc: Y.Doc, change: ProposedChange): AgentLook {
   const elementIds: string[] = [];
   let slideId: string | undefined;
   for (const op of opsOf(change)) {
-    if (
-      (op.kind === "addElement" || op.kind === "setBackground") &&
-      !slideId &&
-      findSlide(doc, op.slideId)
-    )
+    if (onSlide(op) && !slideId && findSlide(doc, op.slideId))
       slideId = op.slideId;
     if (op.kind !== "updateElement" && op.kind !== "deleteElement") continue;
     const found = findElement(doc, op.elementId);
     if (!found) continue;
-    const onSlide = found.slide.get("id") as string;
-    slideId ??= onSlide;
-    if (onSlide === slideId) elementIds.push(op.elementId);
+    const boxSlide = found.slide.get("id") as string;
+    slideId ??= boxSlide;
+    if (boxSlide === slideId) elementIds.push(op.elementId);
   }
   return {
     activity: "proposing",
@@ -598,6 +678,7 @@ function createMcpServer(
               id: s.id,
               background: s.background,
               notes: s.notes,
+              transition: s.transition,
               boxes: s.elements.map((el) => ({
                 ...el,
                 version: elementVersion(el),
@@ -1015,6 +1096,57 @@ function createMcpServer(
         revises,
         requestId,
       ),
+  );
+
+  server.registerTool(
+    "propose_slide_transition",
+    {
+      description:
+        "Propose the transition that plays as a slide comes on: any of PowerPoint's, with its effect option and length, or Morph, or Redline's custom3d. A person must accept it before it reaches the deck, and they can play it first. In a change set, use a set_transition edit. " +
+        MORPH,
+      inputSchema: {
+        deck: deckId,
+        summary: summaryField,
+        slideId: z.string(),
+        ...transitionFields,
+        revises: revisesField,
+        requestId: requestIdField,
+      },
+    },
+    ({ deck, summary, revises, requestId, ...transition }) =>
+      proposeEdit(
+        deck,
+        summary,
+        { kind: "set_transition", ...transition },
+        revises,
+        requestId,
+      ),
+  );
+
+  server.registerTool(
+    "list_transitions",
+    {
+      description:
+        "List the slide transitions you can propose: each type with its PowerPoint group, effect options (the first is the default) and default length in ms, and how Morph and custom3d work.",
+      annotations: { readOnlyHint: true },
+    },
+    () =>
+      json({
+        transitions: TRANSITION_TYPES.map((type) => ({
+          type,
+          label: TRANSITIONS[type].label,
+          group: TRANSITIONS[type].group,
+          options: TRANSITIONS[type].options.map(([option, label]) => ({
+            option,
+            label,
+          })),
+          defaultDuration: TRANSITIONS[type].duration,
+        })),
+        morph: MORPH,
+        custom3d: CUSTOM_3D,
+        powerpoint:
+          "Every type but custom3d exports as itself, wrapped so PowerPoint 2007 plays a fade (or the same classic transition) instead of a newer one.",
+      }),
   );
 
   server.registerTool(
