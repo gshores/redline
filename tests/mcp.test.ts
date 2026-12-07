@@ -86,6 +86,7 @@ describe("MCP server on its own", () => {
       "lint_deck",
       "list_proposals",
       "list_requests",
+      "measure_text",
       "propose_add_box",
       "propose_add_slide",
       "propose_change_set",

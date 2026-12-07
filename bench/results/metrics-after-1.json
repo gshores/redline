@@ -1,0 +1,98 @@
+{
+  "label": "metrics-after-1",
+  "date": "2026-12-07T15:11:06.247Z",
+  "node": "v22.14.0",
+  "cpu": "AMD Ryzen 9 8945HS w/ Radeon 780M Graphics",
+  "results": [
+    {
+      "name": "readDeck",
+      "ms": 6.34009999999995,
+      "runs": 48
+    },
+    {
+      "name": "lintDeck",
+      "ms": 3.5063749999999914,
+      "runs": 84
+    },
+    {
+      "name": "renderSlideSvg (every slide)",
+      "ms": 4.578674999999976,
+      "runs": 68
+    },
+    {
+      "name": "getElement (last box)",
+      "ms": 0.13452421874999843,
+      "runs": 2304
+    },
+    {
+      "name": "elementVersion (every box)",
+      "ms": 1.9208375000000046,
+      "runs": 160
+    },
+    {
+      "name": "updateElement (last box)",
+      "ms": 0.15241874999999894,
+      "runs": 2048
+    },
+    {
+      "name": "setCell",
+      "ms": 0.0037655395507812384,
+      "runs": 73728
+    },
+    {
+      "name": "refreshNumber",
+      "ms": 0.02205351562500013,
+      "runs": 12288
+    },
+    {
+      "name": "listProposals",
+      "ms": 0.005613793945312473,
+      "runs": 49152
+    },
+    {
+      "name": "listVersions",
+      "ms": 0.003728161621093684,
+      "runs": 81920
+    },
+    {
+      "name": "versionDifferences (every version)",
+      "ms": 11.844949999999699,
+      "runs": 26
+    },
+    {
+      "name": "editor update (all of the above it needs)",
+      "ms": 23.610499999999774,
+      "runs": 13
+    },
+    {
+      "name": "MCP read_deck payload",
+      "ms": 21.95600000000013,
+      "runs": 14
+    },
+    {
+      "name": "saveVersion (auto, at the cap)",
+      "ms": 10.175850000000082,
+      "runs": 28
+    },
+    {
+      "name": "addProposal + acceptProposal",
+      "ms": 10.245800000000145,
+      "runs": 30
+    },
+    {
+      "name": "restoreVersion",
+      "ms": 58.59150000000045,
+      "runs": 5
+    },
+    {
+      "name": "exportPptx",
+      "ms": 349.84799999999996,
+      "runs": 1
+    },
+    {
+      "name": "fuzz: 6 seeds x 2,000 ops",
+      "ms": 30897.5265,
+      "runs": 1
+    }
+  ]
+}

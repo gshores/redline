@@ -10,6 +10,7 @@ import {
   LINES,
   readDeck,
   SHAPES,
+  withDefaults,
 } from "../shared/deck";
 import { lintDeck } from "../shared/lint";
 import type { AgentLook } from "../shared/presence";
@@ -25,7 +26,14 @@ import {
   reviseProposal,
   staleReason,
 } from "../shared/proposals";
-import { renderSlideSvg } from "../shared/render";
+import {
+  BASELINE,
+  layoutText,
+  LINE_HEIGHT,
+  LIST_INDENT,
+  renderSlideSvg,
+  TEXT_PADDING,
+} from "../shared/render";
 import {
   type AgentRequest,
   cantWorkOn,
@@ -134,6 +142,13 @@ const boxFields = {
     .optional()
     .describe("How solid the fill or picture is, 0 to 1."),
 };
+
+// How the renderer lays out text, from its own numbers, so agents can plan
+// boxes that fit without guessing.
+const TEXT_LAYOUT = `How text is laid out in a box (the editor, render_slide, lint_deck and the PowerPoint export all use this): text sits ${TEXT_PADDING} px in from every edge. Lines are fontSize × ${LINE_HEIGHT} × lineSpacing apart, and each line's baseline is ${BASELINE} × fontSize below the top of the line; with valign top the first line starts ${TEXT_PADDING} px below the box's top. Lines wrap within the box's width minus ${2 * TEXT_PADDING} px: at spaces and after a hyphen inside a word, as many words as fit, and a word wider than a whole line breaks between letters. Widths are the fonts' real character widths without kerning: exact for Arial, Helvetica, Times New Roman, Courier New and Calibri, to within 1/1000 em a letter for Cambria, and within a few percent for other fonts. In a list, each level indents ${LIST_INDENT} × fontSize, with the bullet or number hanging in the ${LIST_INDENT} × fontSize before the text; when the text isn't left aligned the bullet sits in the line instead. Text fits when lines × fontSize × ${LINE_HEIGHT} × lineSpacing + ${2 * TEXT_PADDING} px is at most the box's height. measure_text shows where lines break and how tall the text is.`;
+
+const MEASURE_FIRST =
+  "Check text fits with measure_text before you propose it; read_deck says how text is laid out.";
 
 const requestIdField = z
   .string()
@@ -349,7 +364,8 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     "read_deck",
     {
       description:
-        "Read every slide and box in a deck, or just one slide. Each box has a `version`; pass it as `baseVersion` when you propose changing or deleting that box, so edits to a box someone changed since are held instead of overwriting them. Slides are 960x540 px.",
+        "Read every slide and box in a deck, or just one slide. Each box has a `version`; pass it as `baseVersion` when you propose changing or deleting that box, so edits to a box someone changed since are held instead of overwriting them. Slides are 960x540 px. " +
+        TEXT_LAYOUT,
       inputSchema: {
         deck: deckId,
         slide: z
@@ -407,7 +423,9 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
   server.registerTool(
     "render_slide",
     {
-      description: "Render one slide to SVG, exactly as the editor shows it.",
+      description:
+        "Render one slide to SVG, exactly as the editor shows it. Each line of text is its own <tspan>, broken where the editor and the export break it; bullets and numbers are in a <text> of their own. " +
+        TEXT_LAYOUT,
       inputSchema: {
         deck: deckId,
         slide: z.number().int().positive().describe("Slide number, from 1."),
@@ -423,6 +441,49 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
           content: [{ type: "text" as const, text: renderSlideSvg(found) }],
         };
       }),
+  );
+
+  server.registerTool(
+    "measure_text",
+    {
+      description:
+        "Lay out text in a box of a given width the way the renderer does, without touching any deck: where each line breaks, how wide each line is, and how tall the box must be for the text to fit. Leave out what you'd leave out of a new box. " +
+        TEXT_LAYOUT,
+      inputSchema: {
+        text: z
+          .string()
+          .describe("The box's text; each line of it is a paragraph."),
+        w: z
+          .number()
+          .positive()
+          .describe("The box's width in px, padding included."),
+        font: boxFields.font,
+        fontSize: boxFields.fontSize.describe("In px. Defaults to 24."),
+        bold: boxFields.bold,
+        italic: boxFields.italic,
+        list: boxFields.list,
+        align: boxFields.align,
+        lineSpacing: boxFields.lineSpacing,
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (box) => {
+      const el = withDefaults({ type: "text", ...box });
+      const { lines, lineHeight, height } = layoutText(el);
+      const px = (n: number) => Math.round(n * 100) / 100;
+      return json({
+        lines: lines.map((line) => ({
+          text: line.text,
+          width: px(line.width),
+          ...(line.marker ? { marker: line.marker } : {}),
+          ...(line.level ? { level: line.level } : {}),
+        })),
+        room: px(el.w - 2 * TEXT_PADDING),
+        widest: px(Math.max(0, ...lines.map((line) => line.width))),
+        lineHeight: px(lineHeight),
+        boxHeight: px(height + 2 * TEXT_PADDING),
+      });
+    },
   );
 
   server.registerTool(
@@ -493,7 +554,8 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     "propose_update_box",
     {
       description:
-        "Propose changing a box's text, position, size, colors, font, alignment, bullets, spacing, border, corners, rotation or transparency. A person must accept it before it reaches the deck.",
+        "Propose changing a box's text, position, size, colors, font, alignment, bullets, spacing, border, corners, rotation or transparency. A person must accept it before it reaches the deck. " +
+        MEASURE_FIRST,
       inputSchema: {
         deck: deckId,
         summary: summaryField,
@@ -517,7 +579,8 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     "propose_add_box",
     {
       description:
-        "Propose adding a text box, shape, line or arrow to a slide. A person must accept it before it reaches the deck.",
+        "Propose adding a text box, shape, line or arrow to a slide. A person must accept it before it reaches the deck. " +
+        MEASURE_FIRST,
       inputSchema: {
         deck: deckId,
         summary: summaryField,
@@ -677,7 +740,8 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     "propose_change_set",
     {
       description:
-        "Propose several related edits as one change set, like restructuring a section across slides. The person previews every edit together and accepts or rejects them all at once; nothing is applied until they accept, and then all of it is applied in order as one edit. If any box changed since you read it, the whole set is held. To put boxes on a slide the set adds, give that add_slide a `ref` and use the ref as `slideId` in later add_box edits.",
+        "Propose several related edits as one change set, like restructuring a section across slides. The person previews every edit together and accepts or rejects them all at once; nothing is applied until they accept, and then all of it is applied in order as one edit. If any box changed since you read it, the whole set is held. To put boxes on a slide the set adds, give that add_slide a `ref` and use the ref as `slideId` in later add_box edits. " +
+        MEASURE_FIRST,
       inputSchema: {
         deck: deckId,
         summary: summaryField,

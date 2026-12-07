@@ -1,0 +1,98 @@
+{
+  "label": "metrics-after-2",
+  "date": "2026-12-07T15:12:29.834Z",
+  "node": "v22.14.0",
+  "cpu": "AMD Ryzen 9 8945HS w/ Radeon 780M Graphics",
+  "results": [
+    {
+      "name": "readDeck",
+      "ms": 6.3917749999999955,
+      "runs": 48
+    },
+    {
+      "name": "lintDeck",
+      "ms": 3.512049999999988,
+      "runs": 84
+    },
+    {
+      "name": "renderSlideSvg (every slide)",
+      "ms": 4.680375000000026,
+      "runs": 64
+    },
+    {
+      "name": "getElement (last box)",
+      "ms": 0.12803164062500016,
+      "runs": 2560
+    },
+    {
+      "name": "elementVersion (every box)",
+      "ms": 1.9550000000000125,
+      "runs": 160
+    },
+    {
+      "name": "updateElement (last box)",
+      "ms": 0.14548281249999917,
+      "runs": 1920
+    },
+    {
+      "name": "setCell",
+      "ms": 0.00381800537109378,
+      "runs": 81920
+    },
+    {
+      "name": "refreshNumber",
+      "ms": 0.022909277343750034,
+      "runs": 13312
+    },
+    {
+      "name": "listProposals",
+      "ms": 0.005443798828124846,
+      "runs": 57344
+    },
+    {
+      "name": "listVersions",
+      "ms": 0.003891027832031213,
+      "runs": 81920
+    },
+    {
+      "name": "versionDifferences (every version)",
+      "ms": 11.98319999999967,
+      "runs": 26
+    },
+    {
+      "name": "editor update (all of the above it needs)",
+      "ms": 23.86700000000019,
+      "runs": 12
+    },
+    {
+      "name": "MCP read_deck payload",
+      "ms": 21.523299999999836,
+      "runs": 14
+    },
+    {
+      "name": "saveVersion (auto, at the cap)",
+      "ms": 10.109050000000025,
+      "runs": 32
+    },
+    {
+      "name": "addProposal + acceptProposal",
+      "ms": 10.320799999999963,
+      "runs": 30
+    },
+    {
+      "name": "restoreVersion",
+      "ms": 60.95020000000022,
+      "runs": 5
+    },
+    {
+      "name": "exportPptx",
+      "ms": 362.5502999999999,
+      "runs": 1
+    },
+    {
+      "name": "fuzz: 6 seeds x 2,000 ops",
+      "ms": 30662.933299999997,
+      "runs": 1
+    }
+  ]
+}

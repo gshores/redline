@@ -1,0 +1,98 @@
+{
+  "label": "metrics-before-1",
+  "date": "2026-12-07T15:10:24.699Z",
+  "node": "v22.14.0",
+  "cpu": "AMD Ryzen 9 8945HS w/ Radeon 780M Graphics",
+  "results": [
+    {
+      "name": "readDeck",
+      "ms": 6.50467500000002,
+      "runs": 48
+    },
+    {
+      "name": "lintDeck",
+      "ms": 2.993425000000002,
+      "runs": 104
+    },
+    {
+      "name": "renderSlideSvg (every slide)",
+      "ms": 4.000949999999989,
+      "runs": 68
+    },
+    {
+      "name": "getElement (last box)",
+      "ms": 0.14833085937499924,
+      "runs": 2048
+    },
+    {
+      "name": "elementVersion (every box)",
+      "ms": 1.9752124999999978,
+      "runs": 144
+    },
+    {
+      "name": "updateElement (last box)",
+      "ms": 0.18651874999999762,
+      "runs": 1664
+    },
+    {
+      "name": "setCell",
+      "ms": 0.004043505859374963,
+      "runs": 73728
+    },
+    {
+      "name": "refreshNumber",
+      "ms": 0.021557910156250415,
+      "runs": 13312
+    },
+    {
+      "name": "listProposals",
+      "ms": 0.005548217773437392,
+      "runs": 57344
+    },
+    {
+      "name": "listVersions",
+      "ms": 0.003926953125000132,
+      "runs": 73728
+    },
+    {
+      "name": "versionDifferences (every version)",
+      "ms": 12.18814999999995,
+      "runs": 26
+    },
+    {
+      "name": "editor update (all of the above it needs)",
+      "ms": 22.600999999999658,
+      "runs": 14
+    },
+    {
+      "name": "MCP read_deck payload",
+      "ms": 21.972999999999956,
+      "runs": 14
+    },
+    {
+      "name": "saveVersion (auto, at the cap)",
+      "ms": 10.369049999999788,
+      "runs": 28
+    },
+    {
+      "name": "addProposal + acceptProposal",
+      "ms": 10.042899999999918,
+      "runs": 30
+    },
+    {
+      "name": "restoreVersion",
+      "ms": 61.315200000000004,
+      "runs": 5
+    },
+    {
+      "name": "exportPptx",
+      "ms": 361.03459999999995,
+      "runs": 1
+    },
+    {
+      "name": "fuzz: 6 seeds x 2,000 ops",
+      "ms": 30582.1751,
+      "runs": 1
+    }
+  ]
+}
