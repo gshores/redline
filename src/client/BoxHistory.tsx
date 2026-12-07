@@ -3,6 +3,10 @@ import type * as Y from "yjs";
 import { blameOf, type Change } from "../shared/blame";
 import { ELEMENT_KEYS, type SlideElement } from "../shared/deck";
 import {
+  animationsWithDefaults,
+  describeAnimations,
+} from "../shared/animations";
+import {
   describeTransition,
   transitionWithDefaults,
 } from "../shared/transitions";
@@ -109,6 +113,10 @@ function opLines(op: ProposalOp): string[] {
     case "setTransition":
       return [
         `Slide transition → ${describeTransition(transitionWithDefaults(op.transition))}`,
+      ];
+    case "setAnimations":
+      return [
+        `Slide animations → ${describeAnimations(animationsWithDefaults(op.animations))}`,
       ];
   }
 }

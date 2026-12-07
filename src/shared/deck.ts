@@ -7,6 +7,11 @@ import {
   recordMade,
 } from "./blame";
 import {
+  type AnimationStep,
+  animationsWithDefaults,
+  sameAnimations,
+} from "./animations";
+import {
   sameTransition,
   type Transition,
   transitionWithDefaults,
@@ -100,6 +105,8 @@ export interface Slide {
   notes: string;
   // What plays as the slide comes on.
   transition: Transition;
+  // Its boxes' animations, in the order they play.
+  animations: AnimationStep[];
   elements: SlideElement[];
 }
 
@@ -276,6 +283,11 @@ export function hasAllFields(slide: Partial<Slide>): boolean {
       transitionWithDefaults(slide.transition),
       slide.transition,
     ) &&
+    Array.isArray(slide.animations) &&
+    sameAnimations(
+      animationsWithDefaults(slide.animations),
+      slide.animations,
+    ) &&
     Array.isArray(slide.elements) &&
     slide.elements.every(
       (el) =>
@@ -299,6 +311,7 @@ export function slideWithDefaults(slide: Partial<Slide>): Slide {
         : DEFAULT_BACKGROUND,
     notes: typeof slide.notes === "string" ? slide.notes : "",
     transition: transitionWithDefaults(slide.transition),
+    animations: animationsWithDefaults(slide.animations),
     elements: (Array.isArray(slide.elements) ? slide.elements : [])
       .filter((el) => typeof el === "object" && el !== null)
       .map(withDefaults),
@@ -374,6 +387,7 @@ export function readDeck(doc: Y.Doc): Deck {
         background: slide.get("background") as string,
         notes: slide.get("notes") as string,
         transition: slide.get("transition") as Transition,
+        animations: slide.get("animations") as AnimationStep[],
       }),
       elements:
         elements instanceof Y.Array
@@ -480,6 +494,7 @@ export function addSlide(
     background?: string;
     notes?: string;
     transition?: Transition;
+    animations?: AnimationStep[];
     elements?: SlideElement[];
     // Credits the boxes to the person adding them, e.g. "Added".
     note?: string;
@@ -494,6 +509,7 @@ export function addSlide(
     if (options.notes) slide.set("notes", options.notes);
     if (options.transition && options.transition.type !== "none")
       slide.set("transition", options.transition);
+    if (options.animations?.length) slide.set("animations", options.animations);
     const elements = new Y.Array<Y.Map<unknown>>();
     elements.push((options.elements ?? []).map(elementToYMap));
     slide.set("elements", elements);
@@ -509,9 +525,10 @@ export function addSlide(
 // Adds several slides as one change, so one undo takes them all away.
 export function addSlides(
   doc: Y.Doc,
-  slides: (Omit<Slide, "id" | "notes" | "transition"> & {
+  slides: (Omit<Slide, "id" | "notes" | "transition" | "animations"> & {
     notes?: string;
     transition?: Transition;
+    animations?: AnimationStep[];
   })[],
   index = slidesArray(doc).length,
   note = "Added",
@@ -525,6 +542,7 @@ export function addSlides(
           background: slide.background,
           notes: slide.notes,
           transition: slide.transition,
+          animations: slide.animations,
           elements: slide.elements,
           note,
         }),
@@ -570,6 +588,24 @@ function transitionOf(slide: Y.Map<unknown>): Transition {
   return transitionWithDefaults(slide.get("transition"));
 }
 
+// The slide's whole animation sequence, replaced at once.
+export function setAnimations(
+  doc: Y.Doc,
+  slideId: string,
+  animations: AnimationStep[],
+): void {
+  doc.transact(() =>
+    findSlide(doc, slideId)?.slide.set(
+      "animations",
+      animationsWithDefaults(animations),
+    ),
+  );
+}
+
+function animationsOf(slide: Y.Map<unknown>): AnimationStep[] {
+  return animationsWithDefaults(slide.get("animations"));
+}
+
 export function setNotes(doc: Y.Doc, slideId: string, notes: string): void {
   doc.transact(() => findSlide(doc, slideId)?.slide.set("notes", notes));
 }
@@ -596,6 +632,13 @@ export function duplicateSlide(doc: Y.Doc, slideId: string): string | null {
       background: found.slide.get("background") as string | undefined,
       notes: found.slide.get("notes") as string | undefined,
       transition: transitionOf(found.slide),
+      // The copies animate as the boxes they're copied from.
+      animations: animationsOf(found.slide).map((step) => ({
+        ...step,
+        elementId:
+          copies[originals.findIndex((el) => el.id === step.elementId)]?.id ??
+          step.elementId,
+      })),
       elements: copies,
     });
     const made = editorChange(doc, "Duplicated");
@@ -626,6 +669,7 @@ export function moveSlide(
     const background = found.slide.get("background") as string | undefined;
     const notes = found.slide.get("notes") as string | undefined;
     const transition = transitionOf(found.slide);
+    const animations = animationsOf(found.slide);
     slides.delete(found.index, 1);
     addSlide(doc, {
       id: slideId,
@@ -633,6 +677,7 @@ export function moveSlide(
       background,
       notes,
       transition,
+      animations,
       elements,
     });
     moved = true;

@@ -11,6 +11,7 @@ import {
   type ProposalOp,
 } from "./proposals";
 import { NO_TRANSITION, transitionWithDefaults } from "./transitions";
+import { animationsWithDefaults } from "./animations";
 
 const PREVIEW_ID = "__preview";
 
@@ -79,6 +80,7 @@ export function baseSlide(deck: Deck, id: string): Slide {
       background: DEFAULT_BACKGROUND,
       notes: "",
       transition: NO_TRANSITION,
+      animations: [],
       elements: [],
     }
   );
@@ -92,13 +94,24 @@ export function previewSlide(
   change: ProposedChange,
 ): Slide | null {
   let result: Slide | null = null;
-  opsOf(change).forEach((op, i) => {
-    result = previewOp(result ?? slide, op, i) ?? result;
+  const ops = opsOf(change);
+  // Boxes the proposal adds go by the ids the preview gives them.
+  const boxRefs = new Map<string, string>();
+  ops.forEach((op, i) => {
+    if (op.kind === "addElement" && op.ref) boxRefs.set(op.ref, newBoxId(i));
+  });
+  ops.forEach((op, i) => {
+    result = previewOp(result ?? slide, op, i, boxRefs) ?? result;
   });
   return result;
 }
 
-function previewOp(slide: Slide, op: ProposalOp, i: number): Slide | null {
+function previewOp(
+  slide: Slide,
+  op: ProposalOp,
+  i: number,
+  boxRefs: Map<string, string>,
+): Slide | null {
   switch (op.kind) {
     case "updateElement":
       if (!slide.elements.some((el) => el.id === op.elementId)) return null;
@@ -133,6 +146,17 @@ function previewOp(slide: Slide, op: ProposalOp, i: number): Slide | null {
     case "setTransition":
       if (op.slideId !== slide.id) return null;
       return { ...slide, transition: transitionWithDefaults(op.transition) };
+    case "setAnimations":
+      if (op.slideId !== slide.id) return null;
+      return {
+        ...slide,
+        animations: animationsWithDefaults(
+          (Array.isArray(op.animations) ? op.animations : []).map((step) => ({
+            ...step,
+            elementId: boxRefs.get(step?.elementId) ?? step?.elementId,
+          })),
+        ),
+      };
   }
 }
 
