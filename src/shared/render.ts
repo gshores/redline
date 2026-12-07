@@ -24,7 +24,7 @@ const CHAR_WIDTHS: [RegExp, number][] = [
   [/courier|consolas|mono/i, 0.6],
 ];
 
-export function charWidth(el: SlideElement): number {
+function charWidth(el: SlideElement): number {
   const width =
     CHAR_WIDTHS.find(([name]) => name.test(el.font))?.[1] ?? CHAR_WIDTH;
   return el.bold ? width * 1.04 : width;
@@ -55,18 +55,8 @@ function maxChars(width: number, fontSize: number, glyphWidth: number) {
   return Math.max(1, Math.floor(width / (fontSize * glyphWidth)));
 }
 
-export function wrapText(
-  text: string,
-  width: number,
-  fontSize: number,
-  glyphWidth = CHAR_WIDTH,
-) {
-  const most = maxChars(width - 2 * TEXT_PADDING, fontSize, glyphWidth);
-  return text.split("\n").flatMap((p) => wrapParagraph(p, most));
-}
-
 // A box's text as paragraphs. In a list, each leading tab is one level in.
-export function paragraphsOf(el: SlideElement) {
+function paragraphsOf(el: SlideElement) {
   return el.text.split("\n").map((line) => {
     const tabs = /^\t*/.exec(line)![0].length;
     return {

@@ -1,0 +1,94 @@
+import express from "express";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { readDeck } from "../shared/deck";
+import { exportPptx } from "./export";
+import { passcodeGate } from "./hosting";
+import { createImages } from "./images";
+import { mcpRouter } from "./mcp";
+import { oauthRouter, resourceMetadataUrl } from "./oauth";
+import { createSync, DECK_ID } from "./sync";
+import { readTokens, tokenRouter } from "./tokens";
+
+interface AppOptions {
+  dataDir: string;
+  // The address people and apps reach the server at.
+  origin: string;
+  passcode?: string;
+}
+
+// OAuth needs https, except on this machine, where testing happens.
+export function appsCanSignIn(origin: string) {
+  const { protocol, hostname } = new URL(origin);
+  return (
+    protocol === "https:" ||
+    hostname === "localhost" ||
+    hostname === "127.0.0.1"
+  );
+}
+
+// Everything but the editor's own files, which index.ts adds, so tests can
+// run the real server.
+export function createApp({ dataDir, origin, passcode }: AppOptions) {
+  const tokensFile = join(dataDir, "tokens.json");
+  const app = express();
+  // Behind a tunnel or proxy on this machine, so rate limits see who's asking.
+  app.set("trust proxy", "loopback");
+  const httpServer = createServer(app);
+  const sync = createSync(dataDir);
+  const images = createImages(dataDir);
+  const gate = passcode
+    ? passcodeGate(passcode, origin.startsWith("https:"))
+    : null;
+  const signIn = appsCanSignIn(origin);
+
+  // So no other site can frame the editor, the passcode page or the page
+  // that allows an app, and trick someone into clicking.
+  app.use((_req, res, next) => {
+    res.set("X-Frame-Options", "DENY");
+    next();
+  });
+  if (gate) app.use(gate.router);
+  if (signIn)
+    app.use(
+      oauthRouter(origin, tokensFile, join(dataDir, "oauth-clients.json")),
+    );
+  app.use(
+    mcpRouter(
+      () => readTokens(tokensFile),
+      sync.decks,
+      signIn ? resourceMetadataUrl(origin) : undefined,
+    ),
+  );
+  // The address to give the Claude app or ChatGPT. They reach the server
+  // from their own, so only a public https one will do.
+  app.get("/api/apps", (_req, res) => {
+    res.json({
+      address: origin.startsWith("https:") ? `${origin}/mcp` : null,
+    });
+  });
+  app.use(images.router);
+  app.use(tokenRouter(tokensFile, origin));
+
+  app.get("/api/decks/:deck/export.pptx", async (req, res) => {
+    const deckId = req.params.deck;
+    if (!DECK_ID.test(deckId)) {
+      res.status(400).send("Bad deck id");
+      return;
+    }
+    const deck = await sync.decks.withDeck(deckId, readDeck).catch(() => null);
+    if (!deck) {
+      res.status(404).send("No such deck");
+      return;
+    }
+    res
+      .type(
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      )
+      .attachment(`${deckId}.pptx`)
+      .send(await exportPptx(deck, images.read));
+  });
+
+  sync.attach(httpServer, gate?.signedIn);
+  return { app, httpServer, sync, tokensFile, gated: gate !== null, signIn };
+}

@@ -11,7 +11,7 @@ import { readDeck, updateElement } from "../src/shared/deck";
 import { addProposal, listProposals } from "../src/shared/proposals";
 import { mcpRouter } from "../src/server/mcp";
 import { createSync } from "../src/server/sync";
-import { CLAUDE, connectAgent, saved } from "./helpers";
+import { CLAUDE, connectAgent, saved, until } from "./helpers";
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -46,12 +46,6 @@ async function openEditor(url: string, deck = "demo") {
   cleanups.push(() => provider.destroy());
   await new Promise<void>((resolve) => provider.on("synced", () => resolve()));
   return { doc, provider };
-}
-
-async function until(check: () => boolean) {
-  for (let i = 0; i < 1000 && !check(); i++)
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  expect(check()).toBe(true);
 }
 
 function tempDir() {

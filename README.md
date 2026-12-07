@@ -41,7 +41,8 @@ $env:REDLINE_PASSCODE = "pick something long"; $env:PUBLIC_URL = "https://redlin
 - `PUBLIC_URL` is the address people open. **Connect Claude** gives out
   commands that point there, and the server only answers to that name and
   localhost.
-- Use https, so the passcode isn't sent in the clear. On your own computer,
+- Use https, so the passcode isn't sent in the clear, and so apps like the
+  Claude app and ChatGPT can sign in (see below). On your own computer,
   `cloudflared tunnel --url http://localhost:4321` gives you an https address
   for as long as it runs. On a hosting service, keep `data/` on a disk that
   survives restarts, or set `REDLINE_DATA` to one.
@@ -114,8 +115,9 @@ each, so the file alone can't sign an agent in. **Connect Claude** also lists
 every agent with a token, and **Revoke** stops one right away.
 
 Claude gets tools to read the deck (all of it or one slide) and source
-tables, render a slide, lint, and propose edits. None of them change the deck: proposals wait in the
-editor's Suggestions panel until a person accepts or rejects them. If someone
+tables, render a slide, lint, and propose edits. None of them change the
+deck: proposals wait in the editor's Suggestions panel until a person accepts
+or rejects them. If someone
 changed a box after Claude read it, Claude's edit to that box is held as stale.
 
 **Reject** can carry a short reason ("too wordy", "keep the brand blue"):
@@ -137,6 +139,20 @@ discards them all, and one Undo takes the whole set back. If any edit is stale,
 the whole set is held and the card says which edit. A slide the set adds can be
 named with a `ref`, so later edits in the set can put boxes on it.
 
+## Connect the Claude app or ChatGPT
+
+When Redline runs at an https address (see Host it for a group), apps that
+take MCP servers as custom connectors can sign in through the browser instead
+of using a token. **Connect Claude** shows the address to add, ending in
+`/mcp`. The app then opens a Redline page: sign in with the passcode if
+asked, check the app's name and where it sends you back to, pick the name its
+suggestions show under, and click **Allow**. That makes an ordinary agent
+token, listed in **Connect Claude**, which **Revoke** stops.
+
+The apps reach Redline from their own servers, so `localhost` won't do; a
+`cloudflared` tunnel will. ChatGPT only lets some plans add connectors whose
+tools can change things, so check yours.
+
 ## Ask Claude from the editor
 
 Type a request in the **Ask Claude** panel, such as "make this slide
@@ -150,8 +166,9 @@ the Ask Claude panel and say which request they're for in Suggestions. The
 request itself never changes the deck; a person still accepts or rejects
 each suggestion, and can close a request no one picked up.
 
-Claude Code can't be woken by the server, so **Connect Claude** also shows a
-prompt to paste into Claude Code that has it loop on `wait_for_request`.
+Claude can't be woken by the server, so **Connect Claude** also shows a
+prompt that has it loop on `wait_for_request`. Claude Code keeps looping until
+you stop it; in the Claude app or ChatGPT it answers while that chat runs.
 
 ## Source tables and the linter
 
@@ -203,6 +220,9 @@ transparency, pictures, backgrounds and speaker notes.
   connection that sends more than 16 MB at once. Past those, it says no
   instead of filling the disk or running out of memory.
 - **Agent tokens work on every deck** on the server, not just one.
+- **App sign-ins don't expire.** An app that signed in keeps its token until
+  someone revokes it, and a sign-in that's half done when the server restarts
+  has to be started again from the app.
 - **Stale checks see what the accepting person sees.** If someone else's edit
   to a box is still on its way over the network at the moment a suggestion is
   accepted, Yjs keeps one of the two, just as when two people type into the

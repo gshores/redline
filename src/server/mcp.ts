@@ -8,7 +8,7 @@ import { lintDeck } from "../shared/lint";
 import {
   addProposal,
   type Agent,
-  type ChangeSet,
+  type ProposedChange,
   changeSetProblem,
   listProposals,
   proposalChain,
@@ -131,6 +131,85 @@ const requestIdField = z
     "The id of the request from the editor this edit answers, from wait_for_request or list_requests, so the person sees it under their request.",
   );
 
+// Which box an update or delete is for, and the version the agent read.
+const boxRef = {
+  boxId: z.string(),
+  baseVersion: z.string().describe("The box's version from read_deck."),
+};
+
+const boxType = z.enum(["text", ...SHAPES, ...LINES]);
+
+const slidePosition = (counting: string) =>
+  z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      `Slide number the new slide gets${counting}. Defaults to the end.`,
+    );
+
+// One edit as agents write it, alone or in a change set.
+const editField = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("update_box"),
+    ...boxRef,
+    changes: z.object(boxFields),
+  }),
+  z.object({
+    kind: z.literal("add_box"),
+    slideId: z
+      .string()
+      .describe(
+        "A slide id from read_deck, or the ref of a slide an earlier edit in this set adds.",
+      ),
+    box: z.object({ type: boxType, ...boxFields }),
+  }),
+  z.object({ kind: z.literal("delete_box"), ...boxRef }),
+  z.object({
+    kind: z.literal("add_slide"),
+    position: slidePosition(", counting slides earlier edits in this set add"),
+    ref: z
+      .string()
+      .min(1)
+      .max(40)
+      .optional()
+      .describe(
+        'A name for the new slide, like "new-agenda", so later edits in this set can add boxes to it.',
+      ),
+  }),
+]);
+type Edit = z.infer<typeof editField>;
+
+// The op a proposal holds for an edit, or why there can't be one.
+function editToOp(edit: Edit): ProposalOp | string {
+  switch (edit.kind) {
+    case "update_box":
+      if (Object.values(edit.changes).every((v) => v === undefined))
+        return "`changes` is empty.";
+      return {
+        kind: "updateElement",
+        elementId: edit.boxId,
+        baseVersion: edit.baseVersion,
+        changes: edit.changes,
+      };
+    case "add_box":
+      return { kind: "addElement", slideId: edit.slideId, element: edit.box };
+    case "delete_box":
+      return {
+        kind: "deleteElement",
+        elementId: edit.boxId,
+        baseVersion: edit.baseVersion,
+      };
+    case "add_slide":
+      return {
+        kind: "addSlide",
+        ...(edit.position === undefined ? {} : { index: edit.position - 1 }),
+        ...(edit.ref === undefined ? {} : { ref: edit.ref }),
+      };
+  }
+}
+
 // How often wait_for_request looks for a new request.
 const WAIT_POLL_MS = 500;
 
@@ -165,13 +244,13 @@ function error(message: string) {
   return { content: [{ type: "text" as const, text: message }], isError: true };
 }
 
-export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
+function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
   const server = new McpServer({ name: "redline", version: "0.1.0" });
 
   const propose = (
     deck: string,
     text: string,
-    op: ProposalOp | ChangeSet,
+    op: ProposedChange,
     revises: string | undefined,
     requestId: string | undefined,
   ) =>
@@ -215,6 +294,19 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
         note: "Waiting for a person to accept or reject it. If they reject it with a note, list_proposals with needsRevision shows it.",
       });
     });
+
+  const proposeEdit = (
+    deck: string,
+    summary: string,
+    edit: Edit,
+    revises: string | undefined,
+    requestId: string | undefined,
+  ) => {
+    const op = editToOp(edit);
+    return typeof op === "string"
+      ? error(op)
+      : propose(deck, summary, op, revises, requestId);
+  };
 
   server.registerTool(
     "read_deck",
@@ -355,24 +447,20 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
       inputSchema: {
         deck: deckId,
         summary: summaryField,
-        boxId: z.string(),
-        baseVersion: z.string().describe("The box's version from read_deck."),
+        ...boxRef,
         changes: z.object(boxFields),
         revises: revisesField,
         requestId: requestIdField,
       },
     },
-    ({ deck, summary, boxId, baseVersion, changes, revises, requestId }) => {
-      if (Object.values(changes).every((v) => v === undefined))
-        return error("`changes` is empty.");
-      return propose(
+    ({ deck, summary, revises, requestId, ...edit }) =>
+      proposeEdit(
         deck,
         summary,
-        { kind: "updateElement", elementId: boxId, baseVersion, changes },
+        { kind: "update_box", ...edit },
         revises,
         requestId,
-      );
-    },
+      ),
   );
 
   server.registerTool(
@@ -384,17 +472,17 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
         deck: deckId,
         summary: summaryField,
         slideId: z.string(),
-        type: z.enum(["text", ...SHAPES, ...LINES]),
+        type: boxType,
         ...boxFields,
         revises: revisesField,
         requestId: requestIdField,
       },
     },
-    ({ deck, summary, slideId, revises, requestId, ...element }) =>
-      propose(
+    ({ deck, summary, slideId, revises, requestId, ...box }) =>
+      proposeEdit(
         deck,
         summary,
-        { kind: "addElement", slideId, element },
+        { kind: "add_box", slideId, box },
         revises,
         requestId,
       ),
@@ -408,17 +496,16 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
       inputSchema: {
         deck: deckId,
         summary: summaryField,
-        boxId: z.string(),
-        baseVersion: z.string().describe("The box's version from read_deck."),
+        ...boxRef,
         revises: revisesField,
         requestId: requestIdField,
       },
     },
-    ({ deck, summary, boxId, baseVersion, revises, requestId }) =>
-      propose(
+    ({ deck, summary, revises, requestId, ...edit }) =>
+      proposeEdit(
         deck,
         summary,
-        { kind: "deleteElement", elementId: boxId, baseVersion },
+        { kind: "delete_box", ...edit },
         revises,
         requestId,
       ),
@@ -432,24 +519,16 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
       inputSchema: {
         deck: deckId,
         summary: summaryField,
-        position: z
-          .number()
-          .int()
-          .positive()
-          .optional()
-          .describe("Slide number the new slide gets. Defaults to the end."),
+        position: slidePosition(""),
         revises: revisesField,
         requestId: requestIdField,
       },
     },
     ({ deck, summary, position, revises, requestId }) =>
-      propose(
+      proposeEdit(
         deck,
         summary,
-        {
-          kind: "addSlide",
-          index: position === undefined ? undefined : position - 1,
-        },
+        { kind: "add_slide", position },
         revises,
         requestId,
       ),
@@ -553,56 +632,7 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
         deck: deckId,
         summary: summaryField,
         edits: z
-          .array(
-            z.discriminatedUnion("kind", [
-              z.object({
-                kind: z.literal("update_box"),
-                boxId: z.string(),
-                baseVersion: z
-                  .string()
-                  .describe("The box's version from read_deck."),
-                changes: z.object(boxFields),
-              }),
-              z.object({
-                kind: z.literal("add_box"),
-                slideId: z
-                  .string()
-                  .describe(
-                    "A slide id from read_deck, or the ref of a slide an earlier edit in this set adds.",
-                  ),
-                box: z.object({
-                  type: z.enum(["text", ...SHAPES, ...LINES]),
-                  ...boxFields,
-                }),
-              }),
-              z.object({
-                kind: z.literal("delete_box"),
-                boxId: z.string(),
-                baseVersion: z
-                  .string()
-                  .describe("The box's version from read_deck."),
-              }),
-              z.object({
-                kind: z.literal("add_slide"),
-                position: z
-                  .number()
-                  .int()
-                  .positive()
-                  .optional()
-                  .describe(
-                    "Slide number the new slide gets, counting slides earlier edits in this set add. Defaults to the end.",
-                  ),
-                ref: z
-                  .string()
-                  .min(1)
-                  .max(40)
-                  .optional()
-                  .describe(
-                    'A name for the new slide, like "new-agenda", so later edits in this set can add boxes to it.',
-                  ),
-              }),
-            ]),
-          )
+          .array(editField)
           .min(1)
           .max(100)
           .describe("The edits, applied in this order."),
@@ -613,36 +643,9 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     ({ deck, summary, edits, revises, requestId }) => {
       const ops: ProposalOp[] = [];
       for (const [i, edit] of edits.entries()) {
-        if (edit.kind === "update_box") {
-          if (Object.values(edit.changes).every((v) => v === undefined))
-            return error(`Edit ${i + 1}: \`changes\` is empty.`);
-          ops.push({
-            kind: "updateElement",
-            elementId: edit.boxId,
-            baseVersion: edit.baseVersion,
-            changes: edit.changes,
-          });
-        } else if (edit.kind === "add_box") {
-          ops.push({
-            kind: "addElement",
-            slideId: edit.slideId,
-            element: edit.box,
-          });
-        } else if (edit.kind === "delete_box") {
-          ops.push({
-            kind: "deleteElement",
-            elementId: edit.boxId,
-            baseVersion: edit.baseVersion,
-          });
-        } else {
-          ops.push({
-            kind: "addSlide",
-            ...(edit.position === undefined
-              ? {}
-              : { index: edit.position - 1 }),
-            ...(edit.ref === undefined ? {} : { ref: edit.ref }),
-          });
-        }
+        const op = editToOp(edit);
+        if (typeof op === "string") return error(`Edit ${i + 1}: ${op}`);
+        ops.push(op);
       }
       return propose(
         deck,
@@ -659,14 +662,19 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
 
 // Stateless MCP over HTTP: each request gets its own server, signed in by the
 // bearer token in its Authorization header.
+// signInInfo, when given, is the OAuth metadata address apps follow to sign
+// in when they have no token yet.
 export function mcpRouter(
   getTokens: () => AgentToken[],
   decks: DeckSource,
+  signInInfo?: string,
 ): express.Router {
   const router = express.Router();
   router.post("/mcp", express.json({ limit: "1mb" }), async (req, res) => {
     const agent = findAgent(getTokens(), req.headers.authorization);
     if (!agent) {
+      if (signInInfo)
+        res.set("WWW-Authenticate", `Bearer resource_metadata="${signInInfo}"`);
       res.status(401).json({
         jsonrpc: "2.0",
         error: { code: -32001, message: "Missing or unknown Redline token." },

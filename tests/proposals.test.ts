@@ -208,8 +208,8 @@ describe("proposals", () => {
     const { doc, slideId } = deckWithTitle();
     const p = addProposal(doc, claude, "Add", { kind: "addSlide", index });
     expect(acceptProposal(doc, p.id, "Jordan").ok).toBe(true);
-    const created = listProposals(doc)[0].createdId;
     const ids = readDeck(doc).slides.map((s) => s.id);
+    const created = ids.find((id) => id !== slideId);
     expect(ids).toEqual(
       where === "last" ? [slideId, created] : [created, slideId],
     );

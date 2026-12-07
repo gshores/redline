@@ -84,7 +84,6 @@ describe("change sets", () => {
     expect(listProposals(doc)[0]).toMatchObject({
       status: "accepted",
       decidedBy: "Jordan",
-      createdId: agenda.id,
     });
     expect(listVersions(doc)).toHaveLength(1);
   });

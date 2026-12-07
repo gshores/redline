@@ -143,7 +143,7 @@ export function isLine(type: ElementType): type is LineType {
   return (LINES as readonly string[]).includes(type);
 }
 
-export function isShape(type: ElementType): type is ShapeType {
+function isShape(type: ElementType): type is ShapeType {
   return (SHAPES as readonly string[]).includes(type);
 }
 

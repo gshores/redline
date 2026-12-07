@@ -217,6 +217,8 @@ input.me {
   top: 38px;
   z-index: 10;
   width: 420px;
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
   padding: 14px;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -837,38 +839,6 @@ button.slide-menu-button {
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 8px;
-}
-
-.choice {
-  display: inline-flex;
-}
-
-.choice button {
-  height: 28px;
-  padding: 0 9px;
-  font-size: 12px;
-  border-radius: 0;
-  margin-left: -1px;
-}
-
-.choice button:first-child {
-  margin-left: 0;
-  border-radius: var(--radius) 0 0 var(--radius);
-}
-
-.choice button:last-child {
-  border-radius: 0 var(--radius) var(--radius) 0;
-}
-
-.choice button:only-child {
-  border-radius: var(--radius);
-}
-
-.choice button.on {
-  position: relative;
-  background: #eff6ff;
-  border-color: var(--blue);
-  color: #1d4ed8;
 }
 
 .swatches {

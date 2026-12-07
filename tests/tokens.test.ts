@@ -86,15 +86,16 @@ describe("agent tokens", () => {
     expect(findAgent(readTokens(file), `Bearer ${b.token}`)?.name).toBe("B");
   });
 
-  it("finds the agent only for an exact bearer token", () => {
+  it("finds the agent only for its exact token", () => {
     const tokens = saved(CLAUDE, SAM);
     const claude = { name: CLAUDE.name, color: CLAUDE.color };
     expect(findAgent(tokens, `Bearer ${CLAUDE.token}`)).toEqual(claude);
     expect(findAgent(tokens, `Bearer ${SAM.token}`)?.name).toBe(SAM.name);
     // Header values can carry trailing whitespace; the token itself can't.
     expect(findAgent(tokens, `Bearer ${CLAUDE.token}  `)).toEqual(claude);
+    // The scheme's case doesn't matter in HTTP; some apps send "bearer".
+    expect(findAgent(tokens, `bearer ${CLAUDE.token}`)).toEqual(claude);
 
-    expect(findAgent(tokens, `bearer ${CLAUDE.token}`)).toBeNull();
     expect(findAgent(tokens, `Bearer ${CLAUDE.token.slice(0, -1)}`)).toBeNull();
     expect(findAgent(tokens, CLAUDE.token)).toBeNull();
     // The hash is no good as a token.

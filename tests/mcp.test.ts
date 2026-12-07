@@ -61,7 +61,7 @@ describe("MCP server on its own", () => {
     for (const authorization of [
       undefined,
       "Bearer rl_wrong",
-      `bearer ${CLAUDE.token}`,
+      `Basic ${CLAUDE.token}`,
       `Bearer ${CLAUDE.token}x`,
     ]) {
       const res = await post(authorization);
@@ -71,6 +71,8 @@ describe("MCP server on its own", () => {
 
     const ok = await post(`Bearer ${CLAUDE.token}`);
     expect(ok.status).toBe(200);
+    // The scheme's case doesn't matter in HTTP.
+    expect((await post(`bearer ${CLAUDE.token}`)).status).toBe(200);
     expect(await ok.text()).toContain('"redline"');
     expect((await fetch(mcp.url)).status).toBe(405);
   });

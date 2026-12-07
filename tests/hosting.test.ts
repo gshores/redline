@@ -18,7 +18,8 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-// The gate in front of a stand-in app and the real sync server, as in index.ts.
+// The gate in front of a stand-in app and the real sync server, as createApp
+// puts them together.
 async function startGated(passcode = "open sesame", secure = false) {
   const dir = mkdtempSync(join(tmpdir(), "redline-hosting-"));
   const gate = passcodeGate(passcode, secure);

@@ -42,7 +42,10 @@ export interface ChangeSet {
   ops: ProposalOp[];
 }
 
-export function opsOf(op: ProposalOp | ChangeSet): ProposalOp[] {
+// What a proposal holds: one edit, or a set accepted together.
+export type ProposedChange = ProposalOp | ChangeSet;
+
+export function opsOf(op: ProposedChange): ProposalOp[] {
   return op.kind === "changeSet" ? op.ops : [op];
 }
 
@@ -54,13 +57,10 @@ export interface Proposal {
   id: string;
   agent: Agent;
   summary: string;
-  op: ProposalOp | ChangeSet;
+  op: ProposedChange;
   status: ProposalStatus;
   createdAt: number;
   decidedBy?: string;
-  // Set when the proposal adds something, so the UI can point at it. For a
-  // change set, the first thing it adds.
-  createdId?: string;
   // Why it was rejected, written by decidedBy, for the agent to act on.
   note?: string;
   // The id of the earlier proposal this one is a revised version of.
@@ -85,7 +85,7 @@ export function addProposal(
   doc: Y.Doc,
   agent: Agent,
   summary: string,
-  op: ProposalOp | ChangeSet,
+  op: ProposedChange,
   requestId?: string,
 ): Proposal {
   const proposal = newProposal(agent, summary, op, requestId);
@@ -96,7 +96,7 @@ export function addProposal(
 function newProposal(
   agent: Agent,
   summary: string,
-  op: ProposalOp | ChangeSet,
+  op: ProposedChange,
   requestId: string | undefined,
 ): Proposal {
   return {
@@ -122,7 +122,7 @@ export function reviseProposal(
   agent: Agent,
   revises: string,
   summary: string,
-  op: ProposalOp | ChangeSet,
+  op: ProposedChange,
   requestId?: string,
 ): RevisionResult {
   let result: RevisionResult = { ok: false, reason: "No such proposal." };
@@ -191,10 +191,7 @@ export function latestVersions(proposals: Proposal[]): Proposal[] {
 // Why a proposal can't be applied as-is, or null if it can. Every edit in a
 // change set is checked against the deck as the agent read it, before any of
 // them is applied.
-export function staleReason(
-  doc: Y.Doc,
-  op: ProposalOp | ChangeSet,
-): string | null {
+export function staleReason(doc: Y.Doc, op: ProposedChange): string | null {
   const ops = opsOf(op);
   const refs = new Set<string>();
   for (const [i, one] of ops.entries()) {
@@ -253,6 +250,24 @@ export function changeSetProblem(doc: Y.Doc, ops: ProposalOp[]): string | null {
 
 export type DecisionResult = { ok: true } | { ok: false; reason: string };
 
+// A person's decision on a pending proposal, as one transaction.
+function decide(
+  doc: Y.Doc,
+  proposalId: string,
+  apply: (proposal: Proposal) => DecisionResult,
+): DecisionResult {
+  let result: DecisionResult = { ok: false, reason: "No such proposal." };
+  doc.transact(() => {
+    const proposal = proposalsMap(doc).get(proposalId);
+    if (!proposal) return;
+    result =
+      proposal.status === "pending"
+        ? apply(proposal)
+        : { ok: false, reason: `Already ${proposal.status}.` };
+  });
+  return result;
+}
+
 // Applies a pending proposal to the deck. A stale proposal is held unless the
 // person explicitly chooses to apply it anyway, so nothing is overwritten
 // silently.
@@ -262,19 +277,10 @@ export function acceptProposal(
   decidedBy: string,
   options: { overrideStale?: boolean } = {},
 ): DecisionResult {
-  let result: DecisionResult = { ok: false, reason: "No such proposal." };
-  doc.transact(() => {
-    const proposal = proposalsMap(doc).get(proposalId);
-    if (!proposal) return;
-    if (proposal.status !== "pending") {
-      result = { ok: false, reason: `Already ${proposal.status}.` };
-      return;
-    }
+  return decide(doc, proposalId, (proposal) => {
     const stale = staleReason(doc, proposal.op);
-    if (stale && !(options.overrideStale && canOverride(doc, proposal.op))) {
-      result = { ok: false, reason: stale };
-      return;
-    }
+    if (stale && !(options.overrideStale && canOverride(doc, proposal.op)))
+      return { ok: false, reason: stale };
     // So an accepted suggestion can be undone from the version history.
     saveVersion(
       doc,
@@ -282,7 +288,7 @@ export function acceptProposal(
       decidedBy,
       { auto: true },
     );
-    const createdId = applyOps(
+    applyOps(
       doc,
       opsOf(proposal.op),
       changeBy(doc, decidedBy, {
@@ -294,15 +300,13 @@ export function acceptProposal(
       ...proposal,
       status: "accepted",
       decidedBy,
-      ...(createdId ? { createdId } : {}),
     });
-    result = { ok: true };
+    return { ok: true };
   });
-  return result;
 }
 
 // Overriding only makes sense when every target still exists.
-export function canOverride(doc: Y.Doc, op: ProposalOp | ChangeSet): boolean {
+export function canOverride(doc: Y.Doc, op: ProposedChange): boolean {
   const refs = new Set<string>();
   return opsOf(op).every((one) => {
     if (one.kind === "addSlide" && one.ref) refs.add(one.ref);
@@ -315,14 +319,8 @@ export function canOverride(doc: Y.Doc, op: ProposalOp | ChangeSet): boolean {
 }
 
 // Applies edits in order, swapping each slide ref for the id the slide got.
-// Returns the id of the first thing added, if any.
-function applyOps(
-  doc: Y.Doc,
-  ops: ProposalOp[],
-  change: Change,
-): string | null {
+function applyOps(doc: Y.Doc, ops: ProposalOp[], change: Change) {
   const refs = new Map<string, string>();
-  let first: string | null = null;
   for (const op of ops) {
     const id = applyOp(
       doc,
@@ -332,9 +330,7 @@ function applyOps(
       change,
     );
     if (op.kind === "addSlide" && op.ref && id) refs.set(op.ref, id);
-    first ??= id;
   }
-  return first;
 }
 
 function applyOp(doc: Y.Doc, op: ProposalOp, change: Change): string | null {
@@ -361,21 +357,13 @@ export function rejectProposal(
   decidedBy: string,
   note = "",
 ): DecisionResult {
-  let result: DecisionResult = { ok: false, reason: "No such proposal." };
-  doc.transact(() => {
-    const proposal = proposalsMap(doc).get(proposalId);
-    if (!proposal) return;
-    if (proposal.status !== "pending") {
-      result = { ok: false, reason: `Already ${proposal.status}.` };
-      return;
-    }
+  return decide(doc, proposalId, (proposal) => {
     proposalsMap(doc).set(proposalId, {
       ...proposal,
       status: "rejected",
       decidedBy,
       ...(note.trim() ? { note: note.trim() } : {}),
     });
-    result = { ok: true };
+    return { ok: true };
   });
-  return result;
 }

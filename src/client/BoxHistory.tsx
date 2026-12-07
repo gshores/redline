@@ -39,7 +39,7 @@ function labels(keys: string[]): string {
   return names.charAt(0).toUpperCase() + names.slice(1);
 }
 
-export function ago(at: number, now = Date.now()): string {
+function ago(at: number, now = Date.now()): string {
   const minutes = Math.floor((now - at) / 60_000);
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes} min ago`;

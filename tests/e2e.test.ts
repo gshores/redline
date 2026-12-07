@@ -1,0 +1,711 @@
+import {
+  HocuspocusProvider,
+  HocuspocusProviderWebsocket,
+} from "@hocuspocus/provider";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type {
+  OAuthClientInformationMixed,
+  OAuthTokens,
+} from "@modelcontextprotocol/sdk/shared/auth.js";
+import JSZip from "jszip";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { request } from "node:http";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { WebSocket } from "ws";
+import * as Y from "yjs";
+import { appsCanSignIn, createApp } from "../src/server/app";
+import { readTokens } from "../src/server/tokens";
+import { readDeck } from "../src/shared/deck";
+import { acceptProposal, listProposals } from "../src/shared/proposals";
+import { askAgent, listRequests } from "../src/shared/requests";
+import { callJson, until } from "./helpers";
+
+// The whole server as `npm start` runs it, minus the built editor: a person
+// signs in with the passcode and edits over live sync, and an app connects
+// by signing in through the browser, the way the Claude app and ChatGPT do.
+
+const PASSCODE = "open sesame";
+const APP_RETURN = "https://app.example/callback";
+
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+async function freePort() {
+  const probe = createServer().listen(0, "127.0.0.1");
+  await new Promise((resolve) => probe.once("listening", resolve));
+  const { port } = probe.address() as { port: number };
+  await new Promise((resolve) => probe.close(resolve));
+  return port;
+}
+
+async function startRedline(origin?: string) {
+  const dataDir = mkdtempSync(join(tmpdir(), "redline-e2e-"));
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const app = createApp({
+    dataDir,
+    origin: origin ?? base,
+    passcode: PASSCODE,
+  });
+  app.httpServer.listen(port, "127.0.0.1");
+  await new Promise((resolve) => app.httpServer.once("listening", resolve));
+  cleanups.push(async () => {
+    app.sync.hocuspocus.closeConnections();
+    app.httpServer.closeAllConnections();
+    await new Promise((resolve) => app.httpServer.close(resolve));
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+  return { ...app, base };
+}
+
+// A person's browser: it keeps the passcode cookie.
+async function signIn(base: string) {
+  const res = await fetch(`${base}/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ passcode: PASSCODE, next: "/" }),
+    redirect: "manual",
+  });
+  expect(res.status).toBe(303);
+  const cookie = res.headers.get("set-cookie")!.split(";")[0];
+  const browser = (path: string, init: RequestInit = {}) =>
+    fetch(`${base}${path}`, {
+      redirect: "manual",
+      ...init,
+      headers: { cookie, accept: "text/html", ...init.headers },
+    });
+  return { browser, cookie };
+}
+type Browser = Awaited<ReturnType<typeof signIn>>["browser"];
+
+async function openDeck(base: string, cookie: string, deck = "trip") {
+  const doc = new Y.Doc();
+  // Node's own WebSocket can't send a cookie, so use ws with the header.
+  class SignedInSocket extends WebSocket {
+    constructor(url: string, protocols?: string | string[]) {
+      super(url, protocols, { headers: { cookie } });
+    }
+  }
+  const websocketProvider = new HocuspocusProviderWebsocket({
+    url: `${base.replace("http", "ws")}/collab`,
+    WebSocketPolyfill: SignedInSocket,
+  });
+  const provider = new HocuspocusProvider({
+    websocketProvider,
+    name: deck,
+    document: doc,
+  });
+  // A provider handed its own socket waits to be attached to it.
+  provider.attach();
+  cleanups.push(() => {
+    provider.destroy();
+    websocketProvider.destroy();
+  });
+  await new Promise<void>((resolve) => provider.on("synced", () => resolve()));
+  return doc;
+}
+
+// The person's side of signing an app in: open the page the app sent them
+// to, then answer it.
+async function answer(
+  browser: Browser,
+  authorizeUrl: URL,
+  allow: boolean,
+  name?: string,
+) {
+  const page = await browser(authorizeUrl.pathname + authorizeUrl.search);
+  expect(page.status).toBe(200);
+  const html = await page.text();
+  const request = html.match(/name="request" value="([^"]+)"/)![1];
+  const res = await browser("/oauth/allow", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      request,
+      allow: allow ? "yes" : "no",
+      ...(name ? { name } : {}),
+    }),
+  });
+  expect(res.status).toBe(302);
+  return { html, back: new URL(res.headers.get("location")!) };
+}
+
+// What an app like Claude keeps while it signs in, as the MCP SDK uses it.
+function appSignIn() {
+  let client: OAuthClientInformationMixed | undefined;
+  let tokens: OAuthTokens | undefined;
+  let verifier = "";
+  let sentTo: URL | undefined;
+  const provider: OAuthClientProvider = {
+    redirectUrl: APP_RETURN,
+    clientMetadata: {
+      client_name: "Claude",
+      redirect_uris: [APP_RETURN],
+      grant_types: ["authorization_code"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    },
+    clientInformation: () => client,
+    saveClientInformation: (info) => void (client = info),
+    tokens: () => tokens,
+    saveTokens: (saved) => void (tokens = saved),
+    redirectToAuthorization: (url) => void (sentTo = url),
+    saveCodeVerifier: (v) => void (verifier = v),
+    codeVerifier: () => verifier,
+  };
+  return { provider, sentTo: () => sentTo, tokens: () => tokens };
+}
+
+async function connectApp(
+  base: string,
+  browser: Browser,
+  name: string,
+  signing = appSignIn(),
+) {
+  const url = new URL(`${base}/mcp`);
+  const client = new Client({ name: "app", version: "1.0.0" });
+  const first = new StreamableHTTPClientTransport(url, {
+    authProvider: signing.provider,
+  });
+  await expect(client.connect(first)).rejects.toThrow(/Unauthorized/);
+  const { html, back } = await answer(browser, signing.sentTo()!, true, name);
+  expect(html).toContain("Connect Claude to Redline?");
+  expect(html).toContain("app.example");
+  expect(html).toContain("Redline doesn't know this address.");
+  await first.finishAuth(back.searchParams.get("code")!);
+  await client.connect(
+    new StreamableHTTPClientTransport(url, { authProvider: signing.provider }),
+  );
+  cleanups.push(() => client.close());
+  return { client, token: signing.tokens()!.access_token };
+}
+
+interface ReadDeck {
+  slideCount: number;
+  slides: {
+    id: string;
+    boxes: { id: string; text?: string; version: string }[];
+  }[];
+}
+
+describe("a group making a deck together", () => {
+  it("asks an app that signed in, previews its change set, accepts it and exports it", async () => {
+    const { base, tokensFile } = await startRedline();
+    const { browser, cookie } = await signIn(base);
+
+    // Two people in the same deck.
+    const gabe = await openDeck(base, cookie);
+    const sam = await openDeck(base, (await signIn(base)).cookie);
+    const slidesBefore = readDeck(gabe).slides.length;
+
+    // Sam's Claude app signs in through Sam's browser.
+    const { client } = await connectApp(base, browser, "Sam's Claude");
+    expect(readTokens(tokensFile).map((t) => t.name)).toContain("Sam's Claude");
+
+    // Gabe asks from the editor; Sam's Claude picks it up.
+    const asked = askAgent(
+      gabe,
+      "Punch up the title and add a summary",
+      {},
+      "Gabe",
+    );
+    const waited = await callJson<{ request: { id: string; text: string } }>(
+      client,
+      "wait_for_request",
+      { deck: "trip", seconds: 5 },
+    );
+    expect(waited.request.id).toBe(asked.id);
+    await callJson(client, "claim_request", {
+      deck: "trip",
+      requestId: asked.id,
+    });
+    await until(() => listRequests(sam)[0]?.claimedBy?.name === "Sam's Claude");
+
+    // It answers with one change set across two slides.
+    const deck = await callJson<ReadDeck>(client, "read_deck", {
+      deck: "trip",
+    });
+    const title = deck.slides[0].boxes[0];
+    const proposed = await callJson<{ proposalId: string }>(
+      client,
+      "propose_change_set",
+      {
+        deck: "trip",
+        summary: "Sharper title and a summary slide",
+        requestId: asked.id,
+        edits: [
+          {
+            kind: "update_box",
+            boxId: title.id,
+            baseVersion: title.version,
+            changes: { text: "Ship it together" },
+          },
+          { kind: "add_slide", ref: "summary" },
+          {
+            kind: "add_box",
+            slideId: "summary",
+            box: {
+              type: "text",
+              text: "Everything we agreed",
+              x: 80,
+              y: 80,
+              w: 600,
+              h: 80,
+            },
+          },
+        ],
+      },
+    );
+    await callJson(client, "finish_request", {
+      deck: "trip",
+      requestId: asked.id,
+      note: "Two edits, one set.",
+    });
+
+    // Both people see it, and nothing changed yet.
+    await until(() => listProposals(sam).length === 1);
+    expect(readDeck(sam).slides.length).toBe(slidesBefore);
+    const proposal = listProposals(sam)[0];
+    expect(proposal.agent.name).toBe("Sam's Claude");
+    expect(proposal.requestId).toBe(asked.id);
+    await until(() => listRequests(gabe)[0]?.status === "done");
+    expect(listRequests(gabe)[0].note).toBe("Two edits, one set.");
+
+    // Sam accepts it, and Gabe sees all of it land at once.
+    expect(acceptProposal(sam, proposed.proposalId, "Sam")).toEqual({
+      ok: true,
+    });
+    await until(() => readDeck(gabe).slides.length === slidesBefore + 1);
+    expect(readDeck(gabe).slides[0].elements[0].text).toBe("Ship it together");
+    expect(readDeck(gabe).slides.at(-1)!.elements[0].text).toBe(
+      "Everything we agreed",
+    );
+
+    // The export has it too.
+    const exported = await browser("/api/decks/trip/export.pptx");
+    expect(exported.status).toBe(200);
+    const zip = await JSZip.loadAsync(await exported.arrayBuffer());
+    const slideFiles = Object.keys(zip.files).filter((f) =>
+      /^ppt\/slides\/slide\d+\.xml$/.test(f),
+    );
+    expect(slideFiles.length).toBe(slidesBefore + 1);
+    expect(await zip.file("ppt/slides/slide1.xml")!.async("string")).toContain(
+      "Ship it together",
+    );
+  });
+
+  it("stops an app the moment someone revokes it in Connect Claude", async () => {
+    const { base } = await startRedline();
+    const { browser, cookie } = await signIn(base);
+    await openDeck(base, cookie);
+    const { client } = await connectApp(base, browser, "Sam's Claude");
+    await callJson(client, "read_deck", { deck: "trip" });
+
+    const listed = (await (await browser("/api/tokens")).json()) as {
+      id: string;
+      name: string;
+    }[];
+    const sams = listed.find((a) => a.name === "Sam's Claude")!;
+    expect(
+      (await browser(`/api/tokens/${sams.id}`, { method: "DELETE" })).ok,
+    ).toBe(true);
+
+    await expect(
+      client.callTool({ name: "read_deck", arguments: { deck: "trip" } }),
+    ).rejects.toThrow();
+  });
+});
+
+// Sends the path exactly as written; fetch would tidy away `%2e%2e`.
+function rawGet(base: string, path: string) {
+  return new Promise<number>((resolve, reject) => {
+    const { hostname, port } = new URL(base);
+    request({ hostname, port, path }, (res) => {
+      res.resume();
+      resolve(res.statusCode!);
+    })
+      .on("error", reject)
+      .end();
+  });
+}
+
+describe("the passcode", () => {
+  it("can't be skipped through the paths apps use", async () => {
+    const redline = await startRedline();
+    // Stands in for the editor's files, which index.ts serves after these.
+    redline.app.use((_req, res) => res.send("editor files"));
+    for (const path of [
+      "/.well-known/%2e%2e/package.json",
+      "/.well-known/../package.json",
+      "/.well-known/x/%2e%2e/%2e%2e/package.json",
+      "/.well-known/anything",
+      "/mcp/../package.json",
+      "/MCP",
+      "/token/",
+    ])
+      expect([path, await rawGet(redline.base, path)]).toEqual([path, 401]);
+  });
+});
+
+describe("apps signing in", () => {
+  // The raw OAuth steps, for checking what the SDK client never does wrong.
+  // `from` stands in for where the app registers from; the server trusts
+  // the address a proxy on this machine passes on.
+  async function register(
+    base: string,
+    clientName = "Claude",
+    returnTo = APP_RETURN,
+    from = "203.0.113.1",
+  ) {
+    const res = await fetch(`${base}/register`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Forwarded-For": from,
+      },
+      body: JSON.stringify({
+        client_name: clientName,
+        redirect_uris: [returnTo],
+        token_endpoint_auth_method: "none",
+      }),
+    });
+    expect(res.status).toBe(201);
+    return ((await res.json()) as { client_id: string }).client_id;
+  }
+
+  function authorizeUrl(
+    base: string,
+    clientId: string,
+    verifier: string,
+    returnTo = APP_RETURN,
+  ) {
+    const url = new URL(`${base}/authorize`);
+    url.search = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: returnTo,
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      code_challenge_method: "S256",
+      state: "xyz",
+    }).toString();
+    return url;
+  }
+
+  function trade(
+    base: string,
+    clientId: string,
+    code: string,
+    verifier: string,
+    extra: Record<string, string> = { redirect_uri: APP_RETURN },
+  ) {
+    return fetch(`${base}/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: clientId,
+        code,
+        code_verifier: verifier,
+        ...extra,
+      }),
+    });
+  }
+
+  const newVerifier = () => randomBytes(32).toString("base64url");
+
+  it("tells an app without a token where to sign in", async () => {
+    const { base } = await startRedline();
+    const res = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    expect(res.status).toBe(401);
+    const challenge = res.headers.get("www-authenticate")!;
+    const metadataUrl = challenge.match(/resource_metadata="([^"]+)"/)![1];
+
+    const resource = (await (await fetch(metadataUrl)).json()) as {
+      resource: string;
+      authorization_servers: string[];
+    };
+    // The apps check this is exactly the address the person typed.
+    expect(resource.resource).toBe(`${base}/mcp`);
+    const server = (await (
+      await fetch(
+        `${new URL(resource.authorization_servers[0]).origin}/.well-known/oauth-authorization-server`,
+      )
+    ).json()) as Record<string, unknown>;
+    expect(server.authorization_endpoint).toBe(`${base}/authorize`);
+    expect(server.registration_endpoint).toBe(`${base}/register`);
+    expect(server.code_challenge_methods_supported).toEqual(["S256"]);
+  });
+
+  it("sends a person who isn't signed in to the passcode first, then back", async () => {
+    const { base } = await startRedline();
+    const clientId = await register(base);
+    const url = authorizeUrl(base, clientId, newVerifier());
+    const res = await fetch(url, {
+      headers: { accept: "text/html" },
+      redirect: "manual",
+    });
+    expect(res.status).toBe(302);
+    const login = new URL(res.headers.get("location")!, base);
+    expect(login.pathname).toBe("/login");
+    expect(login.searchParams.get("next")).toBe(url.pathname + url.search);
+    // And the answer needs the passcode too.
+    const allow = await fetch(`${base}/oauth/allow`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ request: "anything", allow: "yes" }),
+      redirect: "manual",
+    });
+    expect(allow.status).toBe(401);
+  });
+
+  it("makes a token only when the person allows it, and only once per code", async () => {
+    const { base, tokensFile } = await startRedline();
+    const { browser } = await signIn(base);
+    const clientId = await register(base);
+    const verifier = newVerifier();
+    const { back } = await answer(
+      browser,
+      authorizeUrl(base, clientId, verifier),
+      true,
+    );
+    expect(back.origin + back.pathname).toBe(APP_RETURN);
+    expect(back.searchParams.get("state")).toBe("xyz");
+    const code = back.searchParams.get("code")!;
+    expect(readTokens(tokensFile)).toHaveLength(0);
+
+    const wrongVerifier = await trade(base, clientId, code, newVerifier());
+    expect(wrongVerifier.status).toBe(400);
+
+    const first = await trade(base, clientId, code, verifier);
+    expect(first.status).toBe(200);
+    const { access_token } = (await first.json()) as { access_token: string };
+    expect(readTokens(tokensFile).map((t) => t.name)).toEqual(["Claude"]);
+    // The token is the same kind Claude Code uses.
+    const mcp = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: {
+        // Any case, as the spec allows.
+        Authorization: `bearer ${access_token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "raw", version: "1" },
+        },
+      }),
+    });
+    expect(mcp.status).toBe(200);
+
+    const again = await trade(base, clientId, code, verifier);
+    expect(again.status).toBe(400);
+    expect(readTokens(tokensFile)).toHaveLength(1);
+  });
+
+  it("sends the app back with access_denied, and no token, when the person cancels", async () => {
+    const { base, tokensFile } = await startRedline();
+    const { browser } = await signIn(base);
+    const clientId = await register(base);
+    const { back } = await answer(
+      browser,
+      authorizeUrl(base, clientId, newVerifier()),
+      false,
+    );
+    expect(back.searchParams.get("error")).toBe("access_denied");
+    expect(back.searchParams.get("state")).toBe("xyz");
+    expect(back.searchParams.has("code")).toBe(false);
+    expect(readTokens(tokensFile)).toHaveLength(0);
+  });
+
+  it("answers each request to allow an app only once", async () => {
+    const { base } = await startRedline();
+    const { browser } = await signIn(base);
+    const clientId = await register(base);
+    const url = authorizeUrl(base, clientId, newVerifier());
+    const html = await (await browser(url.pathname + url.search)).text();
+    const request = html.match(/name="request" value="([^"]+)"/)![1];
+    const post = () =>
+      browser("/oauth/allow", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ request, allow: "yes" }),
+      });
+    expect((await post()).status).toBe(302);
+    const second = await post();
+    expect(second.status).toBe(400);
+    expect(await second.text()).toContain("That request expired.");
+  });
+
+  it("turns away a malformed sign-in link on a page instead of bouncing the person to the app", async () => {
+    const { base } = await startRedline();
+    const { browser } = await signIn(base);
+    const clientId = await register(base);
+    const good = authorizeUrl(base, clientId, newVerifier());
+    const breakIt: ((url: URL) => void)[] = [
+      (url) => url.searchParams.set("response_type", "token"),
+      (url) => url.searchParams.delete("code_challenge"),
+      (url) => url.searchParams.set("code_challenge_method", "plain"),
+      (url) =>
+        url.searchParams.set("resource", "https://elsewhere.example/mcp"),
+      (url) => url.searchParams.append("state", "second"),
+    ];
+    for (const change of breakIt) {
+      const url = new URL(good);
+      change(url);
+      const res = await browser(url.pathname + url.search);
+      expect(res.status).toBe(400);
+      expect(res.headers.get("location")).toBeNull();
+      expect(await res.text()).toContain("Redline can use");
+    }
+  });
+
+  it("doesn't warn about the return addresses of apps it knows", async () => {
+    const { base } = await startRedline();
+    const { browser } = await signIn(base);
+    const claude = "https://claude.ai/api/mcp/auth_callback";
+    const clientId = await register(base, "Claude", claude);
+    const url = authorizeUrl(base, clientId, newVerifier(), claude);
+    const html = await (await browser(url.pathname + url.search)).text();
+    expect(html).toContain("claude.ai");
+    expect(html).not.toContain("doesn't know this address");
+  });
+
+  it("only trades a code for a token for this server, with the same return address", async () => {
+    const { base, tokensFile } = await startRedline();
+    const { browser } = await signIn(base);
+    const clientId = await register(base);
+    for (const extra of [
+      { redirect_uri: APP_RETURN, resource: "https://elsewhere.example/mcp" },
+      {} as Record<string, string>,
+    ]) {
+      const verifier = newVerifier();
+      const { back } = await answer(
+        browser,
+        authorizeUrl(base, clientId, verifier),
+        true,
+      );
+      const res = await trade(
+        base,
+        clientId,
+        back.searchParams.get("code")!,
+        verifier,
+        extra,
+      );
+      expect(res.status).toBe(400);
+    }
+    expect(readTokens(tokensFile)).toHaveLength(0);
+  });
+
+  it("keeps apps people allowed when a flood of registrations comes in", async () => {
+    const { base } = await startRedline();
+    const { browser } = await signIn(base);
+    const signing = appSignIn();
+    await connectApp(base, browser, "Sam's Claude", signing);
+    // Each from its own address, past the rate limit.
+    for (let i = 0; i < 110; i++)
+      await register(base, `Spam ${i}`, APP_RETURN, `198.51.100.${i}`);
+    const clientId = (
+      signing.provider.clientInformation() as { client_id: string }
+    ).client_id;
+    const url = authorizeUrl(base, clientId, newVerifier());
+    expect((await browser(url.pathname + url.search)).status).toBe(200);
+  });
+
+  it("gives apps that register with a secret one that doesn't expire", async () => {
+    const { base } = await startRedline();
+    const res = await fetch(`${base}/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_name: "Claude",
+        redirect_uris: [APP_RETURN],
+        token_endpoint_auth_method: "client_secret_post",
+      }),
+    });
+    const body = (await res.json()) as {
+      client_secret?: string;
+      client_secret_expires_at?: number;
+    };
+    expect(body.client_secret).toBeTruthy();
+    expect(body.client_secret_expires_at).toBe(0);
+  });
+
+  it("refuses a return address the app didn't register", async () => {
+    const { base } = await startRedline();
+    const { browser } = await signIn(base);
+    const clientId = await register(base);
+    const url = authorizeUrl(base, clientId, newVerifier());
+    url.searchParams.set("redirect_uri", "https://evil.example/steal");
+    const res = await browser(url.pathname + url.search);
+    expect(res.status).toBe(400);
+    expect(res.headers.get("location")).toBeNull();
+  });
+
+  it("shows an app's name as text, never as markup, and can't be framed", async () => {
+    const { base } = await startRedline();
+    const { browser } = await signIn(base);
+    const clientId = await register(base, `<img src=x onerror=alert(1)>`);
+    const url = authorizeUrl(base, clientId, newVerifier());
+    const res = await browser(url.pathname + url.search);
+    expect(res.headers.get("x-frame-options")).toBe("DENY");
+    const html = await res.text();
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&#60;img src=x onerror=alert(1)&#62;");
+  });
+
+  it("revokes a token through the OAuth revoke endpoint too", async () => {
+    const { base, tokensFile } = await startRedline();
+    const { browser } = await signIn(base);
+    const { token } = await connectApp(base, browser, "Claude");
+    expect(readTokens(tokensFile)).toHaveLength(1);
+    const registered = await register(base);
+    const res = await fetch(`${base}/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token, client_id: registered }),
+    });
+    expect(res.status).toBe(200);
+    expect(readTokens(tokensFile)).toHaveLength(0);
+  });
+
+  it("is only offered where apps can reach it safely: https, or this machine", async () => {
+    expect(appsCanSignIn("https://redline.example.com")).toBe(true);
+    expect(appsCanSignIn("http://localhost:4321")).toBe(true);
+    expect(appsCanSignIn("http://127.0.0.1:4321")).toBe(true);
+    expect(appsCanSignIn("http://192.168.1.20:4321")).toBe(false);
+
+    const https = await startRedline("https://redline.example.com");
+    const { browser } = await signIn(https.base);
+    expect(await (await browser("/api/apps")).json()).toEqual({
+      address: "https://redline.example.com/mcp",
+    });
+
+    const { base } = await startRedline("http://192.168.1.20:4321");
+    expect(
+      await (await (await signIn(base)).browser("/api/apps")).json(),
+    ).toEqual({ address: null });
+    const res = await fetch(`${base}/mcp`, { method: "POST", body: "{}" });
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toBeNull();
+    expect(
+      (await fetch(`${base}/.well-known/oauth-protected-resource/mcp`)).status,
+    ).not.toBe(200);
+  });
+});

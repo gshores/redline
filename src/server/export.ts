@@ -40,7 +40,7 @@ const BULLET_CODES = ["2022", "2013", "25AA"];
 const NUMBER_STYLES = ["arabicPeriod", "alphaLcPeriod", "romanLcPeriod"];
 
 // The picture behind an image box, as a data URL, or null if it's gone.
-export type ReadImage = (src: string) => string | null;
+type ReadImage = (src: string) => string | null;
 
 // pptxgenjs writes a paragraph's properties again for each soft line break
 // in it, and PowerPoint only allows them once, so keep the first.

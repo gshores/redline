@@ -4,9 +4,11 @@ import {
   type Deck,
   type Slide,
 } from "../shared/deck";
-import { type ChangeSet, opsOf, type ProposalOp } from "../shared/proposals";
-
-type Change = ProposalOp | ChangeSet;
+import {
+  type ProposedChange,
+  opsOf,
+  type ProposalOp,
+} from "../shared/proposals";
 
 const PREVIEW_ID = "__preview";
 
@@ -39,7 +41,7 @@ export interface Touched {
 
 // The slides a proposal changes or adds, in the order they'd be in once
 // it's accepted.
-export function touchedSlides(deck: Deck, change: Change): Touched[] {
+export function touchedSlides(deck: Deck, change: ProposedChange): Touched[] {
   const ids = deck.slides.map((s) => s.id);
   const numbers = new Map(ids.map((id, i) => [id, i + 1]));
   const touched = new Set<string>();
@@ -74,7 +76,10 @@ export function baseSlide(deck: Deck, id: string): Slide {
 // The slide as it would look if the proposal were accepted, or null if the
 // proposal doesn't touch it. Proposals come from the shared document, so
 // their fields are checked like the deck's.
-export function previewSlide(slide: Slide, change: Change): Slide | null {
+export function previewSlide(
+  slide: Slide,
+  change: ProposedChange,
+): Slide | null {
   let result: Slide | null = null;
   opsOf(change).forEach((op, i) => {
     result = previewOp(result ?? slide, op, i) ?? result;
@@ -109,7 +114,7 @@ function previewOp(slide: Slide, op: ProposalOp, i: number): Slide | null {
 }
 
 // The boxes a proposal changes, deletes or adds.
-export function targetIds(change: Change): string[] {
+export function targetIds(change: ProposedChange): string[] {
   return opsOf(change).flatMap((op, i) => {
     if (op.kind === "addSlide") return [];
     if (op.kind === "addElement") return [newBoxId(i)];

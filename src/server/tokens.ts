@@ -50,6 +50,15 @@ function newTokenId() {
 
 // Returns the token itself alongside what's saved, or null when there are
 // already MAX_TOKENS.
+// The name an agent's suggestions show under, from whatever a person typed.
+export function agentName(typed: unknown, fallback: string) {
+  return (
+    String(typed ?? "")
+      .trim()
+      .slice(0, 40) || fallback
+  );
+}
+
 export function addToken(
   file: string,
   name: string,
@@ -80,7 +89,7 @@ export function findAgent(
   tokens: AgentToken[],
   authorization: string | undefined,
 ): Agent | null {
-  const given = authorization?.match(/^Bearer (.+)$/)?.[1]?.trim();
+  const given = authorization?.match(/^Bearer (.+)$/i)?.[1]?.trim();
   if (!given) return null;
   const hash = Buffer.from(hashToken(given));
   for (const { hash: expected, name, color } of tokens) {
@@ -106,10 +115,7 @@ export function tokenRouter(file: string, origin: string): express.Router {
     );
   });
   router.post("/api/tokens", express.json(), (req, res) => {
-    const name =
-      String(req.body?.name ?? "")
-        .trim()
-        .slice(0, 40) || "Claude";
+    const name = agentName(req.body?.name, "Claude");
     const added = addToken(file, name);
     if (!added) {
       res.status(409).json({

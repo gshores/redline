@@ -49,6 +49,19 @@ function safeNext(next: unknown) {
   return typeof next === "string" && /^\/(?![/\\])/.test(next) ? next : "/";
 }
 
+// Agents sign in with their own tokens, and apps reach the OAuth endpoints
+// from their own servers, so none of these can sit behind the passcode. Exact
+// paths only: anything looser, like a prefix, lets "/.well-known/../" reach
+// the editor's files.
+const FOR_AGENTS = new Set([
+  "/mcp",
+  "/token",
+  "/register",
+  "/revoke",
+  "/.well-known/oauth-authorization-server",
+  "/.well-known/oauth-protected-resource/mcp",
+]);
+
 export function passcodeGate(passcode: string, secure: boolean) {
   const expected = hash(passcode);
   const signedIn = (req: IncomingMessage) =>
@@ -81,8 +94,7 @@ export function passcodeGate(passcode: string, secure: boolean) {
     },
   );
   router.use((req, res, next) => {
-    // Agents sign in with their own tokens instead.
-    if (req.path === "/mcp" || signedIn(req)) return next();
+    if (FOR_AGENTS.has(req.path) || signedIn(req)) return next();
     if (req.method === "GET" && req.headers.accept?.includes("text/html"))
       res.redirect(`/login?next=${encodeURIComponent(req.originalUrl)}`);
     else res.status(401).json({ error: "Sign in with the passcode first." });
@@ -90,11 +102,13 @@ export function passcodeGate(passcode: string, secure: boolean) {
   return { router, signedIn };
 }
 
-function escapeHtml(text: string) {
+export function escapeHtml(text: string) {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-function loginPage(next: string, wrong: boolean) {
+// A small page with one form on it, for the pages Redline serves itself
+// rather than through the editor: signing in, and allowing an app.
+export function formPage(form: string) {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -103,23 +117,29 @@ function loginPage(next: string, wrong: boolean) {
 <title>Redline</title>
 <style>
   body { font-family: system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; margin: 0; background: #f8fafc; color: #0f172a; }
-  form { background: white; padding: 2rem; border-radius: 12px; box-shadow: 0 1px 3px rgb(0 0 0 / 0.1); display: grid; gap: 0.75rem; width: min(320px, 90vw); }
+  form { background: white; padding: 2rem; border-radius: 12px; box-shadow: 0 1px 3px rgb(0 0 0 / 0.1); display: grid; gap: 0.75rem; width: min(360px, 90vw); }
   h1 { margin: 0; font-size: 1.25rem; }
+  p { margin: 0; }
   input, button { font: inherit; padding: 0.5rem 0.75rem; border-radius: 6px; }
   input { border: 1px solid #cbd5e1; }
   button { border: 0; background: #dc2626; color: white; cursor: pointer; }
-  .wrong { color: #dc2626; margin: 0; }
+  button.secondary { background: #e2e8f0; color: #0f172a; }
+  .wrong { color: #dc2626; }
 </style>
 </head>
 <body>
-<form method="post" action="/login">
+${form}
+</body>
+</html>`;
+}
+
+function loginPage(next: string, wrong: boolean) {
+  return formPage(`<form method="post" action="/login">
   <h1>Redline</h1>
   <label for="passcode">Passcode</label>
   <input id="passcode" name="passcode" type="password" autocomplete="current-password" autofocus required>
   <input type="hidden" name="next" value="${escapeHtml(next)}">
-  ${wrong ? '<p class="wrong">That passcode isn\'t right.</p>' : ""}
+  ${wrong ? `<p class="wrong">That passcode isn't right.</p>` : ""}
   <button type="submit">Open the editor</button>
-</form>
-</body>
-</html>`;
+</form>`);
 }

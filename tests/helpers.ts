@@ -2,6 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import express from "express";
 import type { AddressInfo } from "node:net";
+import { expect } from "vitest";
 import * as Y from "yjs";
 import { type DeckSource, mcpRouter } from "../src/server/mcp";
 import { type AgentToken, hashToken } from "../src/server/tokens";
@@ -75,4 +76,11 @@ export async function callJson<T = unknown>(
   const content = result.content as { type: string; text: string }[];
   if (result.isError) throw new Error(content[0]?.text);
   return JSON.parse(content[0].text) as T;
+}
+
+// Waits up to 10 s for something that arrives over the network.
+export async function until(check: () => boolean) {
+  for (let i = 0; i < 1000 && !check(); i++)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(check()).toBe(true);
 }

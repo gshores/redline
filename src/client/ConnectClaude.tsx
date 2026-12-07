@@ -7,18 +7,28 @@ interface Connected {
 }
 
 // What to tell Claude so it keeps answering requests from the Ask Claude panel.
-export function askLoopPrompt(deckId: string) {
+function askLoopPrompt(deckId: string) {
   return `Watch the Redline deck "${deckId}" for requests: call wait_for_request, claim_request the one you get, read the deck, propose edits with its requestId, then finish_request with a short note. Repeat until I stop you.`;
 }
 
-// Makes a token for this person's own Claude and shows the command to add it,
-// and lists the agents that have tokens so any of them can be revoked.
+function CopyLine({ text }: { text: string }) {
+  return (
+    <>
+      <code>{text}</code>
+      <button onClick={() => navigator.clipboard.writeText(text)}>Copy</button>
+    </>
+  );
+}
+
+// Shows each way to connect an AI to this Redline, and lists the agents that
+// are connected so any of them can be revoked.
 export function ConnectClaude({ me, deckId }: { me: string; deckId: string }) {
   const [open, setOpen] = useState(false);
   const [command, setCommand] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [connected, setConnected] = useState<Connected[]>([]);
+  const [appAddress, setAppAddress] = useState<string | null>(null);
 
   const load = async () => {
     const res = await fetch("/api/tokens");
@@ -26,7 +36,11 @@ export function ConnectClaude({ me, deckId }: { me: string; deckId: string }) {
   };
 
   useEffect(() => {
-    if (open) void load();
+    if (!open) return;
+    void load();
+    void fetch("/api/apps")
+      .then((res) => (res.ok ? res.json() : { address: null }))
+      .then((body: { address: string | null }) => setAppAddress(body.address));
   }, [open]);
 
   const create = async () => {
@@ -55,9 +69,18 @@ export function ConnectClaude({ me, deckId }: { me: string; deckId: string }) {
       </button>
       {open && (
         <div className="popover">
+          {appAddress && (
+            <>
+              <p>
+                <strong>Claude app or ChatGPT:</strong> add a custom connector
+                with this address, then sign in and allow it when asked.
+              </p>
+              <CopyLine text={appAddress} />
+            </>
+          )}
           <p>
-            Make a token for your Claude. Its suggestions will show under this
-            name.
+            <strong>Claude Code:</strong> make a token. Its suggestions will
+            show under this name.
           </p>
           <input
             placeholder={`${me}'s Claude`}
@@ -72,27 +95,14 @@ export function ConnectClaude({ me, deckId }: { me: string; deckId: string }) {
                 Run this in your terminal. It's only shown now, so copy it
                 before you close this.
               </p>
-              <code>{command}</code>
-              <button onClick={() => navigator.clipboard.writeText(command)}>
-                Copy
-              </button>
-              <p>
-                Then, so it answers what people ask in the Ask Claude panel,
-                start Claude Code and tell it:
-              </p>
-              <code>{askLoopPrompt(deckId)}</code>
-              <button
-                onClick={() =>
-                  navigator.clipboard.writeText(askLoopPrompt(deckId))
-                }
-              >
-                Copy
-              </button>
+              <CopyLine text={command} />
             </>
           )}
+          <p>So it answers what people ask in the Ask Claude panel, tell it:</p>
+          <CopyLine text={askLoopPrompt(deckId)} />
           {connected.length > 0 && (
             <>
-              <p>Agents with a token:</p>
+              <p>Connected agents:</p>
               <ul className="agents">
                 {connected.map((agent) => (
                   <li key={agent.id}>
