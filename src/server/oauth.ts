@@ -13,6 +13,7 @@ import type {
 import { mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
 import express from "express";
+import { MINE_KEY, NAME_KEY } from "../shared/mine";
 import { escapeHtml, formPage } from "./hosting";
 import {
   addToken,
@@ -133,11 +134,7 @@ export function oauthRouter(
       res
         .type("html")
         .send(
-          allowPage(
-            id,
-            client.client_name ?? "An app",
-            new URL(params.redirectUri).host,
-          ),
+          allowPage(id, client.client_name, new URL(params.redirectUri).host),
         );
     },
 
@@ -296,19 +293,48 @@ function messagePage(message: string) {
   return formPage(`<form><h1>Redline</h1><p>${escapeHtml(message)}</p></form>`);
 }
 
-function allowPage(request: string, app: string, returnsTo: string) {
+// Same origin as the editor, so it can mark the app as mine in this browser
+// the way making a token in Connect Claude does, and suggest a name from the
+// one the person uses there. It only sets values, never markup.
+const markMineScript = `<script>
+(() => {
+  const form = document.getElementById("allow");
+  const name = document.getElementById("name");
+  const me = (localStorage.getItem(${JSON.stringify(NAME_KEY)}) || "").trim();
+  if (me) name.value = me + "'s Claude";
+  form.addEventListener("submit", (e) => {
+    if (!e.submitter || e.submitter.value !== "yes") return;
+    const chosen = name.value.trim().slice(0, 40) || name.dataset.fallback;
+    let mine = [];
+    try {
+      const saved = JSON.parse(localStorage.getItem(${JSON.stringify(MINE_KEY)}) || "[]");
+      if (Array.isArray(saved)) mine = saved.filter((n) => typeof n === "string");
+    } catch {}
+    if (!mine.includes(chosen)) mine.push(chosen);
+    localStorage.setItem(${JSON.stringify(MINE_KEY)}, JSON.stringify(mine));
+  });
+})();
+</script>`;
+
+function allowPage(
+  request: string,
+  clientName: string | undefined,
+  returnsTo: string,
+) {
+  const app = clientName ?? "An app";
   const warning = KNOWN_HOSTS.has(new URL(`http://${returnsTo}`).hostname)
     ? ""
     : `<p class="wrong">Redline doesn't know this address. Only allow it if you just started connecting from an app you trust.</p>`;
-  return formPage(`<form method="post" action="/oauth/allow">
+  return formPage(`<form id="allow" method="post" action="/oauth/allow">
   <h1>Connect ${escapeHtml(app)} to Redline?</h1>
   <p>It will be able to read every deck on this Redline and suggest edits. People still accept or reject each one.</p>
   <p>Allowing it sends you back to <strong>${escapeHtml(returnsTo)}</strong>.</p>
   ${warning}
   <label for="name">Its suggestions show under this name</label>
-  <input id="name" name="name" value="${escapeHtml(app)}" maxlength="40">
+  <input id="name" name="name" value="${escapeHtml(app)}" maxlength="40" data-fallback="${escapeHtml(clientName || "Claude")}">
   <input type="hidden" name="request" value="${escapeHtml(request)}">
   <button type="submit" name="allow" value="yes">Allow</button>
   <button type="submit" name="allow" value="no" class="secondary">Cancel</button>
-</form>`);
+</form>
+${markMineScript}`);
 }

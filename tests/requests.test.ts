@@ -7,6 +7,7 @@ import {
   claimRequest,
   closeRequest,
   finishRequest,
+  isFor,
   listRequests,
 } from "../src/shared/requests";
 import { seedDemoDeck } from "../src/shared/seed";
@@ -81,6 +82,31 @@ describe("requests from the editor", () => {
     });
   });
 
+  it("can be for one agent, and only that agent can take it", () => {
+    const doc = demo();
+    const { id } = askAgent(doc, "Fix my slide", {}, "Sam", sam.name);
+    const anyone = askAgent(doc, "Anything", {}, "Jordan");
+    const find = (want: string) =>
+      listRequests(doc).find((r) => r.id === want)!;
+    const forSam = find(id);
+    const forAnyone = find(anyone.id);
+    expect(forSam.forAgent).toBe("Claude (Sam)");
+    expect("forAgent" in forAnyone).toBe(false);
+    expect(isFor(forSam, sam.name)).toBe(true);
+    expect(isFor(forSam, claude.name)).toBe(false);
+    expect(isFor(forAnyone, claude.name)).toBe(true);
+
+    const refused = {
+      ok: false,
+      reason: "That request is for Claude (Sam), not Claude.",
+    };
+    expect(claimRequest(doc, id, claude)).toEqual(refused);
+    expect(finishRequest(doc, id, claude)).toEqual(refused);
+    expect(find(id).status).toBe("open");
+    expect(claimRequest(doc, id, sam)).toEqual({ ok: true });
+    expect(claimRequest(doc, anyone.id, claude)).toEqual({ ok: true });
+  });
+
   it("lets a person close any request", () => {
     const doc = demo();
     const { id } = askAgent(doc, "Anything", {}, "Jordan");
@@ -97,7 +123,11 @@ describe("requests from the editor", () => {
     const { id } = askAgent(doc, "Add a slide", {}, "Jordan");
     addProposal(doc, claude, "New slide", { kind: "addSlide" }, id);
     addProposal(doc, claude, "Other", { kind: "addSlide" });
-    expect(listProposals(doc).map((p) => p.requestId)).toEqual([id, undefined]);
+    // Both are made in the same millisecond, so their order isn't fixed.
+    const answering = Object.fromEntries(
+      listProposals(doc).map((p) => [p.summary, p.requestId]),
+    );
+    expect(answering).toEqual({ "New slide": id, Other: undefined });
   });
 
   it("never changes the deck", () => {

@@ -16,6 +16,7 @@ import { request } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import * as Y from "yjs";
@@ -389,6 +390,91 @@ describe("a group making a deck together", () => {
     expect(added.elements[0].h).toBe(200);
   });
 
+  it("hands each person's Claude only what that person asked it for", async () => {
+    const { base } = await startRedline();
+    const { browser, cookie } = await signIn(base);
+    const gabe = await openDeck(base, cookie);
+    const sam = await openDeck(base, (await signIn(base)).cookie);
+    const gabes = (await connectApp(base, browser, "Gabe's Claude")).client;
+    const sams = (await connectApp(base, browser, "Sam's Claude")).client;
+
+    // Gabe asks first, so his is the oldest request.
+    const forGabe = askAgent(
+      gabe,
+      "Tighten the title",
+      {},
+      "Gabe",
+      "Gabe's Claude",
+    );
+    await until(() => listRequests(sam).length === 1);
+    const forSam = askAgent(
+      sam,
+      "Add a closing slide",
+      {},
+      "Sam",
+      "Sam's Claude",
+    );
+
+    type Waited = { request: { id: string; forAgent: string } };
+    const samsGot = await callJson<Waited>(sams, "wait_for_request", {
+      deck: "trip",
+      seconds: 5,
+    });
+    expect(samsGot.request).toMatchObject({
+      id: forSam.id,
+      forAgent: "Sam's Claude",
+    });
+    const gabesGot = await callJson<Waited>(gabes, "wait_for_request", {
+      deck: "trip",
+      seconds: 5,
+    });
+    expect(gabesGot.request.id).toBe(forGabe.id);
+    const listed = await callJson<{ id: string }[]>(sams, "list_requests", {
+      deck: "trip",
+    });
+    expect(listed.map((r) => r.id)).toEqual([forSam.id]);
+
+    // Sam's Claude can't take Gabe's, even by its id.
+    await expect(
+      callJson(sams, "claim_request", { deck: "trip", requestId: forGabe.id }),
+    ).rejects.toThrow("That request is for Gabe's Claude, not Sam's Claude.");
+    await expect(
+      callJson(sams, "propose_add_slide", {
+        deck: "trip",
+        summary: "Not mine to do",
+        requestId: forGabe.id,
+      }),
+    ).rejects.toThrow(/is for Gabe's Claude/);
+
+    // Each answers its own, and both people see who answered what.
+    await callJson(sams, "propose_add_slide", {
+      deck: "trip",
+      summary: "Closing slide",
+      requestId: forSam.id,
+    });
+    await callJson(gabes, "claim_request", {
+      deck: "trip",
+      requestId: forGabe.id,
+    });
+    await until(
+      () =>
+        listProposals(gabe).length === 1 &&
+        listRequests(gabe).every((r) => r.status === "claimed"),
+    );
+    expect(listProposals(gabe)[0]).toMatchObject({
+      agent: { name: "Sam's Claude" },
+      requestId: forSam.id,
+    });
+    expect(
+      Object.fromEntries(
+        listRequests(sam).map((r) => [r.forAgent, r.claimedBy?.name]),
+      ),
+    ).toEqual({
+      "Gabe's Claude": "Gabe's Claude",
+      "Sam's Claude": "Sam's Claude",
+    });
+  });
+
   it("stops an app the moment someone revokes it in Connect Claude", async () => {
     const { base } = await startRedline();
     const { browser, cookie } = await signIn(base);
@@ -755,6 +841,68 @@ describe("apps signing in", () => {
     const html = await res.text();
     expect(html).not.toContain("<img");
     expect(html).toContain("&#60;img src=x onerror=alert(1)&#62;");
+  });
+
+  // The page's script, run against a stand-in for the person's browser.
+  function runAllowScript(html: string, saved: Record<string, string>) {
+    const script = html.match(/<script>([\s\S]*?)<\/script>/)![1];
+    const fallback = html.match(/data-fallback="([^"]*)"/)![1];
+    const name = {
+      value: html.match(/id="name" name="name" value="([^"]*)"/)![1],
+      dataset: { fallback },
+      innerHTML: "untouched",
+    };
+    type Submit = (e: { submitter: { value: string } }) => void;
+    let onSubmit: Submit | undefined;
+    const form = {
+      addEventListener: (_type: string, fn: Submit) => void (onSubmit = fn),
+    };
+    const items = new Map(Object.entries(saved));
+    runInNewContext(script, {
+      document: {
+        getElementById: (id: string) => (id === "allow" ? form : name),
+      },
+      localStorage: {
+        getItem: (key: string) => items.get(key) ?? null,
+        setItem: (key: string, value: string) => void items.set(key, value),
+      },
+    });
+    return {
+      name,
+      mine: () => JSON.parse(items.get("redline-mine") ?? "null"),
+      submit: (value: "yes" | "no") => onSubmit!({ submitter: { value } }),
+    };
+  }
+
+  it("marks the app as mine in the browser that allows it, named after the person", async () => {
+    const { base } = await startRedline();
+    const { browser } = await signIn(base);
+    const clientId = await register(base, "ChatGPT");
+    const url = authorizeUrl(base, clientId, newVerifier());
+    const html = await (await browser(url.pathname + url.search)).text();
+
+    // Someone named in the editor gets "<name>'s Claude", added to their list.
+    const named = runAllowScript(html, {
+      "redline-name": "Gabe",
+      "redline-mine": '["Laptop Claude"]',
+    });
+    expect(named.name.value).toBe("Gabe's Claude");
+    named.name.value = "  Gabe's ChatGPT  ";
+    named.submit("yes");
+    expect(named.mine()).toEqual(["Laptop Claude", "Gabe's ChatGPT"]);
+    expect(named.name.innerHTML).toBe("untouched");
+
+    // Nobody named keeps the app's name; a cleared name is the server's.
+    const unnamed = runAllowScript(html, { "redline-mine": "not json" });
+    expect(unnamed.name.value).toBe("ChatGPT");
+    unnamed.name.value = " ";
+    unnamed.submit("yes");
+    expect(unnamed.mine()).toEqual(["ChatGPT"]);
+
+    // Cancelling marks nothing.
+    const cancelled = runAllowScript(html, {});
+    cancelled.submit("no");
+    expect(cancelled.mine()).toBeNull();
   });
 
   it("revokes a token through the OAuth revoke endpoint too", async () => {

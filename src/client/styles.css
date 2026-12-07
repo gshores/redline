@@ -284,6 +284,15 @@ input.me {
   white-space: nowrap;
 }
 
+.popover .agents .star {
+  padding: 0 6px;
+  color: var(--muted);
+}
+
+.popover .agents .star.mine {
+  color: #eab308;
+}
+
 .loading {
   padding: 24px;
   color: var(--muted);
@@ -1116,6 +1125,44 @@ button.swatch.on {
 .ask-row select {
   flex: 1;
   min-width: 0;
+}
+
+.suggestion-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.suggestion-filter select {
+  flex: 1;
+  min-width: 0;
+}
+
+.panel label.this-slide {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.filter-note {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0 0 8px;
+}
+
+button.link {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--blue);
+  font: inherit;
+  cursor: pointer;
+}
+
+button.link:hover {
+  text-decoration: underline;
 }
 
 .request {

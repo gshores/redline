@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type * as Y from "yjs";
 import type { Deck, Slide, SlideElement } from "../shared/deck";
 import type { Proposal } from "../shared/proposals";
@@ -15,12 +15,17 @@ interface Props {
   requests: AgentRequest[];
   proposals: Proposal[];
   me: string;
+  // The agents this browser marked as mine, listed first.
+  mine: string[];
   slide: Slide | null;
   selected: SlideElement | null;
   onShow: (request: AgentRequest) => void;
 }
 
 type ScopeChoice = "deck" | "slide" | "box";
+
+// Which agent the last request was for; empty for any agent.
+const ASK_FOR_KEY = "redline-ask-for";
 
 function where(deck: Deck, scope: RequestScope): string {
   if (!scope.slideId) return "Whole deck";
@@ -31,7 +36,8 @@ function where(deck: Deck, scope: RequestScope): string {
 }
 
 function status(request: AgentRequest): string {
-  if (request.status === "open") return "Waiting for Claude";
+  if (request.status === "open")
+    return `Waiting for ${request.forAgent ?? "any agent"}`;
   if (request.status === "claimed")
     return `${request.claimedBy?.name ?? "Claude"} is on it`;
   return "Done";
@@ -40,8 +46,28 @@ function status(request: AgentRequest): string {
 // Lets a person ask a connected agent for something. The agent picks it up
 // over MCP and answers with suggestions, which show under the request.
 export function RequestsPanel(props: Props) {
-  const { doc, deck, requests, proposals, me, slide, selected } = props;
+  const { doc, deck, requests, proposals, me, mine, slide, selected } = props;
   const [text, setText] = useState("");
+  const [agents, setAgents] = useState<string[]>([]);
+  const [askFor, setAskFor] = useState(
+    () => localStorage.getItem(ASK_FOR_KEY) ?? "",
+  );
+  // A remembered agent that's gone, revoked or renamed, means any agent.
+  const forAgent = agents.includes(askFor) ? askFor : "";
+
+  // Agents get connected while the editor is open, so the list is read
+  // again whenever someone goes to open the choice.
+  const loadAgents = async () => {
+    const res = await fetch("/api/tokens");
+    if (!res.ok) return;
+    const names = ((await res.json()) as { name: string }[]).map((a) => a.name);
+    setAgents([...new Set(names)]);
+  };
+  useEffect(() => void loadAgents(), []);
+  const ordered = [
+    ...agents.filter((a) => mine.includes(a)),
+    ...agents.filter((a) => !mine.includes(a)),
+  ];
   const [choice, setChoice] = useState<ScopeChoice>("deck");
   // A box choice falls back to the slide once nothing is selected.
   const scopeChoice = choice === "box" && !selected ? "slide" : choice;
@@ -54,7 +80,7 @@ export function RequestsPanel(props: Props) {
         : scopeChoice === "box" && selected
           ? { slideId: slide.id, boxIds: [selected.id] }
           : { slideId: slide.id };
-    askAgent(doc, text.trim(), scope, me);
+    askAgent(doc, text.trim(), scope, me, forAgent || undefined);
     setText("");
   };
 
@@ -74,6 +100,7 @@ export function RequestsPanel(props: Props) {
         <div className="request-meta">
           <span className="request-status">{status(r)}</span> ·{" "}
           {where(deck, r.scope)} · asked by {r.askedBy}
+          {r.forAgent && r.status !== "open" && ` for ${r.forAgent}`}
         </div>
         {answers.length > 0 && (
           <ul className="request-answers">
@@ -130,6 +157,23 @@ export function RequestsPanel(props: Props) {
           }}
         />
         <div className="ask-row">
+          <select
+            aria-label="Who to ask"
+            value={forAgent}
+            onPointerEnter={() => void loadAgents()}
+            onFocus={() => void loadAgents()}
+            onChange={(e) => {
+              setAskFor(e.target.value);
+              localStorage.setItem(ASK_FOR_KEY, e.target.value);
+            }}
+          >
+            <option value="">Any agent</option>
+            {ordered.map((name) => (
+              <option key={name} value={name}>
+                {mine.includes(name) ? `★ ${name}` : name}
+              </option>
+            ))}
+          </select>
           <select
             aria-label="What it's about"
             value={scopeChoice}
