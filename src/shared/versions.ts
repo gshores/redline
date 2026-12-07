@@ -185,6 +185,7 @@ function putSlide(doc: Y.Doc, slide: Slide, index: number) {
     index,
     background: slide.background,
     notes: slide.notes,
+    transition: slide.transition,
     elements: slide.elements,
   });
 }

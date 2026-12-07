@@ -25,6 +25,7 @@ const PATHS = {
   copy: "M7.5 7.5h9v9h-9zM12.5 7.5v-4h-9v9h4",
   trash: "M4 6h12M8 6V4h4v2M5.5 6l.8 10.5h7.4L14.5 6",
   plus: "M10 4v12M4 10h12",
+  transition: "M8.5 5.5h8v9h-8zM3.5 8h3M3.5 11h3M4.5 14h2",
   upload: "M10 13V3.5M6 7.5l4-4 4 4M3.5 13v3.5h13V13",
   download: "M10 3.5V13M6 9l4 4 4-4M3.5 13v3.5h13V13",
   shapes: "M3.5 9.5h7v7h-7zM13 3.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7z",

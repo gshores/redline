@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import type * as Y from "yjs";
 import {
   isLine,
@@ -39,6 +39,8 @@ interface Props {
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   onPointer: (point: { x: number; y: number } | null) => void;
+  // Drawn over the slide, like a transition playing.
+  overlay?: ReactNode;
 }
 
 const radians = (degrees: number) => (degrees * Math.PI) / 180;
@@ -361,6 +363,7 @@ export function SlideCanvas(props: Props) {
             />
           )}
         </div>
+        {props.overlay}
       </div>
     </div>
   );

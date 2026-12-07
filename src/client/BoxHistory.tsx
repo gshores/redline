@@ -3,6 +3,10 @@ import type * as Y from "yjs";
 import { blameOf, type Change } from "../shared/blame";
 import { ELEMENT_KEYS, type SlideElement } from "../shared/deck";
 import {
+  describeTransition,
+  transitionWithDefaults,
+} from "../shared/transitions";
+import {
   opsOf,
   partialResult,
   type Proposal,
@@ -37,6 +41,7 @@ const LABELS: Record<string, string> = {
   opacity: "transparency",
   src: "picture",
   links: "linked numbers",
+  name: "name",
 };
 
 function labels(keys: string[]): string {
@@ -101,6 +106,10 @@ function opLines(op: ProposalOp): string[] {
       return ["Add a slide"];
     case "setBackground":
       return [`Slide background → ${JSON.stringify(op.color)}`];
+    case "setTransition":
+      return [
+        `Slide transition → ${describeTransition(transitionWithDefaults(op.transition))}`,
+      ];
   }
 }
 

@@ -310,7 +310,8 @@ export function suggestionsByTarget(
     for (const op of opsOf(p.op))
       if (op.kind === "updateElement" || op.kind === "deleteElement")
         targets.add(op.elementId);
-      else if (op.kind === "setBackground") targets.add(op.slideId);
+      else if (op.kind === "setBackground" || op.kind === "setTransition")
+        targets.add(op.slideId);
     for (const target of targets)
       byId.set(target, [...(byId.get(target) ?? []), p]);
   }

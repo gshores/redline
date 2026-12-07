@@ -6,6 +6,11 @@ import {
   recordCopy,
   recordMade,
 } from "./blame";
+import {
+  sameTransition,
+  type Transition,
+  transitionWithDefaults,
+} from "./transitions";
 
 export const SLIDE_WIDTH = 960;
 export const SLIDE_HEIGHT = 540;
@@ -81,6 +86,9 @@ export interface SlideElement {
   // For images: where the picture is, as /api/images/<name>.
   src: string;
   links: NumberLink[];
+  // The box's name, as PowerPoint's Selection Pane shows it. Morph pairs a
+  // box with the box of the same name on the slide before.
+  name: string;
 }
 
 export type ElementFields = Omit<SlideElement, "id">;
@@ -90,6 +98,8 @@ export interface Slide {
   background: string;
   // Speaker notes.
   notes: string;
+  // What plays as the slide comes on.
+  transition: Transition;
   elements: SlideElement[];
 }
 
@@ -137,6 +147,7 @@ export const ELEMENT_KEYS: (keyof ElementFields)[] = [
   "opacity",
   "src",
   "links",
+  "name",
 ];
 
 export function isLine(type: ElementType): type is LineType {
@@ -182,6 +193,7 @@ export function defaultElement(type: ElementType): ElementFields {
     opacity: 1,
     src: "",
     links: [],
+    name: "",
   };
 }
 
@@ -259,6 +271,11 @@ export function hasAllFields(slide: Partial<Slide>): boolean {
     typeof slide.id === "string" &&
     typeof slide.background === "string" &&
     typeof slide.notes === "string" &&
+    slide.transition !== undefined &&
+    sameTransition(
+      transitionWithDefaults(slide.transition),
+      slide.transition,
+    ) &&
     Array.isArray(slide.elements) &&
     slide.elements.every(
       (el) =>
@@ -281,6 +298,7 @@ export function slideWithDefaults(slide: Partial<Slide>): Slide {
         ? slide.background
         : DEFAULT_BACKGROUND,
     notes: typeof slide.notes === "string" ? slide.notes : "",
+    transition: transitionWithDefaults(slide.transition),
     elements: (Array.isArray(slide.elements) ? slide.elements : [])
       .filter((el) => typeof el === "object" && el !== null)
       .map(withDefaults),
@@ -355,6 +373,7 @@ export function readDeck(doc: Y.Doc): Deck {
         id: slide.get("id") as string,
         background: slide.get("background") as string,
         notes: slide.get("notes") as string,
+        transition: slide.get("transition") as Transition,
       }),
       elements:
         elements instanceof Y.Array
@@ -460,6 +479,7 @@ export function addSlide(
     index?: number;
     background?: string;
     notes?: string;
+    transition?: Transition;
     elements?: SlideElement[];
     // Credits the boxes to the person adding them, e.g. "Added".
     note?: string;
@@ -472,6 +492,8 @@ export function addSlide(
     slide.set("id", id);
     if (options.background) slide.set("background", options.background);
     if (options.notes) slide.set("notes", options.notes);
+    if (options.transition && options.transition.type !== "none")
+      slide.set("transition", options.transition);
     const elements = new Y.Array<Y.Map<unknown>>();
     elements.push((options.elements ?? []).map(elementToYMap));
     slide.set("elements", elements);
@@ -487,7 +509,10 @@ export function addSlide(
 // Adds several slides as one change, so one undo takes them all away.
 export function addSlides(
   doc: Y.Doc,
-  slides: (Omit<Slide, "id" | "notes"> & { notes?: string })[],
+  slides: (Omit<Slide, "id" | "notes" | "transition"> & {
+    notes?: string;
+    transition?: Transition;
+  })[],
   index = slidesArray(doc).length,
   note = "Added",
 ): string[] {
@@ -499,6 +524,7 @@ export function addSlides(
           index: index + i,
           background: slide.background,
           notes: slide.notes,
+          transition: slide.transition,
           elements: slide.elements,
           note,
         }),
@@ -514,6 +540,34 @@ export function setBackground(
   color: string,
 ): void {
   doc.transact(() => findSlide(doc, slideId)?.slide.set("background", color));
+}
+
+export function setTransition(
+  doc: Y.Doc,
+  slideId: string,
+  transition: Transition,
+): void {
+  doc.transact(() =>
+    findSlide(doc, slideId)?.slide.set(
+      "transition",
+      transitionWithDefaults(transition),
+    ),
+  );
+}
+
+// The same transition on every slide, as PowerPoint's Apply To All does.
+export function setTransitionEverywhere(
+  doc: Y.Doc,
+  transition: Transition,
+): void {
+  doc.transact(() => {
+    for (const slide of slidesArray(doc))
+      slide.set("transition", transitionWithDefaults(transition));
+  });
+}
+
+function transitionOf(slide: Y.Map<unknown>): Transition {
+  return transitionWithDefaults(slide.get("transition"));
 }
 
 export function setNotes(doc: Y.Doc, slideId: string, notes: string): void {
@@ -541,6 +595,7 @@ export function duplicateSlide(doc: Y.Doc, slideId: string): string | null {
       index: found.index + 1,
       background: found.slide.get("background") as string | undefined,
       notes: found.slide.get("notes") as string | undefined,
+      transition: transitionOf(found.slide),
       elements: copies,
     });
     const made = editorChange(doc, "Duplicated");
@@ -570,8 +625,16 @@ export function moveSlide(
     const elements = elementsOf(found.slide).map(elementToJSON);
     const background = found.slide.get("background") as string | undefined;
     const notes = found.slide.get("notes") as string | undefined;
+    const transition = transitionOf(found.slide);
     slides.delete(found.index, 1);
-    addSlide(doc, { id: slideId, index, background, notes, elements });
+    addSlide(doc, {
+      id: slideId,
+      index,
+      background,
+      notes,
+      transition,
+      elements,
+    });
     moved = true;
   });
   return moved;

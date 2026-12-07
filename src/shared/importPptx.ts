@@ -11,6 +11,8 @@ import {
   type VAlign,
   withDefaults,
 } from "./deck";
+import { slideTransition } from "./transitionXml";
+import type { Transition } from "./transitions";
 import { child, children, parseXml, type XmlNode } from "./xml";
 
 const EMU_PER_PX = 9525;
@@ -19,6 +21,7 @@ const PT_PER_PX = 0.75;
 export interface ImportedSlide {
   background: string;
   notes: string;
+  transition: Transition;
   elements: SlideElement[];
 }
 
@@ -627,6 +630,14 @@ function unwrap(nodes: XmlNode[]): XmlNode[] {
   );
 }
 
+// PowerPoint's Morph pairs boxes named "!!something" on neighboring slides,
+// so those names are kept.
+function morphName(node: XmlNode): string {
+  const props = node.children.find((c) => c.name.startsWith("p:nv"));
+  const name = child(props, "p:cNvPr")?.attrs.name ?? "";
+  return name.startsWith("!!") ? name.slice(2) : "";
+}
+
 async function shapesIn(
   tree: XmlNode | undefined,
   part: Part,
@@ -638,12 +649,14 @@ async function shapesIn(
   for (const node of unwrap(tree?.children ?? [])) {
     // Layout and master placeholders only show through slides that use them.
     if (from !== "slide" && placeholderOf(node)) continue;
+    const add = (el: SlideElement | null) => {
+      if (el)
+        out.push(from === "slide" ? { ...el, name: morphName(node) } : el);
+    };
     if (node.name === "p:sp") {
-      const el = shapeElement(node, transform, ctx, from);
-      if (el) out.push(el);
+      add(shapeElement(node, transform, ctx, from));
     } else if (node.name === "p:pic") {
-      const el = await pictureElement(node, part, transform, ctx, from);
-      if (el) out.push(el);
+      add(await pictureElement(node, part, transform, ctx, from));
     } else if (node.name === "p:grpSp") {
       const xfrm = child(node, "p:grpSpPr", "a:xfrm");
       const n = (name: string, key: string) =>
@@ -659,8 +672,7 @@ async function shapesIn(
         });
       out.push(...(await shapesIn(node, part, inner, ctx, from)));
     } else if (node.name === "p:cxnSp") {
-      const el = lineElement(node, transform, ctx);
-      if (el) out.push(el);
+      add(lineElement(node, transform, ctx));
     } else if (node.name === "p:graphicFrame") {
       ctx.skipped["table or chart"] = (ctx.skipped["table or chart"] ?? 0) + 1;
     }
@@ -764,6 +776,7 @@ export async function readPptx(
         backgroundOf(master, ctx) ??
         DEFAULT_BACKGROUND,
       notes: await notesOf(slide, zip),
+      transition: slideTransition(slide.xml),
       elements,
     });
   }

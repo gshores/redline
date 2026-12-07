@@ -14,6 +14,8 @@ import {
 } from "../shared/deck";
 import { uploadImage } from "./images";
 import { LinkNumbers } from "./LinkNumbers";
+import type { Transition } from "../shared/transitions";
+import { TransitionPicker } from "./TransitionPicker";
 
 export const NAMES: Record<ElementType, string> = {
   text: "Text box",
@@ -105,6 +107,15 @@ export function Inspector({
               if (Number.isFinite(value))
                 set({ rotation: ((value % 360) + 360) % 360 });
             }}
+          />
+        </label>
+        <label title="Morph pairs this box with the box of the same name on the slide before">
+          Name
+          <input
+            value={el.name}
+            placeholder="For Morph"
+            maxLength={60}
+            onChange={(e) => set({ name: e.target.value })}
           />
         </label>
       </div>
@@ -219,7 +230,15 @@ export function Inspector({
 }
 
 // What shows when no box is selected: the slide's own settings.
-export function SlideSettings({ doc, slide }: { doc: Y.Doc; slide: Slide }) {
+export function SlideSettings({
+  doc,
+  slide,
+  onPlay,
+}: {
+  doc: Y.Doc;
+  slide: Slide;
+  onPlay: (transition: Transition) => void;
+}) {
   return (
     <section className="panel inspector">
       <h3>Slide</h3>
@@ -244,6 +263,7 @@ export function SlideSettings({ doc, slide }: { doc: Y.Doc; slide: Slide }) {
           />
         </span>
       </div>
+      <TransitionPicker doc={doc} slide={slide} onPlay={onPlay} />
       <p className="hint">
         Select a box to style it. Paste or drop a picture onto the slide to add
         it.

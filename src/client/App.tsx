@@ -24,6 +24,7 @@ import {
   readDeck,
   setNotes,
   shownSlides,
+  type Slide,
   updateElement,
   withDefaults,
 } from "../shared/deck";
@@ -32,6 +33,7 @@ import { lintDeck } from "../shared/lint";
 import { markMine, NAME_KEY, MINE_KEY, readMine } from "../shared/mine";
 import { listProposals, type Proposal } from "../shared/proposals";
 import { renderSlideSvg } from "../shared/render";
+import { describeTransition, type Transition } from "../shared/transitions";
 import { listRequests } from "../shared/requests";
 import { createUndoManager } from "../shared/undo";
 import { listVersions } from "../shared/versions";
@@ -63,6 +65,7 @@ import {
 } from "./sideTabs";
 import { SlideCanvas } from "./SlideCanvas";
 import { Slideshow } from "./Slideshow";
+import { TransitionPlayer } from "./TransitionPlayer";
 import {
   filterSuggestions,
   readFilter,
@@ -228,6 +231,22 @@ function Editor({
     deck.slides.find((s) => s.id === slideId) ?? deck.slides[0] ?? null;
   const selected = slide?.elements.find((el) => el.id === selectedId) ?? null;
   const slideIndex = slide ? deck.slides.indexOf(slide) : -1;
+
+  // A transition playing on the canvas, as a preview.
+  const [playing, setPlaying] = useState<{
+    from: Slide | null;
+    to: Slide;
+    transition: Transition;
+    key: number;
+  } | null>(null);
+  // From the slide before it, or from black before the first slide.
+  const playTransition = (
+    to: Slide,
+    transition = to.transition,
+    from: Slide | null = deck.slides[
+      deck.slides.findIndex((s) => s.id === to.id) - 1
+    ] ?? null,
+  ) => setPlaying({ from, to, transition, key: (playing?.key ?? 0) + 1 });
 
   // Edits made here are credited to this person in each box's history.
   useEffect(() => setEditor(doc, me), [doc, me]);
@@ -592,6 +611,20 @@ function Editor({
                     className="thumb-image"
                     dangerouslySetInnerHTML={{ __html: thumbnails[i] }}
                   />
+                  {s.transition.type !== "none" && (
+                    <button
+                      className="transition-mark"
+                      title={`Transition: ${describeTransition(s.transition)}. Click to play it.`}
+                      aria-label={`Play this slide's transition: ${describeTransition(s.transition)}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSlideId(s.id);
+                        playTransition(s);
+                      }}
+                    >
+                      <Icon name="transition" />
+                    </button>
+                  )}
                   {flagged.length > 0 && (
                     <span
                       className="flag"
@@ -700,6 +733,17 @@ function Editor({
               onPointer={(point) =>
                 provider.setAwarenessField("pointer", point)
               }
+              overlay={
+                playing && (
+                  <TransitionPlayer
+                    key={playing.key}
+                    from={playing.from}
+                    to={playing.to}
+                    transition={playing.transition}
+                    onDone={() => setPlaying(null)}
+                  />
+                )
+              }
             />
           ) : (
             <p className="hint">This deck has no slides yet.</p>
@@ -749,7 +793,13 @@ function Editor({
                   <BoxHistory doc={doc} el={selected} proposals={proposals} />
                 </>
               ) : (
-                slide && <SlideSettings doc={doc} slide={slide} />
+                slide && (
+                  <SlideSettings
+                    doc={doc}
+                    slide={slide}
+                    onPlay={(transition) => playTransition(slide, transition)}
+                  />
+                )
               ),
             },
             {
@@ -795,6 +845,9 @@ function Editor({
                       previewing && shownStep
                         ? { proposalId: previewing.id, slideId: shownStep.id }
                         : null
+                    }
+                    onPlay={(from, to, transition) =>
+                      playTransition(to, transition, from)
                     }
                     onPreview={(p) => {
                       setPreviewed(p);

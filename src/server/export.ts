@@ -1,7 +1,14 @@
 import JSZip from "jszip";
 import PptxGenJS from "pptxgenjs";
-import { type Deck, type ElementType, isLine } from "../shared/deck";
+import {
+  type Deck,
+  type ElementType,
+  isLine,
+  type Slide,
+} from "../shared/deck";
 import { cornerRadius, layoutText, TEXT_PADDING } from "../shared/render";
+import { transitionXml } from "../shared/transitionXml";
+import { morphPairs } from "../shared/transitions";
 
 // Slides are 960x540 px, and PowerPoint's 16:9 layout is 10x5.625 in.
 const PX_PER_INCH = 96;
@@ -44,22 +51,63 @@ type ReadImage = (src: string) => string | null;
 
 // pptxgenjs writes a paragraph's properties again for each soft line break
 // in it, and PowerPoint only allows them once, so keep the first.
-async function oneParagraphStyleEach(file: Buffer): Promise<Buffer> {
+function oneParagraphStyleEach(xml: string): string {
+  return xml.replace(/<a:p>([\s\S]*?)<\/a:p>/g, (_, inner: string) => {
+    let seen = false;
+    const once = inner.replace(
+      /<a:pPr\b[^>]*?(?:\/>|>[\s\S]*?<\/a:pPr>)/g,
+      (pPr) => (seen ? "" : ((seen = true), pPr)),
+    );
+    return `<a:p>${once}</a:p>`;
+  });
+}
+
+// pptxgenjs has no transitions, so each goes in after the slide's color
+// mapping, where PowerPoint puts it.
+async function fixSlides(file: Buffer, slides: Slide[]): Promise<Buffer> {
   const zip = await JSZip.loadAsync(file);
-  for (const path of Object.keys(zip.files)) {
-    if (!/^ppt\/slides\/slide\d+\.xml$/.test(path)) continue;
-    const xml = await zip.file(path)!.async("string");
-    const fixed = xml.replace(/<a:p>([\s\S]*?)<\/a:p>/g, (_, inner: string) => {
-      let seen = false;
-      const once = inner.replace(
-        /<a:pPr\b[^>]*?(?:\/>|>[\s\S]*?<\/a:pPr>)/g,
-        (pPr) => (seen ? "" : ((seen = true), pPr)),
-      );
-      return `<a:p>${once}</a:p>`;
-    });
-    zip.file(path, fixed);
+  for (const [i, slide] of slides.entries()) {
+    const path = `ppt/slides/slide${i + 1}.xml`;
+    const xml = oneParagraphStyleEach(await zip.file(path)!.async("string"));
+    const transition = transitionXml(slide.transition);
+    zip.file(
+      path,
+      transition
+        ? xml.replace("</p:clrMapOvr>", `</p:clrMapOvr>${transition}`)
+        : xml,
+    );
   }
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+}
+
+// PowerPoint's Morph pairs two boxes on neighboring slides whose names
+// start with "!!" and are otherwise the same. Named boxes keep their name,
+// and boxes Redline pairs without one share the first one's id, so
+// PowerPoint pairs the boxes Redline's own Morph does.
+function morphNames(slides: Slide[]): Map<string, string> {
+  const names = new Map<string, string>();
+  slides.forEach((slide, i) => {
+    for (const el of slide.elements) if (el.name) names.set(el.id, el.name);
+    if (i === 0 || slide.transition.type !== "morph") return;
+    for (const [a, b] of morphPairs(slides[i - 1], slide)) {
+      const name = names.get(a.id) ?? a.id;
+      names.set(a.id, name).set(b.id, name);
+    }
+  });
+  return names;
+}
+
+// A "!!" name for each box, unless two on its slide would share it.
+// pptxgenjs escapes names twice, so characters XML escapes are replaced.
+function objectNames(slide: Slide, names: Map<string, string>) {
+  const wanted = slide.elements.map((el) =>
+    names.get(el.id)?.replace(/[&<>"']/g, "_"),
+  );
+  return wanted.map((name) =>
+    name && wanted.indexOf(name) === wanted.lastIndexOf(name)
+      ? `!!${name}`
+      : undefined,
+  );
 }
 
 // XML 1.0 forbids these even escaped, and PowerPoint refuses a file that has
@@ -77,13 +125,15 @@ export async function exportPptx(
 ): Promise<Buffer> {
   const pptx = new PptxGenJS();
   pptx.layout = "LAYOUT_16x9";
+  const names = morphNames(deck.slides);
   for (const slide of deck.slides) {
+    const objectName = objectNames(slide, names);
     const out = pptx.addSlide();
     const background = hex(slide.background);
     if (background && background !== "FFFFFF")
       out.background = { color: background };
     if (slide.notes) out.addNotes(xmlSafe(slide.notes));
-    for (const el of slide.elements) {
+    for (const [i, el] of slide.elements.entries()) {
       const fill = el.fill === "none" ? undefined : hex(el.fill);
       const stroke = el.stroke === "none" ? undefined : hex(el.stroke);
       const transparency =
@@ -98,6 +148,7 @@ export async function exportPptx(
         rotate: el.rotation || undefined,
         flipH: el.flipH || undefined,
         flipV: el.flipV || undefined,
+        objectName: objectName[i],
       };
       if (isLine(el.type)) {
         if (stroke && el.strokeWidth > 0)
@@ -162,6 +213,8 @@ export async function exportPptx(
         // So it reads back as a text box, not a shape, fill or no fill.
         isTextBox: el.type === "text",
         ...position,
+        // The picture under it has the name.
+        objectName: el.type === "image" ? undefined : objectName[i],
         fill:
           fill && el.type !== "image"
             ? { color: fill, transparency }
@@ -183,7 +236,8 @@ export async function exportPptx(
       });
     }
   }
-  return oneParagraphStyleEach(
+  return fixSlides(
     (await pptx.write({ outputType: "nodebuffer" })) as Buffer,
+    deck.slides,
   );
 }

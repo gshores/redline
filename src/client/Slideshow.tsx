@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Slide } from "../shared/deck";
 import { renderSlideSvg } from "../shared/render";
 import { nextIndex } from "./slideshowKeys";
+import { TransitionPlayer } from "./TransitionPlayer";
 
 // The deck full screen, one slide at a time, as PowerPoint presents it.
 // After the last slide comes a black "end" screen, then it closes.
@@ -15,6 +16,12 @@ export function Slideshow({
   onClose: () => void;
 }) {
   const [index, setIndex] = useState(start);
+  // The slide being moved on from while a transition plays: null for the
+  // black before the first slide, undefined when nothing plays. Going back
+  // or jumping shows the slide at once, as PowerPoint does.
+  const [from, setFrom] = useState<Slide | null | undefined>(null);
+  // Each move plays its own transition, even to a slide shown before.
+  const [move, setMove] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
   // The editor re-renders as the deck changes; full screen is entered once.
   const close = useRef(onClose);
@@ -34,7 +41,11 @@ export function Slideshow({
 
   const go = (to: ReturnType<typeof nextIndex>) => {
     if (to === "close") onClose();
-    else if (to !== null) setIndex(to);
+    else if (to !== null) {
+      setFrom(to === index + 1 ? (slides[index] ?? null) : undefined);
+      setIndex(to);
+      setMove(move + 1);
+    }
   };
 
   useEffect(() => {
@@ -64,10 +75,21 @@ export function Slideshow({
       {ended || !slide ? (
         <p className="slideshow-end">End of slide show. Click to exit.</p>
       ) : (
-        <div
-          className="slideshow-slide"
-          dangerouslySetInnerHTML={{ __html: renderSlideSvg(slide) }}
-        />
+        <div className="slideshow-slide">
+          <div
+            className="slideshow-still"
+            dangerouslySetInnerHTML={{ __html: renderSlideSvg(slide) }}
+          />
+          {from !== undefined && (
+            <TransitionPlayer
+              key={move}
+              from={from}
+              to={slide}
+              transition={slide.transition}
+              onDone={() => setFrom(undefined)}
+            />
+          )}
+        </div>
       )}
     </div>
   );
