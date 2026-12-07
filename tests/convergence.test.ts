@@ -1,6 +1,18 @@
 import { availableParallelism } from "node:os";
 import { Worker } from "node:worker_threads";
 import { describe, expect, it } from "vitest";
+import * as Y from "yjs";
+import {
+  addElement,
+  addSlide,
+  deleteElement,
+  deleteSlide,
+  getElement,
+  moveElement,
+  moveSlide,
+  readDeck,
+  updateElement,
+} from "../src/shared/deck";
 import { type Network, runSeed } from "./fuzz";
 
 // The spec's target is 1,000 seeds of 10,000 operations. That takes a while,
@@ -91,4 +103,78 @@ describe("convergence fuzzing", () => {
     },
     TIMEOUT,
   );
+});
+
+// Jordan and Sam, each with the deck open, and a way to sync them once both
+// have made a change.
+function twoPeople() {
+  const jordan = new Y.Doc();
+  const slideId = addSlide(jordan);
+  const boxId = addElement(jordan, slideId, { type: "text", text: "Old" })!;
+  addElement(jordan, slideId, { type: "rect" });
+  addElement(jordan, slideId, { type: "rect" });
+  addSlide(jordan);
+  addSlide(jordan);
+  const sam = new Y.Doc();
+  Y.applyUpdate(sam, Y.encodeStateAsUpdate(jordan));
+  const sync = () => {
+    Y.applyUpdate(jordan, Y.encodeStateAsUpdate(sam));
+    Y.applyUpdate(sam, Y.encodeStateAsUpdate(jordan));
+  };
+  return { jordan, sam, slideId, boxId, sync };
+}
+
+const slideIds = (doc: Y.Doc) => readDeck(doc).slides.map((s) => s.id);
+const boxIds = (doc: Y.Doc) =>
+  readDeck(doc).slides.flatMap((s) => s.elements.map((el) => el.id));
+
+describe("moving the same slide or box at the same time", () => {
+  it("shows one copy of a box two people reordered at once", () => {
+    const { jordan, sam, boxId, sync } = twoPeople();
+    moveElement(jordan, boxId, 2);
+    moveElement(sam, boxId, 1);
+    sync();
+    expect(boxIds(jordan).filter((id) => id === boxId)).toHaveLength(1);
+    expect(boxIds(jordan)).toHaveLength(3);
+    expect(readDeck(sam)).toEqual(readDeck(jordan));
+  });
+
+  it("edits the copy everyone sees", () => {
+    const { jordan, sam, slideId, boxId, sync } = twoPeople();
+    moveSlide(jordan, slideId, 2);
+    moveSlide(sam, slideId, 1);
+    sync();
+    updateElement(sam, boxId, { text: "New" });
+    sync();
+    expect(getElement(jordan, boxId)?.text).toBe("New");
+    expect(
+      readDeck(jordan).slides.find((s) => s.id === slideId)?.elements[0],
+    ).toMatchObject({ id: boxId, text: "New" });
+  });
+
+  it("never brings an old copy back when the slide or box is moved or deleted again", () => {
+    const { jordan, sam, slideId, boxId, sync } = twoPeople();
+    moveSlide(jordan, slideId, 2);
+    moveSlide(sam, slideId, 1);
+    moveElement(jordan, boxId, 2);
+    moveElement(sam, boxId, 1);
+    sync();
+    updateElement(jordan, boxId, { text: "New" });
+    moveSlide(jordan, slideId, 0);
+    moveElement(jordan, boxId, 2);
+    sync();
+    expect(slideIds(sam)[0]).toBe(slideId);
+    expect(readDeck(sam).slides[0].elements[2]).toMatchObject({
+      id: boxId,
+      text: "New",
+    });
+    expect(readDeck(sam).slides).toHaveLength(3);
+    expect(readDeck(sam).slides[0].elements).toHaveLength(3);
+
+    deleteElement(sam, boxId);
+    deleteSlide(sam, slideId);
+    sync();
+    expect(getElement(jordan, boxId)).toBeNull();
+    expect(slideIds(jordan)).not.toContain(slideId);
+  });
 });

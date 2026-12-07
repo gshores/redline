@@ -142,6 +142,22 @@ describe("review report", () => {
     );
   });
 
+  it("escapes a status and leaves out a color that anyone could write in", () => {
+    const { doc, accepted } = reviewedDeck();
+    // Anyone with the deck open can write this into the shared map.
+    const p = listProposals(doc).find((x) => x.id === accepted.id)!;
+    doc.getMap("proposals").set(p.id, {
+      ...p,
+      status: "<img src=x onerror=alert(1)>",
+      agent: { name: "Claude", color: "red;background:url(https://x.test)" },
+    });
+    const html = reportFor(doc);
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt; by Jordan");
+    expect(html).not.toContain("<img src=x");
+    expect(html).not.toContain("x.test");
+    expect(html).toContain('<b style="color:#a855f7">Claude (Sam)</b>');
+  });
+
   it("leaves out suggestions decided outside the range", () => {
     const { doc } = reviewedDeck();
     saveVersion(doc, "After review", "Jordan");

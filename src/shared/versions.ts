@@ -4,6 +4,7 @@ import {
   addSlide,
   addTable,
   type Deck,
+  dropCopies,
   ELEMENT_KEYS,
   hasAllFields,
   newId,
@@ -37,24 +38,70 @@ export function versionsMap(doc: Y.Doc): Y.Map<Version> {
   return doc.getMap<Version>("versions");
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isTable(table: unknown): boolean {
+  return (
+    isObject(table) &&
+    typeof table.id === "string" &&
+    typeof table.name === "string" &&
+    isFiniteNumber(table.rows) &&
+    isFiniteNumber(table.cols) &&
+    Array.isArray(table.cells) &&
+    table.cells.every(
+      (row) =>
+        Array.isArray(row) && row.every((cell) => typeof cell === "string"),
+    )
+  );
+}
+
+// Anyone with the deck open can write anything into the shared versions, and
+// one that isn't shaped like a version would otherwise break every accept,
+// restore and save, since each of them reads them all.
+function isVersion(value: unknown): value is Version {
+  if (!isObject(value) || !isObject(value.deck)) return false;
+  const { slides, tables } = value.deck;
+  return (
+    typeof value.id === "string" &&
+    typeof value.name === "string" &&
+    typeof value.savedBy === "string" &&
+    isFiniteNumber(value.createdAt) &&
+    typeof value.auto === "boolean" &&
+    Array.isArray(slides) &&
+    slides.every(isObject) &&
+    Array.isArray(tables) &&
+    tables.every(isTable)
+  );
+}
+
 // Versions saved before a slide or box field existed read with its default,
 // as the deck does. Each saved version is filled in once, so it keeps one deck
 // object and its strings stay cached below. Versions that have every field
 // are used as they are: a copy of each would double what versions take up.
-const filledIn = new WeakMap<Version, Version>();
+// One that isn't a version at all reads as null.
+const filledIn = new WeakMap<Version, Version | null>();
 
-function withDefaults(version: Version): Version {
+function withDefaults(version: Version): Version | null {
+  if (!isObject(version)) return null;
   let found = filledIn.get(version);
-  if (!found) {
-    found = version.deck.slides.every(hasAllFields)
-      ? version
-      : {
-          ...version,
-          deck: {
-            ...version.deck,
-            slides: version.deck.slides.map(slideWithDefaults),
-          },
-        };
+  if (found === undefined) {
+    found = !isVersion(version)
+      ? null
+      : version.deck.slides.every(hasAllFields)
+        ? version
+        : {
+            ...version,
+            deck: {
+              ...version.deck,
+              slides: version.deck.slides.map(slideWithDefaults),
+            },
+          };
     filledIn.set(version, found);
   }
   return found;
@@ -65,9 +112,10 @@ function withDefaults(version: Version): Version {
 // report can tell which side of a version each decision falls on.
 export function nextTime(doc: Y.Doc): number {
   let last = 0;
-  for (const v of versionsMap(doc).values()) last = Math.max(last, v.createdAt);
+  for (const v of listVersions(doc)) last = Math.max(last, v.createdAt);
   for (const p of doc.getMap<Proposal>("proposals").values())
-    last = Math.max(last, p.decidedAt ?? 0);
+    if (isObject(p) && isFiniteNumber(p.decidedAt))
+      last = Math.max(last, p.decidedAt);
   return Math.max(Date.now(), last + 1);
 }
 
@@ -75,6 +123,7 @@ export function nextTime(doc: Y.Doc): number {
 export function listVersions(doc: Y.Doc): Version[] {
   return [...versionsMap(doc).values()]
     .map(withDefaults)
+    .filter((v) => v !== null)
     .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
 }
 
@@ -150,8 +199,8 @@ export function restoreVersion(
   let restored = false;
   doc.transact(() => {
     const saved = versionsMap(doc).get(versionId);
-    if (!saved) return;
-    const version = withDefaults(saved);
+    const version = saved && withDefaults(saved);
+    if (!version) return;
     saveVersion(doc, `Before restoring "${version.name}"`, restoredBy, {
       auto: true,
     });
@@ -188,11 +237,12 @@ export function restoreSlide(
   let restored = false;
   doc.transact(() => {
     const saved = versionsMap(doc).get(versionId);
-    if (!saved) return;
-    const version = withDefaults(saved);
+    const version = saved && withDefaults(saved);
+    if (!version) return;
     const then = version.deck.slides.findIndex((s) => s.id === slideId);
     if (then < 0) return;
     const slide = version.deck.slides[then];
+    dropCopies(doc);
     const current = readDeck(doc).slides;
     const now = current.findIndex((s) => s.id === slideId);
     const index = now >= 0 ? now : then;

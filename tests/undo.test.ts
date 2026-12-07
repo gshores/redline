@@ -98,6 +98,36 @@ describe("undo and redo", () => {
     expect(getElement(jordan, box.id)?.text).toBe(box.text);
   });
 
+  it("undoes two quick accepts one at a time", () => {
+    const { server, jordan, undo } = pair();
+    const [a, b] = readDeck(jordan).slides[0].elements;
+    const suggest = (id: string, text: string) =>
+      addProposal(server, claude, text, {
+        kind: "updateElement",
+        elementId: id,
+        baseVersion: elementVersion(getElement(server, id)!),
+        changes: { text },
+      });
+    const first = suggest(a.id, "First");
+    const second = suggest(b.id, "Second");
+    const statuses = () =>
+      [first, second].map(
+        (p) => listProposals(jordan).find((x) => x.id === p.id)?.status,
+      );
+    acceptProposal(jordan, first.id, "Jordan");
+    rejectProposal(jordan, second.id, "Jordan");
+    updateElement(jordan, a.id, { text: "Typed" });
+
+    undo.undo();
+    expect(getElement(jordan, a.id)?.text).toBe("First");
+    expect(statuses()).toEqual(["accepted", "rejected"]);
+    undo.undo();
+    expect(statuses()).toEqual(["accepted", "pending"]);
+    undo.undo();
+    expect(getElement(jordan, a.id)?.text).toBe(a.text);
+    expect(statuses()).toEqual(["pending", "pending"]);
+  });
+
   it("undoes table edits but not saving a version", () => {
     const { jordan, undo } = pair();
     const table = readDeck(jordan).tables[0];

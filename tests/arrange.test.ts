@@ -74,7 +74,7 @@ describe("duplicating and moving", () => {
     expect(getElement(doc, box.id)?.text).toBe("Moved and edited");
   });
 
-  it("shows a slide twice when two people move it at once, the same for both", () => {
+  it("shows a slide once when two people move it at once, the same for both", () => {
     const a = demo();
     const b = new Y.Doc();
     Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
@@ -85,7 +85,8 @@ describe("duplicating and moving", () => {
     Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
 
     expect(readDeck(a)).toEqual(readDeck(b));
-    expect(readDeck(a).slides.filter((s) => s.id === id)).toHaveLength(2);
+    expect(readDeck(a).slides.filter((s) => s.id === id)).toHaveLength(1);
+    expect(readDeck(a).slides).toHaveLength(3);
   });
 
   it("keeps a move inside the deck, and does nothing for no move", () => {

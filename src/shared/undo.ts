@@ -9,8 +9,23 @@ import { proposalsMap } from "./proposals";
 // undone here. Saved versions aren't part of it; they're deleted on purpose.
 // Who changed each box goes back with the change itself.
 export function createUndoManager(doc: Y.Doc): Y.UndoManager {
-  return new Y.UndoManager(
-    [slidesArray(doc), tablesMap(doc), proposalsMap(doc), blameMap(doc)],
-    { trackedOrigins: new Set([null]) },
+  const proposals = proposalsMap(doc);
+  const decides = (changed: Map<unknown, unknown>) => changed.has(proposals);
+  // Quick edits are grouped into one step, but two accepts a moment apart
+  // are two decisions, so each one starts and ends a step of its own.
+  const manager: Y.UndoManager = new Y.UndoManager(
+    [slidesArray(doc), tablesMap(doc), proposals, blameMap(doc)],
+    {
+      trackedOrigins: new Set([null]),
+      captureTransaction: (transaction) => {
+        if (transaction.local && decides(transaction.changedParentTypes))
+          manager.stopCapturing();
+        return true;
+      },
+    },
   );
+  manager.on("stack-item-added", ({ changedParentTypes }) => {
+    if (decides(changedParentTypes)) manager.stopCapturing();
+  });
+  return manager;
 }

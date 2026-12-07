@@ -459,8 +459,8 @@ transparency, pictures, backgrounds and speaker notes.
   out of Earlier changes. Changing which boxes are in front isn't recorded.
 - **Moving a slide puts in a copy of it.** Yjs lists can't move items, so
   an edit someone makes to that slide while the move is on its way to them is
-  lost, and if two people move the same slide at the same moment it shows up
-  twice (delete one).
+  lost. If two people move the same slide or box at the same moment, or
+  restore at the same moment, everyone sees the same one copy of it.
 - **One look per box.** A box has one font, size, color and list style for
   all its text. Imports take the one most of the text uses, so mixed styles
   within a box (a bold word, a heading line above bullets) are lost.

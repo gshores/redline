@@ -190,6 +190,45 @@ describe("version history", () => {
     expect(getElement(jordan, box.id)?.text).toBe(box.text);
     expect(readDeck(sam)).toEqual(readDeck(jordan));
   });
+
+  it("shows each slide once when two people restore at the same time", () => {
+    const { doc: jordan } = demo();
+    const saved = readDeck(jordan);
+    const id = saveVersion(jordan, "Start", "Jordan");
+    const sam = new Y.Doc();
+    Y.applyUpdate(sam, Y.encodeStateAsUpdate(jordan));
+
+    restoreVersion(jordan, id, "Jordan");
+    restoreVersion(sam, id, "Sam");
+    Y.applyUpdate(sam, Y.encodeStateAsUpdate(jordan));
+    Y.applyUpdate(jordan, Y.encodeStateAsUpdate(sam));
+
+    expect(readDeck(jordan)).toEqual(saved);
+    expect(readDeck(sam)).toEqual(saved);
+  });
+
+  it("skips a version that isn't shaped like one, instead of breaking", () => {
+    const { doc, box } = demo();
+    const id = saveVersion(doc, "Start", "Jordan");
+    // Anyone with the deck open can write this into the shared map.
+    const versions = doc.getMap("versions");
+    versions.set("bad", { id: "bad", name: "x", createdAt: 1 });
+    versions.set("worse", null);
+    versions.set("late", { ...versions.get(id)!, createdAt: "soon" });
+
+    expect(listVersions(doc).map((v) => v.id)).toEqual([id]);
+    const p = addProposal(doc, claude, "Edit", {
+      kind: "updateElement",
+      elementId: box.id,
+      baseVersion: elementVersion(getElement(doc, box.id)!),
+      changes: { text: "Claude's" },
+    });
+    expect(acceptProposal(doc, p.id, "Jordan").ok).toBe(true);
+    expect(restoreVersion(doc, "bad", "Jordan")).toBe(false);
+    expect(restoreSlide(doc, "bad", "x", "Jordan")).toBe(false);
+    expect(restoreVersion(doc, id, "Jordan")).toBe(true);
+    expect(getElement(doc, box.id)?.text).toBe(box.text);
+  });
 });
 
 function getElementVersion(doc: Y.Doc, id: string) {
@@ -274,6 +313,35 @@ describe("restoreSlide", () => {
     });
     restoreSlide(doc, id, slideId, "Sam");
     expect(staleReason(doc, proposal.op)).not.toBeNull();
+  });
+
+  it("shows the slide once when two people restore it at the same time", () => {
+    const { doc: jordan } = demo();
+    const slideId = readDeck(jordan).slides[0].id;
+    const id = saveVersion(jordan, "Start", "Jordan");
+    updateElement(jordan, readDeck(jordan).slides[0].elements[0].id, {
+      text: "Changed",
+    });
+    const sam = new Y.Doc();
+    Y.applyUpdate(sam, Y.encodeStateAsUpdate(jordan));
+
+    restoreSlide(jordan, id, slideId, "Jordan");
+    restoreSlide(sam, id, slideId, "Sam");
+    Y.applyUpdate(sam, Y.encodeStateAsUpdate(jordan));
+    Y.applyUpdate(jordan, Y.encodeStateAsUpdate(sam));
+
+    const saved = listVersions(jordan).find((v) => v.id === id)!.deck;
+    expect(readDeck(jordan).slides).toEqual(saved.slides);
+    expect(readDeck(sam)).toEqual(readDeck(jordan));
+
+    // Restoring it again leaves one copy in the document, not just on screen.
+    restoreSlide(sam, id, slideId, "Sam");
+    expect(
+      sam
+        .getArray<Y.Map<unknown>>("slides")
+        .toArray()
+        .filter((s) => s.get("id") === slideId),
+    ).toHaveLength(1);
   });
 
   it("does nothing for a version or slide that isn't there", () => {

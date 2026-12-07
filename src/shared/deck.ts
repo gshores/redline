@@ -348,8 +348,7 @@ function tableToJSON(table: Y.Map<unknown>): SourceTable {
 // table, so a bad write can't stop the deck from showing.
 export function readDeck(doc: Y.Doc): Deck {
   const slides: Slide[] = [];
-  for (const slide of slidesArray(doc)) {
-    if (!(slide instanceof Y.Map)) continue;
+  for (const slide of shownSlides(doc)) {
     const elements = slide.get("elements");
     slides.push({
       ...slideWithDefaults({
@@ -359,10 +358,9 @@ export function readDeck(doc: Y.Doc): Deck {
       }),
       elements:
         elements instanceof Y.Array
-          ? elements
-              .toArray()
-              .filter((el) => el instanceof Y.Map)
-              .map(elementToJSON)
+          ? firstOfEachId(
+              elements.toArray().filter((el) => el instanceof Y.Map),
+            ).map(elementToJSON)
           : [],
     });
   }
@@ -376,6 +374,51 @@ export function readTables(doc: Y.Doc): SourceTable[] {
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
+// Two people moving or restoring the same slide at once each put in a copy
+// with its id, and two people moving the same box each put in a copy of the
+// box. Every client has the copies in the same order, so all of them show
+// the first copy and leave the rest out, and edits by id go to that one.
+function firstOfEachId(items: Y.Map<unknown>[]): Y.Map<unknown>[] {
+  const seen = new Set<unknown>();
+  return items.filter((item) => {
+    const id = item.get("id");
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+export function shownSlides(doc: Y.Doc): Y.Map<unknown>[] {
+  return firstOfEachId(
+    slidesArray(doc)
+      .toArray()
+      .filter((slide) => slide instanceof Y.Map),
+  );
+}
+
+function dropRepeats(array: Y.Array<Y.Map<unknown>>) {
+  const items = array.toArray();
+  const shown = new Set(
+    firstOfEachId(items.filter((item) => item instanceof Y.Map)),
+  );
+  for (let i = items.length - 1; i >= 0; i--)
+    if (items[i] instanceof Y.Map && !shown.has(items[i])) array.delete(i, 1);
+}
+
+// Deletes the copies nobody sees (see firstOfEachId). Otherwise deleting or
+// moving a slide or box would bring an old copy of it into view, and an
+// index into the deck wouldn't mean the same as it does in readDeck.
+export function dropCopies(doc: Y.Doc): void {
+  doc.transact(() => {
+    dropRepeats(slidesArray(doc));
+    for (const slide of shownSlides(doc)) {
+      const elements = slide.get("elements");
+      if (elements instanceof Y.Array)
+        dropRepeats(elements as Y.Array<Y.Map<unknown>>);
+    }
+  });
+}
+
 export function findSlide(doc: Y.Doc, slideId: string) {
   const slides = slidesArray(doc).toArray();
   const index = slides.findIndex((slide) => slide.get("id") === slideId);
@@ -383,7 +426,7 @@ export function findSlide(doc: Y.Doc, slideId: string) {
 }
 
 export function findElement(doc: Y.Doc, elementId: string) {
-  for (const slide of slidesArray(doc)) {
+  for (const slide of shownSlides(doc)) {
     // One toArray is about twice as fast as calling get(i) for each box.
     const elements = elementsOf(slide).toArray();
     const index = elements.findIndex((el) => el.get("id") === elementId);
@@ -479,6 +522,7 @@ export function setNotes(doc: Y.Doc, slideId: string, notes: string): void {
 
 export function deleteSlide(doc: Y.Doc, slideId: string): void {
   doc.transact(() => {
+    dropCopies(doc);
     const found = findSlide(doc, slideId);
     if (found) slidesArray(doc).delete(found.index, 1);
   });
@@ -488,6 +532,7 @@ export function deleteSlide(doc: Y.Doc, slideId: string): void {
 export function duplicateSlide(doc: Y.Doc, slideId: string): string | null {
   let id: string | null = null;
   doc.transact(() => {
+    dropCopies(doc);
     const found = findSlide(doc, slideId);
     if (!found) return;
     const originals = elementsOf(found.slide).map(elementToJSON);
@@ -516,6 +561,7 @@ export function moveSlide(
 ): boolean {
   let moved = false;
   doc.transact(() => {
+    dropCopies(doc);
     const found = findSlide(doc, slideId);
     if (!found) return;
     const slides = slidesArray(doc);
@@ -616,6 +662,7 @@ export function moveElement(
 ): boolean {
   let moved = false;
   doc.transact(() => {
+    dropCopies(doc);
     const found = findElement(doc, elementId);
     if (!found) return;
     const elements = elementsOf(found.slide);
@@ -631,6 +678,7 @@ export function moveElement(
 
 export function deleteElement(doc: Y.Doc, elementId: string): void {
   doc.transact(() => {
+    dropCopies(doc);
     const found = findElement(doc, elementId);
     if (found) elementsOf(found.slide).delete(found.index, 1);
   });

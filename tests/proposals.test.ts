@@ -398,3 +398,34 @@ describe("rejecting with a note and revising", () => {
     ).toEqual(["other", "v3"]);
   });
 });
+
+describe("two people deciding at once", () => {
+  const sync = (a: Y.Doc, b: Y.Doc) => {
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+  };
+
+  it("adds a suggested box and slide once when both accept it", () => {
+    const { doc, slideId } = deckWithTitle();
+    const p = addProposal(doc, claude, "Add a box and a slide", {
+      kind: "changeSet",
+      ops: [
+        { kind: "addElement", slideId, element: { type: "rect" } },
+        { kind: "addSlide", ref: "new" },
+        { kind: "addElement", slideId: "new", element: { type: "ellipse" } },
+      ],
+    });
+    const other = new Y.Doc();
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(doc));
+    expect(acceptProposal(doc, p.id, "Jordan").ok).toBe(true);
+    expect(acceptProposal(other, p.id, "Sam").ok).toBe(true);
+    sync(doc, other);
+    for (const d of [doc, other]) {
+      const { slides } = readDeck(d);
+      expect(slides).toHaveLength(2);
+      expect(slides[0].elements).toHaveLength(2);
+      expect(slides[1].elements).toHaveLength(1);
+    }
+    expect(readDeck(doc)).toEqual(readDeck(other));
+  });
+});

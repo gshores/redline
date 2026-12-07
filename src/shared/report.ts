@@ -44,13 +44,18 @@ function plural(count: number, one: string, many = `${one}s`) {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+// Anyone with the deck open can write anything into a proposal, and escaping
+// alone would still let a color carry other styles into the page.
 function agentName(p: Proposal): string {
-  return `<b style="color:${escape(p.agent.color)}">${escape(p.agent.name)}</b>`;
+  const style = /^#[0-9a-f]{6}$/i.test(p.agent.color)
+    ? ` style="color:${p.agent.color}"`
+    : "";
+  return `<b${style}>${escape(p.agent.name)}</b>`;
 }
 
 function decision(p: Proposal): string {
   const when = p.decidedAt ? `, ${formatTime(p.decidedAt)}` : "";
-  return `${p.status} by ${escape(p.decidedBy ?? "someone")}${when}`;
+  return `${escape(p.status)} by ${escape(p.decidedBy ?? "someone")}${when}`;
 }
 
 function suggestedBy(suggestions: Proposal[] | undefined): string {
@@ -190,7 +195,7 @@ export function reviewReport(input: ReportInput): string {
 ${decided
   .map(
     (p) =>
-      `<tr><td>${formatTime(p.decidedAt!)}</td><td>${agentName(p)}</td><td>${escape(p.summary)}</td><td class="${p.status}">${p.status} by ${escape(p.decidedBy ?? "someone")}</td><td>${formatTime(p.createdAt)}</td></tr>`,
+      `<tr><td>${formatTime(p.decidedAt!)}</td><td>${agentName(p)}</td><td>${escape(p.summary)}</td><td class="${escape(p.status)}">${escape(p.status)} by ${escape(p.decidedBy ?? "someone")}</td><td>${formatTime(p.createdAt)}</td></tr>`,
   )
   .join("\n")}
 </table>`

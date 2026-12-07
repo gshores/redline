@@ -23,7 +23,7 @@ import {
   newId,
   readDeck,
   setNotes,
-  slidesArray,
+  shownSlides,
   updateElement,
   withDefaults,
 } from "../shared/deck";
@@ -129,7 +129,7 @@ export function App() {
             peers={peers}
             slideIds={
               connection
-                ? slidesArray(connection.doc).map((s) => s.get("id") as string)
+                ? shownSlides(connection.doc).map((s) => s.get("id") as string)
                 : []
             }
           />

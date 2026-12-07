@@ -505,7 +505,10 @@ export function acceptProposal(
     );
     const createdIds = applyOps(
       doc,
-      part ? keptEdits(proposal.op, part).map((e) => e.op) : opsOf(proposal.op),
+      proposal.id,
+      part
+        ? keptEdits(proposal.op, part)
+        : opsOf(proposal.op).map((op, edit) => ({ op, edit })),
       changeBy(doc, decidedBy, {
         proposalId: proposal.id,
         agent: proposal.agent,
@@ -541,16 +544,24 @@ export function canOverride(
 }
 
 // Applies edits in order, swapping each slide ref for the id the slide got.
-// Returns the ids of the slides and boxes it added.
-function applyOps(doc: Y.Doc, ops: ProposalOp[], change: Change): string[] {
+// Returns the ids of the slides and boxes it added. Each gets an id made from
+// the proposal's and the edit's place in it, so two people accepting at the
+// same moment add the same slide or box, which every reader sees once.
+function applyOps(
+  doc: Y.Doc,
+  proposalId: string,
+  edits: { op: ProposalOp; edit: number }[],
+  change: Change,
+): string[] {
   const refs = new Map<string, string>();
   const created: string[] = [];
-  for (const op of ops) {
+  for (const { op, edit } of edits) {
     const id = applyOp(
       doc,
       op.kind === "addElement" || op.kind === "setBackground"
         ? { ...op, slideId: refs.get(op.slideId) ?? op.slideId }
         : op,
+      `${proposalId}-${edit}`,
       change,
     );
     if (id) created.push(id);
@@ -559,7 +570,12 @@ function applyOps(doc: Y.Doc, ops: ProposalOp[], change: Change): string[] {
   return created;
 }
 
-function applyOp(doc: Y.Doc, op: ProposalOp, change: Change): string | null {
+function applyOp(
+  doc: Y.Doc,
+  op: ProposalOp,
+  idIfNew: string,
+  change: Change,
+): string | null {
   switch (op.kind) {
     case "updateElement":
       updateElement(doc, op.elementId, op.changes, change);
@@ -568,12 +584,17 @@ function applyOp(doc: Y.Doc, op: ProposalOp, change: Change): string | null {
       deleteElement(doc, op.elementId);
       return null;
     case "addElement":
-      return addElement(doc, op.slideId, op.element, {
-        ...change,
-        note: "Added",
-      });
+      return addElement(
+        doc,
+        op.slideId,
+        { ...op.element, id: idIfNew },
+        {
+          ...change,
+          note: "Added",
+        },
+      );
     case "addSlide":
-      return addSlide(doc, { index: op.index });
+      return addSlide(doc, { id: idIfNew, index: op.index });
     case "setBackground":
       setBackground(doc, op.slideId, op.color);
       return null;
