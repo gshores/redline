@@ -237,8 +237,17 @@ function folding(
     `translate(${n(x)}px, ${n(y)}px) ${turn} translate(${n(-x)}px, ${n(-y)}px)`;
   const specs: Spec[] = [still("to")];
   for (const piece of pieces) {
+    // Each piece reaches a pixel past its edges, so the slide underneath
+    // doesn't show through the seams between pieces lying flat.
+    const cx =
+      piece.points.reduce((sum, p) => sum + p[0], 0) / piece.points.length;
+    const cy =
+      piece.points.reduce((sum, p) => sum + p[1], 0) / piece.points.length;
     const clipPath = polygon(
-      piece.points.map(([x, y]) => [x / width, y / height]),
+      piece.points.map(([x, y]) => {
+        const out = Math.hypot(x - cx, y - cy) || 1;
+        return [(x + (x - cx) / out) / width, (y + (y - cy) / out) / height];
+      }),
     );
     for (const back of [false, true])
       specs.push({
