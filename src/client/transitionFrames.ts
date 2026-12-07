@@ -281,7 +281,7 @@ function folding(
 // A paper plane: the two corners at the nose fold in to the middle, the
 // slide folds in half along its length, the wings fold out, and the plane
 // flies off.
-function airplane(width: number, side: number, wing = 1): Plan {
+function airplane(width: number, side: number): Plan {
   const W = width;
   const h = (width * 9) / 32;
   // The wing crease, this far from the open edge.
@@ -309,7 +309,7 @@ function airplane(width: number, side: number, wing = 1): Plan {
   const wings = [1, -1].map((k): Fold => ({
     at: [0, k > 0 ? c : 2 * h - c],
     dir: [1, 0],
-    angle: (t) => wing * k * 90 * phase(t, 0.48, 0.66),
+    angle: (t) => k * 90 * phase(t, 0.48, 0.66),
   }));
   // The corner flaps are cut where the wing crease crosses them once
   // they're folded in.

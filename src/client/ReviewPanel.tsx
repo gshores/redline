@@ -33,6 +33,7 @@ import {
 import {
   describeTransition,
   NO_TRANSITION,
+  TRANSITIONS,
   type Transition,
   transitionWithDefaults,
 } from "../shared/transitions";
@@ -166,12 +167,14 @@ function PlayTransitions({
         return (
           <button
             key={i}
+            title={describeTransition(after.slides[k].transition)}
             onClick={(e) => {
               e.stopPropagation();
               onPlay(id!, after.slides[k - 1] ?? null, after.slides[k]);
             }}
           >
-            ▶ Play slide {k + 1}'s transition
+            ▶ Play {TRANSITIONS[after.slides[k].transition.type].label} on slide{" "}
+            {k + 1}
           </button>
         );
       })}
