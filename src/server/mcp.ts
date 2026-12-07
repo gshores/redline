@@ -4,14 +4,16 @@ import express from "express";
 import type * as Y from "yjs";
 import { z } from "zod";
 import {
+  type Deck,
   elementVersion,
   findElement,
   findSlide,
   LINES,
   readDeck,
   SHAPES,
+  slidesArray,
 } from "../shared/deck";
-import { lintDeck } from "../shared/lint";
+import { type LintIssue, lintDeck } from "../shared/lint";
 import type { AgentLook } from "../shared/presence";
 import {
   addProposal,
@@ -22,9 +24,11 @@ import {
   opsOf,
   proposalChain,
   type ProposalOp,
+  proposalsMap,
   reviseProposal,
   staleReason,
 } from "../shared/proposals";
+import { newBoxId, proposedDeck, touchedSlides } from "../shared/preview";
 import { renderSlideSvg } from "../shared/render";
 import {
   type AgentRequest,
@@ -34,10 +38,13 @@ import {
   listRequests,
   requestsMap,
 } from "../shared/requests";
+import { IMAGE_SRC } from "./images";
 import { type AgentToken, findAgent } from "./tokens";
 
 export interface DeckSource {
   withDeck<T>(deckId: string, fn: (doc: Y.Doc) => T): Promise<T>;
+  // Every deck withDeck can open.
+  deckIds(): string[];
   // Shows people in the editor where an agent is looking. Never a deck change.
   showAgent(deckId: string, agent: Agent, look: AgentLook): void;
 }
@@ -133,7 +140,25 @@ const boxFields = {
     .max(1)
     .optional()
     .describe("How solid the fill or picture is, 0 to 1."),
+  src: z
+    .string()
+    .max(200)
+    .optional()
+    .describe(
+      "For picture boxes only: the `src` of a picture already in this deck, from read_deck. Other addresses are refused.",
+    ),
 };
+
+const colorField = z
+  .string()
+  .regex(/^#[0-9a-fA-F]{6}$/)
+  .describe('Hex color like "#0f172a".');
+
+// Big enough to restyle several slides in one set (redesigning one slide
+// took an agent 76 edits), small enough that a set still fits the 1 MB
+// request limit, a person can read its card, and accepting it stays one
+// quick transaction. A bigger restyle goes in one set per section.
+export const MAX_EDITS = 500;
 
 const requestIdField = z
   .string()
@@ -148,7 +173,9 @@ const boxRef = {
   baseVersion: z.string().describe("The box's version from read_deck."),
 };
 
-const boxType = z.enum(["text", ...SHAPES, ...LINES]);
+const boxType = z
+  .enum(["text", "image", ...SHAPES, ...LINES])
+  .describe("A picture (image) needs the `src` of one already in the deck.");
 
 const slidePosition = (counting: string) =>
   z
@@ -186,8 +213,17 @@ const editField = z.discriminatedUnion("kind", [
       .max(40)
       .optional()
       .describe(
-        'A name for the new slide, like "new-agenda", so later edits in this set can add boxes to it.',
+        'A name for the new slide, like "new-agenda", so later edits in this set can add boxes to it or set its background.',
       ),
+  }),
+  z.object({
+    kind: z.literal("set_background"),
+    slideId: z
+      .string()
+      .describe(
+        "A slide id from read_deck, or the ref of a slide an earlier edit in this set adds.",
+      ),
+    color: colorField,
   }),
 ]);
 type Edit = z.infer<typeof editField>;
@@ -218,7 +254,98 @@ function editToOp(edit: Edit): ProposalOp | string {
         ...(edit.position === undefined ? {} : { index: edit.position - 1 }),
         ...(edit.ref === undefined ? {} : { ref: edit.ref }),
       };
+    case "set_background":
+      return {
+        kind: "setBackground",
+        slideId: edit.slideId,
+        color: edit.color,
+      };
   }
+}
+
+// Edits as one proposal holds them: one edit alone, or a change set.
+function editsToChange(edits: Edit[], asSet: boolean): ProposedChange | string {
+  const ops: ProposalOp[] = [];
+  for (const [i, edit] of edits.entries()) {
+    const op = editToOp(edit);
+    if (typeof op === "string")
+      return asSet || edits.length > 1 ? `Edit ${i + 1}: ${op}` : op;
+    ops.push(op);
+  }
+  return asSet || ops.length > 1 ? { kind: "changeSet", ops } : ops[0];
+}
+
+// Agents can only use pictures that are already in the deck. The image store
+// holds only what people uploaded, so no outside address reaches a slide.
+function pictureProblem(deck: Deck, change: ProposedChange): string | null {
+  const boxes = deck.slides.flatMap((s) => s.elements);
+  const pictures = new Set(
+    boxes
+      .filter((el) => el.type === "image" && IMAGE_SRC.test(el.src))
+      .map((el) => el.src),
+  );
+  const ops = opsOf(change);
+  for (const [i, op] of ops.entries()) {
+    const at = ops.length > 1 ? `Edit ${i + 1}: ` : "";
+    let src: string | undefined;
+    let isPicture: boolean;
+    if (op.kind === "addElement") {
+      src = op.element.src;
+      isPicture = op.element.type === "image";
+      if (isPicture && src === undefined)
+        return `${at}A picture needs the src of a picture already in this deck.`;
+    } else if (op.kind === "updateElement") {
+      src = op.changes.src;
+      isPicture = boxes.find((el) => el.id === op.elementId)?.type === "image";
+    } else continue;
+    if (src === undefined) continue;
+    if (!isPicture) return `${at}Only picture boxes have a src.`;
+    if (!pictures.has(src))
+      return `${at}"${src}" isn't a picture in this deck. Use the src of a picture box from read_deck.`;
+  }
+  return null;
+}
+
+// Why a proposal can't be queued as it is, or null if it can.
+function proposalProblem(doc: Y.Doc, change: ProposedChange): string | null {
+  const problem =
+    change.kind === "changeSet" ? changeSetProblem(doc, change.ops) : null;
+  if (problem) return problem;
+  const stale = staleReason(doc, change);
+  if (stale) return `${stale} Read the deck again and retry.`;
+  return pictureProblem(readDeck(doc), change);
+}
+
+// A lint issue as an agent can act on it. A box the proposal adds has no id
+// yet, so it's named by the edit that adds it.
+function describeIssue(change: ProposedChange, issue: LintIssue) {
+  const edit = opsOf(change).findIndex(
+    (_, i) => newBoxId(i) === issue.elementId,
+  );
+  return {
+    slide: issue.slideNumber,
+    ...(edit >= 0 ? { addedByEdit: edit + 1 } : { boxId: issue.elementId }),
+    kind: issue.kind,
+    message: issue.message,
+  };
+}
+
+// What accepting the proposal would do to the lint results: the warnings it
+// would add and the ones it would clear.
+function lintChange(deck: Deck, change: ProposedChange) {
+  const key = (i: LintIssue) => `${i.elementId} ${i.kind} ${i.message}`;
+  const before = lintDeck(deck);
+  const after = lintDeck(proposedDeck(deck, change));
+  const had = new Set(before.map(key));
+  const has = new Set(after.map(key));
+  return {
+    added: after
+      .filter((i) => !had.has(key(i)))
+      .map((i) => describeIssue(change, i)),
+    fixed: before
+      .filter((i) => !has.has(key(i)))
+      .map((i) => describeIssue(change, i)),
+  };
 }
 
 // How often wait_for_request looks for a new request.
@@ -261,7 +388,11 @@ function lookAt(doc: Y.Doc, change: ProposedChange): AgentLook {
   const elementIds: string[] = [];
   let slideId: string | undefined;
   for (const op of opsOf(change)) {
-    if (op.kind === "addElement" && !slideId && findSlide(doc, op.slideId))
+    if (
+      (op.kind === "addElement" || op.kind === "setBackground") &&
+      !slideId &&
+      findSlide(doc, op.slideId)
+    )
       slideId = op.slideId;
     if (op.kind !== "updateElement" && op.kind !== "deleteElement") continue;
     const found = findElement(doc, op.elementId);
@@ -292,15 +423,13 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
   ) =>
     decks.withDeck(deck, (doc) => {
       show(deck, lookAt(doc, op));
-      const problem =
-        op.kind === "changeSet" ? changeSetProblem(doc, op.ops) : null;
+      const problem = proposalProblem(doc, op);
       if (problem) return error(problem);
-      const stale = staleReason(doc, op);
-      if (stale) return error(`${stale} Read the deck again and retry.`);
       if (requestId) {
         const cant = cantWorkOn(requestsMap(doc).get(requestId), agent);
         if (cant) return error(cant);
       }
+      const lint = lintChange(readDeck(doc), op).added;
       let proposal;
       if (revises) {
         const revised = reviseProposal(
@@ -328,7 +457,10 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
               version: proposalChain(listProposals(doc), proposal.id).length,
             }
           : {}),
-        note: "Waiting for a person to accept or reject it. If they reject it with a note, list_proposals with needsRevision shows it.",
+        lint,
+        note: lint.length
+          ? `It would add ${lint.length} lint warning(s), listed in \`lint\`. Fix them now with a revised proposal (revises: "${proposal.id}"); preview_proposal shows how it looks. Then wait_for_decision.`
+          : "Waiting for a person to accept or reject it; wait_for_decision tells you when they do. If they reject it with a note, revise it with `revises`.",
       });
     });
 
@@ -378,6 +510,7 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
             .map((s, i) => ({
               number: i + 1,
               id: s.id,
+              background: s.background,
               notes: s.notes,
               boxes: s.elements.map((el) => ({
                 ...el,
@@ -565,7 +698,7 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     "propose_add_slide",
     {
       description:
-        "Propose adding an empty slide. Once accepted, read the deck again to get its id and propose boxes for it.",
+        "Propose adding an empty slide. To add a slide and fill it in one go, use propose_change_set instead: an add_slide edit with a `ref`, then add_box and set_background edits that use the ref as their slideId, so a person accepts it all together and you don't wait between adding and filling it.",
       inputSchema: {
         deck: deckId,
         summary: summaryField,
@@ -684,26 +817,215 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
         edits: z
           .array(editField)
           .min(1)
-          .max(100)
-          .describe("The edits, applied in this order."),
+          .max(MAX_EDITS)
+          .describe(
+            `The edits, applied in this order. At most ${MAX_EDITS}; split a bigger restyle into one set per section.`,
+          ),
         revises: revisesField,
         requestId: requestIdField,
       },
     },
     ({ deck, summary, edits, revises, requestId }) => {
-      const ops: ProposalOp[] = [];
-      for (const [i, edit] of edits.entries()) {
-        const op = editToOp(edit);
-        if (typeof op === "string") return error(`Edit ${i + 1}: ${op}`);
-        ops.push(op);
-      }
-      return propose(
+      const change = editsToChange(edits, true);
+      return typeof change === "string"
+        ? error(change)
+        : propose(deck, summary, change, revises, requestId);
+    },
+  );
+
+  server.registerTool(
+    "propose_slide_background",
+    {
+      description:
+        "Propose a slide's background color, instead of drawing a box over the whole slide. A person must accept it before it reaches the deck. In a change set, use a set_background edit.",
+      inputSchema: {
+        deck: deckId,
+        summary: summaryField,
+        slideId: z.string(),
+        color: colorField,
+        revises: revisesField,
+        requestId: requestIdField,
+      },
+    },
+    ({ deck, summary, slideId, color, revises, requestId }) =>
+      proposeEdit(
         deck,
         summary,
-        { kind: "changeSet", ops },
+        { kind: "set_background", slideId, color },
         revises,
         requestId,
-      );
+      ),
+  );
+
+  server.registerTool(
+    "preview_proposal",
+    {
+      description:
+        "See a proposal as it would be once accepted, before a person decides: one of your pending proposals by id, or a dry run of edits you haven't sent (the same edits propose_change_set takes; one edit is previewed as that edit alone). Returns the lint warnings it would add and clear, then the SVG of each slide it touches, in the proposed state. Nothing is queued and the deck doesn't change.",
+      inputSchema: {
+        deck: deckId,
+        proposalId: z
+          .string()
+          .optional()
+          .describe("A pending proposal's id. Leave out for a dry run."),
+        edits: z
+          .array(editField)
+          .min(1)
+          .max(MAX_EDITS)
+          .optional()
+          .describe("For a dry run: the edits, applied in this order."),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    ({ deck, proposalId, edits }) =>
+      decks.withDeck(deck, (doc) => {
+        if ((proposalId === undefined) === (edits === undefined))
+          return error("Give either proposalId or edits.");
+        let change: ProposedChange | string;
+        let stale: string | null = null;
+        if (proposalId !== undefined) {
+          const proposal = proposalsMap(doc).get(proposalId);
+          if (!proposal) return error("No such proposal.");
+          if (proposal.status !== "pending")
+            return error(
+              `It's ${proposal.status}, so there's nothing to preview.`,
+            );
+          change = proposal.op;
+          stale = staleReason(doc, change);
+        } else {
+          change = editsToChange(edits!, false);
+          if (typeof change === "string") return error(change);
+          const problem = proposalProblem(doc, change);
+          if (problem) return error(problem);
+        }
+        show(deck, { ...lookAt(doc, change), activity: "checking" });
+        const now = readDeck(doc);
+        const after = proposedDeck(now, change);
+        const slides = touchedSlides(now, change).map((t) => ({
+          number: t.number,
+          isNew: t.isNew,
+          svg: renderSlideSvg(after.slides.find((s) => s.id === t.id)!),
+        }));
+        const summary = {
+          ...(proposalId ? { proposalId, stale } : {}),
+          lint: lintChange(now, change),
+          slides: slides.map(({ number, isNew }) => ({ number, isNew })),
+          note: "Each slide's SVG follows, in this order.",
+        };
+        return {
+          content: [
+            { type: "text" as const, text: JSON.stringify(summary, null, 2) },
+            ...slides.map((s) => ({ type: "text" as const, text: s.svg })),
+          ],
+        };
+      }),
+  );
+
+  server.registerTool(
+    "list_decks",
+    {
+      description:
+        "List the decks you can reach, with each one's slide count, how many requests from people are not done yet, and how many proposals (and how many of yours) wait for a decision.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const found = [];
+      for (const id of decks.deckIds())
+        found.push(
+          await decks.withDeck(id, (doc) => {
+            const pending = listProposals(doc).filter(
+              (p) => p.status === "pending",
+            );
+            return {
+              deck: id,
+              slides: slidesArray(doc).length,
+              openRequests: listRequests(doc).filter((r) => r.status !== "done")
+                .length,
+              pendingProposals: pending.length,
+              yourPendingProposals: pending.filter(
+                (p) => p.agent.name === agent.name,
+              ).length,
+            };
+          }),
+        );
+      return json(found);
+    },
+  );
+
+  server.registerTool(
+    "wait_for_decision",
+    {
+      description:
+        "Wait until a person accepts or rejects one of your proposals, instead of calling list_proposals again and again. Returns the ones decided (with any note a rejection carries) and the ones still waiting; `decided` is empty if none was decided in time. Proposals already decided count, so nothing decided between your calls is missed when you name them.",
+      inputSchema: {
+        deck: deckId,
+        proposalIds: z
+          .array(z.string())
+          .min(1)
+          .max(MAX_EDITS)
+          .optional()
+          .describe(
+            "Your proposals to wait on. Leave out to wait on all of yours that are pending now.",
+          ),
+        seconds: z
+          .number()
+          .min(0)
+          .max(55)
+          .default(25)
+          .describe("How long to wait before giving up, at most 55."),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ deck, proposalIds, seconds }, { signal }) => {
+      const ids = await decks.withDeck(deck, (doc) => {
+        if (!proposalIds)
+          return listProposals(doc)
+            .filter(
+              (p) => p.agent.name === agent.name && p.status === "pending",
+            )
+            .map((p) => p.id);
+        for (const id of proposalIds) {
+          const p = proposalsMap(doc).get(id);
+          if (!p) return `There is no proposal ${id}.`;
+          if (p.agent.name !== agent.name)
+            return `${id} is ${p.agent.name}'s proposal, not yours.`;
+        }
+        return proposalIds;
+      });
+      if (typeof ids === "string") return error(ids);
+      const deadline = Date.now() + seconds * 1000;
+      for (;;) {
+        const found = await decks.withDeck(deck, (doc) => {
+          const all = listProposals(doc);
+          const decided = [];
+          const pending = [];
+          for (const id of ids) {
+            const p = proposalsMap(doc).get(id);
+            if (p?.status === "pending") {
+              pending.push(id);
+              continue;
+            }
+            decided.push({
+              id,
+              summary: p?.summary ?? null,
+              status: p?.status ?? "gone",
+              decidedBy: p?.decidedBy ?? null,
+              note: p?.note ?? null,
+              revisedBy: all.find((q) => q.revises === id)?.id ?? null,
+            });
+          }
+          return { decided, pending };
+        });
+        if (
+          found.decided.length > 0 ||
+          found.pending.length === 0 ||
+          Date.now() >= deadline ||
+          signal.aborted
+        )
+          return json(found);
+        await new Promise((r) => setTimeout(r, WAIT_POLL_MS));
+      }
     },
   );
 

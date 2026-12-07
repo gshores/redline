@@ -302,6 +302,93 @@ describe("a group making a deck together", () => {
     );
   });
 
+  it("lets an app preview its proposal, fix what lint finds, and wait for the decision", async () => {
+    const { base } = await startRedline();
+    const { browser, cookie } = await signIn(base);
+    const sam = await openDeck(base, cookie);
+    await openDeck(base, cookie, "q3-review");
+    const { client } = await connectApp(base, browser, "Sam's Claude");
+
+    // It finds the deck, and sees what's waiting on it.
+    const found = await callJson<{ deck: string; slides: number }[]>(
+      client,
+      "list_decks",
+    );
+    expect(found.map((d) => d.deck)).toEqual(["q3-review", "trip"]);
+    expect(found[1]).toMatchObject({ slides: 3, openRequests: 0 });
+
+    // A dark section slide with a heading too small for its text.
+    const card = (h: number) => ({
+      type: "text",
+      text: "What we learned from three customer pilots this quarter",
+      x: 80,
+      y: 200,
+      w: 400,
+      h,
+      fontSize: 32,
+      color: "#ffffff",
+    });
+    const edits = (h: number) => [
+      { kind: "add_slide", position: 2, ref: "pilots" },
+      { kind: "set_background", slideId: "pilots", color: "#0f172a" },
+      { kind: "add_box", slideId: "pilots", box: card(h) },
+    ];
+    const dryRun = await client.callTool({
+      name: "preview_proposal",
+      arguments: { deck: "trip", edits: edits(50) },
+    });
+    const [summary, svg] = dryRun.content as { text: string }[];
+    expect(JSON.parse(summary.text).lint.added).toEqual([
+      expect.objectContaining({ slide: 2, addedByEdit: 3, kind: "layout" }),
+    ]);
+    expect(svg.text).toContain('fill="#0f172a"');
+
+    // It sends it anyway; the result warns it too.
+    const first = await callJson<{ proposalId: string; lint: unknown[] }>(
+      client,
+      "propose_change_set",
+      { deck: "trip", summary: "Pilots section", edits: edits(50) },
+    );
+    expect(first.lint).toHaveLength(1);
+
+    // It fixes the heading before anyone decides, and the warning is gone.
+    const fixed = await callJson<{ proposalId: string; lint: unknown[] }>(
+      client,
+      "propose_change_set",
+      {
+        deck: "trip",
+        summary: "Pilots section, with room for the heading",
+        edits: edits(200),
+        revises: first.proposalId,
+      },
+    );
+    expect(fixed.lint).toEqual([]);
+    await until(
+      () =>
+        listProposals(sam).find((p) => p.id === first.proposalId)?.status ===
+        "superseded",
+    );
+
+    // It waits; Sam accepts the fixed version in the editor.
+    await until(() =>
+      listProposals(sam).some((p) => p.id === fixed.proposalId),
+    );
+    setTimeout(() => acceptProposal(sam, fixed.proposalId, "Sam"), 300);
+    const decision = await callJson<{
+      decided: { id: string; status: string; decidedBy: string }[];
+    }>(client, "wait_for_decision", { deck: "trip", seconds: 20 });
+    expect(decision.decided).toEqual([
+      expect.objectContaining({
+        id: fixed.proposalId,
+        status: "accepted",
+        decidedBy: "Sam",
+      }),
+    ]);
+    const added = readDeck(sam).slides[1];
+    expect(added.background).toBe("#0f172a");
+    expect(added.elements[0].h).toBe(200);
+  });
+
   it("stops an app the moment someone revokes it in Connect Claude", async () => {
     const { base } = await startRedline();
     const { browser, cookie } = await signIn(base);

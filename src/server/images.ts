@@ -23,6 +23,8 @@ const TYPES = {
 type Extension = keyof typeof TYPES;
 
 const NAME = /^[0-9a-f]{64}\.(png|jpg|gif|webp)$/;
+// A box's src for a stored picture.
+export const IMAGE_SRC = /^\/api\/images\/[0-9a-f]{64}\.(png|jpg|gif|webp)$/;
 
 // What kind of picture the bytes are, from how they start. Anything else
 // (SVG included, which could carry script) is turned away.

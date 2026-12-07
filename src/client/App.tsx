@@ -33,7 +33,12 @@ import { Icon } from "./Icon";
 import { Inspector, NAMES, SlideSettings } from "./Inspector";
 import { LAYOUTS } from "./layouts";
 import { LintPanel } from "./LintPanel";
-import { baseSlide, previewSlide, targetIds, touchedSlides } from "./preview";
+import {
+  baseSlide,
+  previewSlide,
+  targetIds,
+  touchedSlides,
+} from "../shared/preview";
 import { RequestsPanel } from "./RequestsPanel";
 import { ReviewPanel } from "./ReviewPanel";
 import { nextSize, Ribbon } from "./Ribbon";

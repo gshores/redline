@@ -13,7 +13,7 @@ import {
 } from "../src/shared/proposals";
 import { renderSlideSvg } from "../src/shared/render";
 import { seedDemoDeck } from "../src/shared/seed";
-import { previewSlide, targetIds } from "../src/client/preview";
+import { previewSlide, targetIds } from "../src/shared/preview";
 
 const claude = { name: "Claude", color: "#f97316" };
 

@@ -2,7 +2,12 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import type { DeckSource } from "../src/server/mcp";
-import { elementVersion, readDeck, updateElement } from "../src/shared/deck";
+import {
+  addElement,
+  elementVersion,
+  readDeck,
+  updateElement,
+} from "../src/shared/deck";
 import {
   acceptProposal,
   listProposals,
@@ -34,6 +39,9 @@ function randomCall(r: Rng, doc: Y.Doc) {
     "",
     "deadbeef",
   ]);
+  const pictures = deck.slides.flatMap((s) =>
+    s.elements.filter((el) => el.type === "image").map((el) => el.src),
+  );
   const deckArg = r.pick([undefined, "demo", "demo", "other", "../../etc"]);
   const requestId = r.pick([
     undefined,
@@ -47,6 +55,7 @@ function randomCall(r: Rng, doc: Y.Doc) {
     { x: r.int(2000) - 500, y: r.int(1000) },
     { fill: "#ff0000" },
     { fill: "red" },
+    { src: r.pick(pictures) ?? "/api/images/x.png" },
     { fontSize: -4 },
     { links: [{ tableId: "t", row: 0, col: 0, format: "plain", shown: "1" }] },
     { id: "hijack", text: "x".repeat(5000) },
@@ -68,6 +77,43 @@ function randomCall(r: Rng, doc: Y.Doc) {
       },
     ]),
     { name: "render_slide", arguments: { slide: 1 + r.int(5) } },
+    // Dry runs, previews, waiting and listing only ever read.
+    r.pick([
+      {
+        name: "preview_proposal",
+        arguments: {
+          deck: deckArg,
+          proposalId: r.pick([r.pick(listProposals(doc))?.id, "nope"]),
+        },
+      },
+      {
+        name: "preview_proposal",
+        arguments: {
+          deck: deckArg,
+          edits: [
+            { kind: "update_box", boxId, baseVersion: version, changes },
+            { kind: "add_slide", ref: "new" },
+            {
+              kind: "set_background",
+              slideId: r.pick(["new", slide?.id]),
+              color: "#0f172a",
+            },
+            { kind: "delete_box", boxId, baseVersion: version },
+          ].filter(() => r.int(2) === 0),
+        },
+      },
+      { name: "list_decks", arguments: {} },
+      { name: "wait_for_decision", arguments: { deck: deckArg, seconds: 0 } },
+    ]),
+    {
+      name: "propose_slide_background",
+      arguments: {
+        deck: deckArg,
+        summary: "background",
+        slideId: r.pick([slide?.id, "nope"]),
+        color: r.pick(["#0f172a", "red"]),
+      },
+    },
     {
       name: "propose_update_box",
       arguments: {
@@ -139,6 +185,7 @@ describe("suggestion safety", () => {
   const memory = memoryDecks();
   const decks: DeckSource = {
     showAgent: () => {},
+    deckIds: () => memory.deckIds(),
     withDeck: (deckId, fn) =>
       memory.withDeck(deckId, (doc) => {
         watch(doc);
@@ -170,6 +217,11 @@ describe("suggestion safety", () => {
     agentCalling = false;
     expect(deckChangesByAgents).toBe(1);
     deckChangesByAgents = 0;
+    // A picture agents may reuse.
+    addElement(doc, readDeck(doc).slides[1].id, {
+      type: "image",
+      src: `/api/images/${"a".repeat(64)}.png`,
+    });
 
     const seen = new Set<string>();
     let decidedByAgents = 0;
