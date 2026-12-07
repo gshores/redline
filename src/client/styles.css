@@ -204,6 +204,31 @@ header {
   border-radius: 4px;
 }
 
+button.person {
+  height: auto;
+  border: none;
+  gap: 5px;
+}
+
+button.person:hover {
+  filter: brightness(1.1);
+  border: none;
+}
+
+.person.agents-summary {
+  background: #374151;
+}
+
+.person.agents-summary:hover {
+  background: #1f2937;
+}
+
+.person .agent-dot {
+  width: 8px;
+  height: 8px;
+  box-shadow: 0 0 0 1.5px #fff;
+}
+
 input.me {
   width: 140px;
   border: 2px solid;
@@ -282,6 +307,89 @@ input.me {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.agent-seen {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.agents-panel:focus {
+  outline: none;
+  animation: agents-panel-flash 1.2s;
+}
+
+@keyframes agents-panel-flash {
+  from {
+    background: #eff6ff;
+  }
+}
+
+.agents-panel ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agent-row {
+  display: grid;
+  grid-template-columns: 10px 1fr auto;
+  column-gap: 8px;
+  align-items: center;
+  padding: 4px 6px;
+  border-radius: var(--radius);
+}
+
+.agent-row.jump {
+  cursor: pointer;
+}
+
+.agent-row.jump:hover {
+  background: var(--subtle);
+}
+
+.agent-row.idle .agent-dot,
+.agent-row.never .agent-dot {
+  opacity: 0.4;
+}
+
+.agent-row.listening .agent-dot {
+  animation: agent-listening 2s ease-in-out infinite;
+}
+
+@keyframes agent-listening {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.agent-waiting {
+  font-size: 11px;
+  color: #fff;
+  background: var(--muted);
+  border-radius: 999px;
+  padding: 0 6px;
+}
+
+.agent-doing,
+.agent-ask {
+  grid-column: 2 / 4;
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-row.working .agent-doing {
+  color: var(--text);
+}
+
+.agent-ask {
+  font-style: italic;
 }
 
 .loading {

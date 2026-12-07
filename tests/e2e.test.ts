@@ -312,8 +312,13 @@ describe("a group making a deck together", () => {
     const listed = (await (await browser("/api/tokens")).json()) as {
       id: string;
       name: string;
+      lastUsedAt: number | null;
+      deckId: string | null;
     }[];
     const sams = listed.find((a) => a.name === "Sam's Claude")!;
+    // Connect Claude shows when it was last used, and the Agents panel where.
+    expect(sams.lastUsedAt).toBeGreaterThan(Date.now() - 60_000);
+    expect(sams.deckId).toBe("trip");
     expect(
       (await browser(`/api/tokens/${sams.id}`, { method: "DELETE" })).ok,
     ).toBe(true);

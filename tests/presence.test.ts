@@ -12,7 +12,12 @@ import { mcpRouter } from "../src/server/mcp";
 import { createAgentPresence } from "../src/server/presence";
 import { createSync } from "../src/server/sync";
 import { elementVersion, readDeck } from "../src/shared/deck";
-import { AGENT_IDLE_MS } from "../src/shared/presence";
+import {
+  AGENT_IDLE_MS,
+  AGENT_LISTEN_MS,
+  LISTEN_REFRESH_MS,
+} from "../src/shared/presence";
+import { askAgent } from "../src/shared/requests";
 import {
   callJson,
   CLAUDE,
@@ -21,6 +26,7 @@ import {
   memoryDecks,
   SAM,
   startMcpOnly,
+  until,
 } from "./helpers";
 
 const cleanups: (() => unknown)[] = [];
@@ -86,6 +92,114 @@ describe("where the MCP tools say an agent is looking", () => {
   });
 });
 
+describe("an agent waiting for asks and working on one", () => {
+  it("shows it listening for as long as it waits, then the ask it's on", async () => {
+    // Only the clock is faked, so the wait can be moved along while the
+    // network still runs.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const decks = memoryDecks();
+    const mcp = await startMcpOnly(decks);
+    cleanups.push(mcp.close);
+    const client = await connectAgent(mcp.url);
+    cleanups.push(() => client.close());
+    const doc = await decks.withDeck("demo", (d) => d);
+    const listening = () =>
+      decks.shown.filter((s) => s.look.activity === "listening").length;
+
+    const before = Y.encodeStateVector(doc);
+    const waiting = callJson<{ request: { id: string } }>(
+      client,
+      "wait_for_request",
+      { seconds: 55 },
+    );
+    await until(() => listening() === 1);
+    vi.setSystemTime(Date.now() + LISTEN_REFRESH_MS - 1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(listening()).toBe(1);
+    vi.setSystemTime(Date.now() + 1);
+    await until(() => listening() === 2);
+    // Waiting is never a deck change.
+    expect(Y.encodeStateVector(doc)).toEqual(before);
+    expect(decks.shown.at(-1)).toEqual({
+      deckId: "demo",
+      agent: "Claude",
+      look: { activity: "listening" },
+    });
+
+    const slide = readDeck(doc).slides[1];
+    const box = slide.elements[0];
+    const asked = askAgent(
+      doc,
+      "Make the chart title shorter",
+      { slideId: slide.id, boxIds: [box.id] },
+      "Gabe",
+    );
+    expect((await waiting).request.id).toBe(asked.id);
+    const request = {
+      id: asked.id,
+      askedBy: "Gabe",
+      text: "Make the chart title shorter",
+    };
+
+    await callJson(client, "claim_request", { requestId: asked.id });
+    expect(decks.shown.at(-1)?.look).toEqual({
+      activity: "reading",
+      slideId: slide.id,
+      elementIds: [box.id],
+      request,
+    });
+    await callJson(client, "read_deck");
+    expect(decks.shown.at(-1)?.look).toEqual({ activity: "reading", request });
+    await callJson(client, "propose_update_box", {
+      summary: "Shorter",
+      boxId: box.id,
+      baseVersion: elementVersion(box),
+      changes: { text: "Short" },
+      requestId: asked.id,
+    });
+    expect(decks.shown.at(-1)?.look).toEqual({
+      activity: "proposing",
+      slideId: slide.id,
+      elementIds: [box.id],
+      request,
+    });
+
+    // Another agent isn't shown on Claude's ask.
+    const sam = await connectAgent(mcp.url, SAM.token);
+    cleanups.push(() => sam.close());
+    await callJson(sam, "read_deck");
+    expect(decks.shown.at(-1)).toEqual({
+      deckId: "demo",
+      agent: SAM.name,
+      look: { activity: "reading" },
+    });
+
+    // Once it's done, it's on no ask.
+    await callJson(client, "finish_request", { requestId: asked.id });
+    await callJson(client, "lint_deck");
+    expect(decks.shown.at(-1)?.look).toEqual({ activity: "checking" });
+  });
+
+  it("names the open ask an agent proposes for before it's claimed", async () => {
+    const decks = memoryDecks();
+    const mcp = await startMcpOnly(decks);
+    cleanups.push(mcp.close);
+    const client = await connectAgent(mcp.url);
+    cleanups.push(() => client.close());
+    const doc = await decks.withDeck("demo", (d) => d);
+    const asked = askAgent(doc, "Add a closing slide", {}, "Sam");
+
+    await callJson(client, "propose_add_slide", {
+      summary: "Closing slide",
+      requestId: asked.id,
+    });
+    expect(decks.shown.at(-1)?.look).toEqual({
+      activity: "proposing",
+      request: { id: asked.id, askedBy: "Sam", text: "Add a closing slide" },
+    });
+  });
+});
+
 describe("agent presence in a deck's awareness", () => {
   it("shows each agent apart and fades after it goes quiet", () => {
     vi.useFakeTimers();
@@ -136,6 +250,28 @@ describe("agent presence in a deck's awareness", () => {
     // And comes back when it does something again.
     showAgent(deck, CLAUDE, { activity: "reading" });
     expect(othersIn(deck)).toHaveLength(1);
+  });
+
+  it("lets a listening agent go soon after its wait ends", () => {
+    vi.useFakeTimers();
+    const deck = new Awareness(new Y.Doc());
+    cleanups.push(() => deck.destroy());
+    const showAgent = createAgentPresence();
+
+    showAgent(deck, CLAUDE, { activity: "listening" });
+    showAgent(deck, SAM, { activity: "reading" });
+    // Refreshed while it waits, it stays.
+    vi.advanceTimersByTime(AGENT_LISTEN_MS - 1000);
+    showAgent(deck, CLAUDE, { activity: "listening" });
+    vi.advanceTimersByTime(AGENT_LISTEN_MS - 1000);
+    expect(othersIn(deck)).toHaveLength(2);
+    // Its wait ended, and it goes well before an agent that was working.
+    vi.advanceTimersByTime(1000);
+    expect(othersIn(deck)).toEqual([
+      expect.objectContaining({ user: { name: SAM.name, color: SAM.color } }),
+    ]);
+    expect(AGENT_LISTEN_MS).toBeLessThan(AGENT_IDLE_MS);
+    expect(LISTEN_REFRESH_MS).toBeLessThan(AGENT_LISTEN_MS);
   });
 
   it("reaches an open editor without touching the deck", async () => {

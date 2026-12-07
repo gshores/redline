@@ -1,7 +1,7 @@
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import { useEffect, useReducer, useState } from "react";
 import * as Y from "yjs";
-import type { AgentPresence } from "../shared/presence";
+import { type AgentPresence, agentDoing } from "../shared/presence";
 
 export interface Person {
   name: string;
@@ -21,7 +21,9 @@ export interface Presence extends Partial<Omit<AgentPresence, "user">> {
 // "Claude · proposing" for an agent, just the name for a person.
 export function presenceLabel(p: Presence): string {
   const name = p.user?.name ?? "";
-  return p.agent ? `${name} · ${p.activity}` : name;
+  return p.agent && p.activity
+    ? `${name} · ${agentDoing({ ...p, activity: p.activity })}`
+    : name;
 }
 
 export interface Connection {

@@ -147,6 +147,22 @@ it reads one). It fades and goes away 20 seconds after Claude's last tool
 call. This uses Yjs awareness, so it is never a deck change and never shows
 up in versions.
 
+An agent in `wait_for_request` shows as "waiting for asks", and goes away
+about 10 seconds after its wait ends. Once it claims a request, or proposes
+for one, it shows whose ask it's on ("Claude · proposing · on Gabe's ask")
+until it finishes it. With more than one agent in the deck, the header shows
+one chip for all of them ("2 working, 1 listening").
+
+That chip, or the **Agents** panel on the right, shows every agent with a
+token: working now (its slide, what it's doing and the ask it's on, or the
+deck it's working in), waiting for asks, when it was last active, or never
+used, and how many of its suggestions wait on this deck. Click one to go to
+the slide it's on. The server remembers each token's last tool call and saves
+`lastUsedAt` to `data/tokens.json` at most once a minute per token, so
+**Connect Claude** can show how long ago each agent was used and tokens
+nobody uses stand out. Tokens from before this was added show as never used
+until their next call.
+
 ## Connect the Claude app or ChatGPT
 
 When Redline runs at an https address (see Host it for a group), apps that

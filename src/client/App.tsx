@@ -26,6 +26,7 @@ import { renderSlideSvg } from "../shared/render";
 import { listRequests } from "../shared/requests";
 import { createUndoManager } from "../shared/undo";
 import { listVersions } from "../shared/versions";
+import { AgentsPanel, agentsSummary, showAgentsPanel } from "./AgentsPanel";
 import { ConnectClaude } from "./ConnectClaude";
 import { BoxHistory } from "./BoxHistory";
 import { addImage, uploadImage } from "./images";
@@ -70,6 +71,9 @@ export function App() {
     () => sessionStorage.setItem("redline-me", JSON.stringify(me)),
     [me],
   );
+  // People each get a chip; agents share one once there's more than one, so
+  // the header stays readable however many are connected.
+  const agents = peers.filter((p) => p.agent);
 
   return (
     <div className="app">
@@ -82,15 +86,43 @@ export function App() {
           {deckId}
         </span>
         <div className="people">
-          {peers.map((p) => (
-            <span
-              key={p.clientId}
-              className={p.agent ? "person agent" : "person"}
-              style={{ background: p.user?.color }}
+          {peers
+            .filter((p) => !p.agent)
+            .map((p) => (
+              <span
+                key={p.clientId}
+                className="person"
+                style={{ background: p.user?.color }}
+              >
+                {presenceLabel(p)}
+              </span>
+            ))}
+          {agents.length === 1 && (
+            <button
+              className="person agent"
+              style={{ background: agents[0].user?.color }}
+              title="See what each agent is doing"
+              onClick={showAgentsPanel}
             >
-              {presenceLabel(p)}
-            </span>
-          ))}
+              {presenceLabel(agents[0])}
+            </button>
+          )}
+          {agents.length > 1 && (
+            <button
+              className="person agent agents-summary"
+              title={agents.map(presenceLabel).join("\n")}
+              onClick={showAgentsPanel}
+            >
+              {agents.map((p) => (
+                <span
+                  key={p.clientId}
+                  className="agent-dot"
+                  style={{ background: p.user?.color }}
+                />
+              ))}
+              {agentsSummary(agents)}
+            </button>
+          )}
           <input
             className="me"
             style={{ borderColor: me.color }}
@@ -622,6 +654,13 @@ function Editor({
           ) : (
             slide && <SlideSettings doc={doc} slide={slide} />
           )}
+          <AgentsPanel
+            deckId={deckId}
+            peers={peers}
+            slideIds={deck.slides.map((s) => s.id)}
+            proposals={proposals}
+            onShow={setSlideId}
+          />
           <RequestsPanel
             doc={doc}
             deck={deck}

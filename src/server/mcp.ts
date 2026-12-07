@@ -12,7 +12,11 @@ import {
   SHAPES,
 } from "../shared/deck";
 import { lintDeck } from "../shared/lint";
-import type { AgentLook } from "../shared/presence";
+import {
+  type AgentLook,
+  LISTEN_REFRESH_MS,
+  type OnRequest,
+} from "../shared/presence";
 import {
   addProposal,
   type Agent,
@@ -34,7 +38,7 @@ import {
   listRequests,
   requestsMap,
 } from "../shared/requests";
-import { type AgentToken, findAgent } from "./tokens";
+import { type AgentToken, findAgent, type NoteUse } from "./tokens";
 
 export interface DeckSource {
   withDeck<T>(deckId: string, fn: (doc: Y.Doc) => T): Promise<T>;
@@ -277,11 +281,55 @@ function lookAt(doc: Y.Doc, change: ProposedChange): AgentLook {
   };
 }
 
-function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
+// The request an agent is on: the one it names, or else the last one it
+// claimed and hasn't finished.
+function onRequest(
+  doc: Y.Doc,
+  agent: Agent,
+  requestId?: string,
+): OnRequest | undefined {
+  const named = requestId ? requestsMap(doc).get(requestId) : undefined;
+  const request =
+    named && !cantWorkOn(named, agent)
+      ? named
+      : listRequests(doc)
+          .filter(
+            (r) => r.status === "claimed" && r.claimedBy?.name === agent.name,
+          )
+          .at(-1);
+  // Enough of what was asked to recognize it; it goes to every editor.
+  return request
+    ? {
+        id: request.id,
+        askedBy: request.askedBy,
+        text: request.text.slice(0, 120),
+      }
+    : undefined;
+}
+
+function createMcpServer(
+  agent: Agent,
+  decks: DeckSource,
+  noteUse: (deckId: string, look: AgentLook) => void,
+): McpServer {
   const server = new McpServer({ name: "redline", version: "0.1.0" });
 
-  const show = (deck: string, look: AgentLook) =>
-    decks.showAgent(deck, agent, look);
+  // Shows people where the agent is looking and, unless it is only
+  // listening, the request it's on.
+  const show = (
+    doc: Y.Doc,
+    deck: string,
+    look: AgentLook,
+    requestId?: string,
+  ) => {
+    const request =
+      look.activity === "listening"
+        ? undefined
+        : onRequest(doc, agent, requestId);
+    const shown = request ? { ...look, request } : look;
+    decks.showAgent(deck, agent, shown);
+    noteUse(deck, shown);
+  };
 
   const propose = (
     deck: string,
@@ -291,7 +339,7 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     requestId: string | undefined,
   ) =>
     decks.withDeck(deck, (doc) => {
-      show(deck, lookAt(doc, op));
+      show(doc, deck, lookAt(doc, op), requestId);
       const problem =
         op.kind === "changeSet" ? changeSetProblem(doc, op.ops) : null;
       if (problem) return error(problem);
@@ -368,7 +416,7 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
         const { slides } = readDeck(doc);
         if (slide !== undefined && !slides[slide - 1])
           return error(`There is no slide ${slide}.`);
-        show(deck, {
+        show(doc, deck, {
           activity: "reading",
           slideId: slide === undefined ? undefined : slides[slide - 1].id,
         });
@@ -399,7 +447,7 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     },
     ({ deck }) =>
       decks.withDeck(deck, (doc) => {
-        show(deck, { activity: "reading" });
+        show(doc, deck, { activity: "reading" });
         return json(readDeck(doc).tables);
       }),
   );
@@ -418,7 +466,7 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
       decks.withDeck(deck, (doc) => {
         const found = readDeck(doc).slides[slide - 1];
         if (!found) return error(`There is no slide ${slide}.`);
-        show(deck, { activity: "reading", slideId: found.id });
+        show(doc, deck, { activity: "reading", slideId: found.id });
         return {
           content: [{ type: "text" as const, text: renderSlideSvg(found) }],
         };
@@ -435,7 +483,7 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     },
     ({ deck }) =>
       decks.withDeck(deck, (doc) => {
-        show(deck, { activity: "checking" });
+        show(doc, deck, { activity: "checking" });
         return json(lintDeck(readDeck(doc)));
       }),
   );
@@ -623,8 +671,14 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     },
     async ({ deck, seconds }, { signal }) => {
       const deadline = Date.now() + seconds * 1000;
+      let shownAt = -Infinity;
       for (;;) {
         const found = await decks.withDeck(deck, (doc) => {
+          // Shown again before it fades, for as long as the wait lasts.
+          if (Date.now() - shownAt >= LISTEN_REFRESH_MS) {
+            show(doc, deck, { activity: "listening" });
+            shownAt = Date.now();
+          }
           const open = listRequests(doc).find((r) => r.status === "open");
           return open ? describeRequest(doc, open) : null;
         });
@@ -646,7 +700,19 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
       decks.withDeck(deck, (doc) => {
         const result = claimRequest(doc, requestId, agent);
         if (!result.ok) return error(result.reason);
-        return json(describeRequest(doc, requestsMap(doc).get(requestId)!));
+        const request = requestsMap(doc).get(requestId)!;
+        const { slideId, boxIds } = request.scope;
+        show(
+          doc,
+          deck,
+          {
+            activity: "reading",
+            ...(slideId && findSlide(doc, slideId) ? { slideId } : {}),
+            ...(slideId && boxIds?.length ? { elementIds: boxIds } : {}),
+          },
+          requestId,
+        );
+        return json(describeRequest(doc, request));
       }),
   );
 
@@ -714,15 +780,18 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
 // bearer token in its Authorization header.
 // signInInfo, when given, is the OAuth metadata address apps follow to sign
 // in when they have no token yet.
+// noteUse, when given, hears about every request an agent makes, so people
+// can see when each token was last used.
 export function mcpRouter(
   getTokens: () => AgentToken[],
   decks: DeckSource,
   signInInfo?: string,
+  noteUse: NoteUse = () => {},
 ): express.Router {
   const router = express.Router();
   router.post("/mcp", express.json({ limit: "1mb" }), async (req, res) => {
-    const agent = findAgent(getTokens(), req.headers.authorization);
-    if (!agent) {
+    const found = findAgent(getTokens(), req.headers.authorization);
+    if (!found) {
       if (signInInfo)
         res.set("WWW-Authenticate", `Bearer resource_metadata="${signInInfo}"`);
       res.status(401).json({
@@ -732,7 +801,11 @@ export function mcpRouter(
       });
       return;
     }
-    const server = createMcpServer(agent, decks);
+    const { tokenId, agent } = found;
+    noteUse(tokenId);
+    const server = createMcpServer(agent, decks, (deckId, look) =>
+      noteUse(tokenId, deckId, look),
+    );
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
     });
