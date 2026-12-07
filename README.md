@@ -139,6 +139,14 @@ discards them all, and one Undo takes the whole set back. If any edit is stale,
 the whole set is held and the card says which edit. A slide the set adds can be
 named with a `ref`, so later edits in the set can put boxes on it.
 
+While Claude works you can see where it's looking, the way you see another
+person's cursor: its name and what it's doing ("Claude · reading") in the
+row of people at the top, a dot on the slide it's on, and an outline in its
+color around the box it's suggesting a change to (or the whole slide, when
+it reads one). It fades and goes away 20 seconds after Claude's last tool
+call. This uses Yjs awareness, so it is never a deck change and never shows
+up in versions.
+
 ## Connect the Claude app or ChatGPT
 
 When Redline runs at an https address (see Host it for a group), apps that

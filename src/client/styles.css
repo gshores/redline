@@ -199,6 +199,11 @@ header {
   font-weight: 500;
 }
 
+/* Agents get a square-ish chip, so they read apart from people at a glance. */
+.person.agent {
+  border-radius: 4px;
+}
+
 input.me {
   width: 140px;
   border: 2px solid;
@@ -570,6 +575,10 @@ input.me {
   box-shadow: 0 0 0 1.5px #fff;
 }
 
+.thumb .here.agent {
+  border-radius: 2px;
+}
+
 .thumb .flag {
   position: absolute;
   left: 4px;
@@ -736,6 +745,31 @@ button.slide-menu-button {
 .peer-selection span {
   top: -20px;
   left: -2px;
+}
+
+.peer-selection.whole-slide {
+  inset: 0;
+  border-width: 3px;
+}
+
+.peer-selection.whole-slide span {
+  top: 6px;
+  left: 6px;
+}
+
+/* Fades over the agent's idle time, until the server takes it away. */
+.agent-look {
+  animation: agent-fade linear forwards;
+}
+
+@keyframes agent-fade {
+  0%,
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.3;
+  }
 }
 
 .text-editor {

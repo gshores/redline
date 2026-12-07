@@ -40,7 +40,12 @@ import { nextSize, Ribbon } from "./Ribbon";
 import { SlideCanvas } from "./SlideCanvas";
 import { Slideshow } from "./Slideshow";
 import { TablesPanel } from "./TablesPanel";
-import { type Connection, type Person, useDeck } from "./useDeck";
+import {
+  type Connection,
+  type Person,
+  presenceLabel,
+  useDeck,
+} from "./useDeck";
 import { VersionsPanel } from "./VersionsPanel";
 
 const LINT_COLOR = "#dc2626";
@@ -80,10 +85,10 @@ export function App() {
           {peers.map((p) => (
             <span
               key={p.clientId}
-              className="person"
+              className={p.agent ? "person agent" : "person"}
               style={{ background: p.user?.color }}
             >
-              {p.user?.name}
+              {presenceLabel(p)}
             </span>
           ))}
           <input
@@ -490,9 +495,9 @@ function Editor({
                     .map((p) => (
                       <span
                         key={p.clientId}
-                        className="here"
+                        className={p.agent ? "here agent" : "here"}
                         style={{ background: p.user?.color }}
-                        title={p.user?.name}
+                        title={presenceLabel(p)}
                       />
                     ))}
                   {current && (

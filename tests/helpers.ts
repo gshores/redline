@@ -6,6 +6,7 @@ import { expect } from "vitest";
 import * as Y from "yjs";
 import { type DeckSource, mcpRouter } from "../src/server/mcp";
 import { type AgentToken, hashToken } from "../src/server/tokens";
+import type { AgentLook } from "../src/shared/presence";
 import { seedDemoDeck } from "../src/shared/seed";
 
 // Agents as their tokens; the server only keeps a hash of each (see saved).
@@ -31,10 +32,24 @@ export function saved(...agents: (typeof CLAUDE)[]): AgentToken[] {
   }));
 }
 
-export function memoryDecks(): DeckSource & { docs: Map<string, Y.Doc> } {
+export interface Shown {
+  deckId: string;
+  agent: string;
+  look: AgentLook;
+}
+
+export function memoryDecks(): DeckSource & {
+  docs: Map<string, Y.Doc>;
+  shown: Shown[];
+} {
   const docs = new Map<string, Y.Doc>();
+  const shown: Shown[] = [];
   return {
     docs,
+    shown,
+    showAgent(deckId, agent, look) {
+      shown.push({ deckId, agent: agent.name, look });
+    },
     async withDeck(deckId, fn) {
       let doc = docs.get(deckId);
       if (!doc) {

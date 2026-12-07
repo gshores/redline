@@ -3,14 +3,23 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import express from "express";
 import type * as Y from "yjs";
 import { z } from "zod";
-import { elementVersion, LINES, readDeck, SHAPES } from "../shared/deck";
+import {
+  elementVersion,
+  findElement,
+  findSlide,
+  LINES,
+  readDeck,
+  SHAPES,
+} from "../shared/deck";
 import { lintDeck } from "../shared/lint";
+import type { AgentLook } from "../shared/presence";
 import {
   addProposal,
   type Agent,
   type ProposedChange,
   changeSetProblem,
   listProposals,
+  opsOf,
   proposalChain,
   type ProposalOp,
   reviseProposal,
@@ -29,6 +38,8 @@ import { type AgentToken, findAgent } from "./tokens";
 
 export interface DeckSource {
   withDeck<T>(deckId: string, fn: (doc: Y.Doc) => T): Promise<T>;
+  // Shows people in the editor where an agent is looking. Never a deck change.
+  showAgent(deckId: string, agent: Agent, look: AgentLook): void;
 }
 
 const deckId = z
@@ -244,8 +255,33 @@ function error(message: string) {
   return { content: [{ type: "text" as const, text: message }], isError: true };
 }
 
+// Where people see an agent looking while it proposes: the boxes it edits,
+// on the slide of the first one, or the slide it adds a box to.
+function lookAt(doc: Y.Doc, change: ProposedChange): AgentLook {
+  const elementIds: string[] = [];
+  let slideId: string | undefined;
+  for (const op of opsOf(change)) {
+    if (op.kind === "addElement" && !slideId && findSlide(doc, op.slideId))
+      slideId = op.slideId;
+    if (op.kind !== "updateElement" && op.kind !== "deleteElement") continue;
+    const found = findElement(doc, op.elementId);
+    if (!found) continue;
+    const onSlide = found.slide.get("id") as string;
+    slideId ??= onSlide;
+    if (onSlide === slideId) elementIds.push(op.elementId);
+  }
+  return {
+    activity: "proposing",
+    ...(slideId ? { slideId } : {}),
+    ...(elementIds.length ? { elementIds } : {}),
+  };
+}
+
 function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
   const server = new McpServer({ name: "redline", version: "0.1.0" });
+
+  const show = (deck: string, look: AgentLook) =>
+    decks.showAgent(deck, agent, look);
 
   const propose = (
     deck: string,
@@ -255,6 +291,7 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     requestId: string | undefined,
   ) =>
     decks.withDeck(deck, (doc) => {
+      show(deck, lookAt(doc, op));
       const problem =
         op.kind === "changeSet" ? changeSetProblem(doc, op.ops) : null;
       if (problem) return error(problem);
@@ -331,6 +368,10 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
         const { slides } = readDeck(doc);
         if (slide !== undefined && !slides[slide - 1])
           return error(`There is no slide ${slide}.`);
+        show(deck, {
+          activity: "reading",
+          slideId: slide === undefined ? undefined : slides[slide - 1].id,
+        });
         return json({
           slideCount: slides.length,
           slides: slides
@@ -356,7 +397,11 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
       inputSchema: { deck: deckId },
       annotations: { readOnlyHint: true },
     },
-    ({ deck }) => decks.withDeck(deck, (doc) => json(readDeck(doc).tables)),
+    ({ deck }) =>
+      decks.withDeck(deck, (doc) => {
+        show(deck, { activity: "reading" });
+        return json(readDeck(doc).tables);
+      }),
   );
 
   server.registerTool(
@@ -373,6 +418,7 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
       decks.withDeck(deck, (doc) => {
         const found = readDeck(doc).slides[slide - 1];
         if (!found) return error(`There is no slide ${slide}.`);
+        show(deck, { activity: "reading", slideId: found.id });
         return {
           content: [{ type: "text" as const, text: renderSlideSvg(found) }],
         };
@@ -387,7 +433,11 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
       inputSchema: { deck: deckId },
       annotations: { readOnlyHint: true },
     },
-    ({ deck }) => decks.withDeck(deck, (doc) => json(lintDeck(readDeck(doc)))),
+    ({ deck }) =>
+      decks.withDeck(deck, (doc) => {
+        show(deck, { activity: "checking" });
+        return json(lintDeck(readDeck(doc)));
+      }),
   );
 
   server.registerTool(

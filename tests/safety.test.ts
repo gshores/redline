@@ -138,6 +138,7 @@ describe("suggestion safety", () => {
   };
   const memory = memoryDecks();
   const decks: DeckSource = {
+    showAgent: () => {},
     withDeck: (deckId, fn) =>
       memory.withDeck(deckId, (doc) => {
         watch(doc);

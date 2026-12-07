@@ -1,19 +1,27 @@
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import { useEffect, useReducer, useState } from "react";
 import * as Y from "yjs";
+import type { AgentPresence } from "../shared/presence";
 
 export interface Person {
   name: string;
   color: string;
 }
 
-// What each open editor tells the others about itself.
-export interface Presence {
+// What each open editor tells the others about itself. The server adds
+// agents too, with the fields of an AgentPresence.
+export interface Presence extends Partial<Omit<AgentPresence, "user">> {
   clientId: number;
   user?: Person;
   slideId?: string;
   selectedId?: string | null;
   pointer?: { x: number; y: number } | null;
+}
+
+// "Claude · proposing" for an agent, just the name for a person.
+export function presenceLabel(p: Presence): string {
+  const name = p.user?.name ?? "";
+  return p.agent ? `${name} · ${p.activity}` : name;
 }
 
 export interface Connection {

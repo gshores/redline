@@ -28,6 +28,7 @@ test, or a manual run that's noted in the Notes column).
 | Every deck change goes through a Yjs transaction  | [x]   | [x]      | `tests/transactions.test.ts`: each of the 13 deck and proposal changes is exactly one Yjs transaction.                                               |
 | Two browser tabs edit the same deck live          | [x]   | [x]      | Checked in two tabs: text edit, drag, add/delete box and slide all showed up in the other tab. `tests/sync.test.ts` covers it with two Node clients. |
 | Other people's cursors and selections are visible | [x]   | [x]      | Awareness: name chips, pointer, selection outline, dot on the slide thumbnail. Checked in two tabs.                                                  |
+| Agents show where they're looking                 | [x]   | [x]      | Server sets awareness from MCP tools, gone 20 s after the last call. `tests/presence.test.ts`; driven over MCP with the editor open (12/5).          |
 
 ## Editor (spec §3, §6)
 
