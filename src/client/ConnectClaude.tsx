@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AgentInfo } from "../shared/presence";
 import { lastActive } from "./AgentsPanel";
+import { dismisses } from "./dismiss";
 
 // What to tell Claude so it keeps answering requests from the Ask Claude panel.
 function askLoopPrompt(deckId: string) {
@@ -9,10 +10,10 @@ function askLoopPrompt(deckId: string) {
 
 function CopyLine({ text }: { text: string }) {
   return (
-    <>
+    <div className="copy-line">
       <code>{text}</code>
       <button onClick={() => navigator.clipboard.writeText(text)}>Copy</button>
-    </>
+    </div>
   );
 }
 
@@ -33,6 +34,23 @@ export function ConnectClaude(props: {
   const [connected, setConnected] = useState<AgentInfo[]>([]);
   const [now, setNow] = useState(() => Date.now());
   const [appAddress, setAppAddress] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onEvent = (e: Event) => {
+      if (!dismisses(e as KeyboardEvent, box.current)) return;
+      // Escape closes this, not the box selection behind it too.
+      if (e.type === "keydown") e.stopPropagation();
+      setOpen(false);
+    };
+    window.addEventListener("keydown", onEvent, true);
+    window.addEventListener("pointerdown", onEvent, true);
+    return () => {
+      window.removeEventListener("keydown", onEvent, true);
+      window.removeEventListener("pointerdown", onEvent, true);
+    };
+  }, [open]);
 
   const load = async () => {
     const res = await fetch("/api/tokens");
@@ -73,46 +91,64 @@ export function ConnectClaude(props: {
   };
 
   return (
-    <div className="connect">
-      <button className="primary" onClick={() => setOpen(!open)}>
+    <div className="connect" ref={box}>
+      <button
+        className="primary"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
         Connect Claude
       </button>
       {open && (
-        <div className="popover">
+        <div className="popover" role="dialog" aria-label="Connect Claude">
           {appAddress && (
-            <>
-              <p>
-                <strong>Claude app or ChatGPT:</strong> add a custom connector
-                with this address, then sign in and allow it when asked.
+            <section>
+              <h4>Claude app or ChatGPT</h4>
+              <p className="hint">
+                Add a custom connector with this address, then sign in and allow
+                it.
               </p>
               <CopyLine text={appAddress} />
-            </>
+            </section>
           )}
-          <p>
-            <strong>Claude Code:</strong> make a token. Its suggestions will
-            show under this name.
-          </p>
-          <input
-            placeholder={`${me}'s Claude`}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <button onClick={create}>Make token</button>
-          {error && <p className="token-error">{error}</p>}
-          {command && (
-            <>
-              <p>
-                Run this in your terminal. It's only shown now, so copy it
-                before you close this.
-              </p>
-              <CopyLine text={command} />
-            </>
-          )}
-          <p>So it answers what people ask in the Ask Claude panel, tell it:</p>
-          <CopyLine text={askLoopPrompt(deckId)} />
+          <section>
+            <h4>Claude Code</h4>
+            <p className="hint">
+              Make a token. Suggestions show under this name.
+            </p>
+            <form
+              className="token-row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void create();
+              }}
+            >
+              <input
+                aria-label="Agent name"
+                placeholder={`${me}'s Claude`}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+              <button type="submit">Make token</button>
+            </form>
+            {error && <p className="token-error">{error}</p>}
+            {command && (
+              <>
+                <p className="hint">
+                  Run this in a terminal. It's shown only now, so copy it.
+                </p>
+                <CopyLine text={command} />
+              </>
+            )}
+          </section>
+          <details>
+            <summary>Have it answer Ask Claude requests</summary>
+            <p className="hint">Tell it this, and it keeps watching:</p>
+            <CopyLine text={askLoopPrompt(deckId)} />
+          </details>
           {connected.length > 0 && (
-            <>
-              <p>Connected agents:</p>
+            <section>
+              <h4>Connected agents ({connected.length})</h4>
               <ul className="agents">
                 {connected.map((agent) => (
                   <li key={agent.id}>
@@ -144,7 +180,7 @@ export function ConnectClaude(props: {
                   </li>
                 ))}
               </ul>
-            </>
+            </section>
           )}
         </div>
       )}

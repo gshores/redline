@@ -1,0 +1,2 @@
+# Prettier wants LF, so check files out with LF even where Git would use CRLF.
+* text=auto eol=lf

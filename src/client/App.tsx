@@ -52,6 +52,8 @@ import { ArrivalNotes, LiveStrip, OnSlide, useArrivals } from "./LiveActivity";
 import { RequestsPanel } from "./RequestsPanel";
 import { ReviewPanel } from "./ReviewPanel";
 import { nextSize, Ribbon } from "./Ribbon";
+import { SidePanel } from "./SidePanel";
+import { claudeTabLive, type SideTab, tabAfterSelect } from "./sideTabs";
 import { SlideCanvas } from "./SlideCanvas";
 import { Slideshow } from "./Slideshow";
 import {
@@ -183,6 +185,14 @@ function Editor({
   const requests = useMemo(() => listRequests(doc), [doc, revision]);
   const [slideId, setSlideId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Opens on Claude, where suggestions wait; picking a box brings up Format.
+  const [tab, setTab] = useState<SideTab>("claude");
+  // For a box a person picks or adds. Boxes picked for them, like the one a
+  // check points at, use setSelectedId so their tab stays put.
+  const selectBox = (id: string | null) => {
+    setTab(tabAfterSelect(tab, selectedId, id));
+    setSelectedId(id);
+  };
   const [previewId, setPreviewId] = useState<string | null>(null);
   // Which of the previewed proposal's slides to show; null for the one open,
   // if it touches it.
@@ -242,7 +252,7 @@ function Editor({
       if (!box) return;
       if ((e.ctrlKey || e.metaKey) && key === "d") {
         e.preventDefault();
-        setSelectedId(duplicateElement(doc, box.id));
+        selectBox(duplicateElement(doc, box.id));
       }
       if ((e.ctrlKey || e.metaKey) && key === "b") {
         e.preventDefault();
@@ -281,9 +291,19 @@ function Editor({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [doc, undo, selectedId, presenting, slideIndex]);
+  }, [doc, undo, selectedId, presenting, slideIndex, tab]);
 
   const pending = proposals.filter((p) => p.status === "pending");
+  // Pending suggestions someone has had the Claude tab open for.
+  const [seenIds, setSeenIds] = useState<ReadonlySet<string>>(new Set());
+  if (tab === "claude" && pending.some((p) => !seenIds.has(p.id)))
+    setSeenIds(new Set(pending.map((p) => p.id)));
+  const claudeLive = claudeTabLive(
+    tab,
+    pending.map((p) => p.id),
+    seenIds,
+    peers.filter((p) => p.agent).map((p) => p.user?.name ?? "An agent"),
+  );
   // Once decided, a proposal's card goes away without a mouseleave, so only
   // preview it while it's still pending.
   const previewing = pending.find((p) => p.id === previewId) ?? null;
@@ -335,7 +355,7 @@ function Editor({
 
   const add = (type: ElementType) => {
     if (!slide) return;
-    setSelectedId(addElement(doc, slide.id, { type }));
+    selectBox(addElement(doc, slide.id, { type }));
   };
 
   const imageInput = useRef<HTMLInputElement>(null);
@@ -361,7 +381,7 @@ function Editor({
   const addPicture = async (file: File) => {
     if (!slide) return;
     const id = await addImage(doc, slide.id, file);
-    if (id) setSelectedId(id);
+    if (id) selectBox(id);
     else setImportNote(`${file.name} isn't a PNG, JPEG, GIF or WebP picture.`);
   };
 
@@ -547,6 +567,7 @@ function Editor({
                   {flagged.length > 0 && (
                     <span
                       className="flag"
+                      onClick={() => setTab("checks")}
                       title={flagged.map((x) => x.message).join("\n")}
                     >
                       !
@@ -557,6 +578,7 @@ function Editor({
                       className="badge"
                       style={{ background: waiting[0].agent.color }}
                       title="Suggestions waiting"
+                      onClick={() => setTab("claude")}
                     >
                       {waiting.length}
                     </span>
@@ -640,7 +662,7 @@ function Editor({
               highlights={previewing ? previewHighlights : highlights}
               peers={peers}
               selectedId={shown === slide ? selectedId : null}
-              onSelect={setSelectedId}
+              onSelect={selectBox}
               onPointer={(point) =>
                 provider.setAwarenessField("pointer", point)
               }
@@ -671,81 +693,122 @@ function Editor({
           )}
         </main>
 
-        <aside className="side">
-          {selected ? (
-            <>
-              <Inspector
-                doc={doc}
-                el={selected}
-                tables={deck.tables}
-                onSelect={setSelectedId}
-              />
-              <BoxHistory doc={doc} el={selected} proposals={proposals} />
-            </>
-          ) : (
-            slide && <SlideSettings doc={doc} slide={slide} />
-          )}
-          <AgentsPanel
-            deckId={deckId}
-            peers={peers}
-            slideIds={deck.slides.map((s) => s.id)}
-            proposals={proposals}
-            onShow={setSlideId}
-          />
-          <RequestsPanel
-            doc={doc}
-            deck={deck}
-            requests={requests}
-            proposals={proposals}
-            me={me.name}
-            mine={mine}
-            slide={slide}
-            selected={selected}
-            onShow={(r) => r.scope.slideId && setSlideId(r.scope.slideId)}
-          />
-          <ReviewPanel
-            doc={doc}
-            deck={deck}
-            proposals={proposals}
-            requests={requests}
-            me={me.name}
-            mine={mine}
-            slideId={slide?.id ?? null}
-            filter={filter}
-            onFilter={changeFilter}
-            shown={
-              previewing && shownStep
-                ? { proposalId: previewing.id, slideId: shownStep.id }
-                : null
-            }
-            onPreview={(p) => {
-              setPreviewId(p?.id ?? null);
-              setPreviewSlideId(null);
-            }}
-            onShow={(p, id) => {
-              const target =
-                id ?? touchedSlides(deck, p.op).find((t) => !t.isNew)?.id;
-              if (!target) return;
-              setPreviewSlideId(target);
-              if (deck.slides.some((s) => s.id === target)) setSlideId(target);
-            }}
-          />
-          <LintPanel
-            doc={doc}
-            issues={issues}
-            onShow={(issue) => {
-              setSlideId(issue.slideId);
-              setSelectedId(issue.elementId);
-            }}
-          />
-          <TablesPanel doc={doc} tables={deck.tables} />
-          <VersionsPanel
-            doc={doc}
-            deck={deck}
-            versions={versions}
-            me={me.name}
-          />
-        </aside>
+        <SidePanel
+          tab={tab}
+          onTab={setTab}
+          tabs={[
+            {
+              id: "format",
+              label: "Format",
+              content: selected ? (
+                <>
+                  <Inspector
+                    doc={doc}
+                    el={selected}
+                    tables={deck.tables}
+                    onSelect={selectBox}
+                  />
+                  <BoxHistory doc={doc} el={selected} proposals={proposals} />
+                </>
+              ) : (
+                slide && <SlideSettings doc={doc} slide={slide} />
+              ),
+            },
+            {
+              id: "claude",
+              label: "Claude",
+              count: pending.length,
+              tone: "waiting",
+              live: claudeLive,
+              content: (
+                <>
+                  <AgentsPanel
+                    deckId={deckId}
+                    peers={peers}
+                    slideIds={deck.slides.map((s) => s.id)}
+                    proposals={proposals}
+                    onShow={setSlideId}
+                  />
+                  <RequestsPanel
+                    doc={doc}
+                    deck={deck}
+                    requests={requests}
+                    proposals={proposals}
+                    me={me.name}
+                    mine={mine}
+                    slide={slide}
+                    selected={selected}
+                    onShow={(r) =>
+                      r.scope.slideId && setSlideId(r.scope.slideId)
+                    }
+                  />
+                  <ReviewPanel
+                    doc={doc}
+                    deck={deck}
+                    proposals={proposals}
+                    requests={requests}
+                    me={me.name}
+                    mine={mine}
+                    slideId={slide?.id ?? null}
+                    filter={filter}
+                    onFilter={changeFilter}
+                    shown={
+                      previewing && shownStep
+                        ? { proposalId: previewing.id, slideId: shownStep.id }
+                        : null
+                    }
+                    onPreview={(p) => {
+                      setPreviewId(p?.id ?? null);
+                      setPreviewSlideId(null);
+                    }}
+                    onShow={(p, id) => {
+                      const target =
+                        id ??
+                        touchedSlides(deck, p.op).find((t) => !t.isNew)?.id;
+                      if (!target) return;
+                      setPreviewSlideId(target);
+                      if (deck.slides.some((s) => s.id === target))
+                        setSlideId(target);
+                    }}
+                  />
+                </>
+              ),
+            },
+            {
+              id: "checks",
+              label: "Checks",
+              count: issues.length,
+              tone: "bad",
+              content: (
+                <LintPanel
+                  doc={doc}
+                  issues={issues}
+                  onShow={(issue) => {
+                    setSlideId(issue.slideId);
+                    setSelectedId(issue.elementId);
+                  }}
+                />
+              ),
+            },
+            {
+              id: "tables",
+              label: "Tables",
+              content: <TablesPanel doc={doc} tables={deck.tables} />,
+            },
+            {
+              id: "versions",
+              label: "Versions",
+              content: (
+                <VersionsPanel
+                  doc={doc}
+                  deck={deck}
+                  versions={versions}
+                  me={me.name}
+                />
+              ),
+            },
+          ]}
+        />
       </div>
       <footer className="status-bar">
         <span>
@@ -755,13 +818,15 @@ function Editor({
         </span>
         {selected && <span>{NAMES[selected.type]} selected</span>}
         {issues.length > 0 && (
-          <span className="status-issues">
+          <button className="status-issues" onClick={() => setTab("checks")}>
             {issues.length} check{issues.length === 1 ? "" : "s"} to look at
-          </span>
+          </button>
         )}
         {importNote && <span className="status-note">{importNote}</span>}
         <span className="status-spacer" />
-        <span>Double-click a box to edit its text · F5 to present</span>
+        <span>
+          {selected ? "Double-click to edit its text" : "F5 to present"}
+        </span>
       </footer>
     </div>
   );
