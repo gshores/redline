@@ -7,7 +7,7 @@ import { listProposals } from "../shared/proposals";
 import { reviewReport } from "../shared/report";
 import { listVersions } from "../shared/versions";
 import { exportPptx } from "./export";
-import { passcodeGate } from "./hosting";
+import { knownHost, passcodeGate, sameSite } from "./hosting";
 import { createImages } from "./images";
 import { mcpRouter } from "./mcp";
 import { oauthRouter, resourceMetadataUrl } from "./oauth";
@@ -46,12 +46,17 @@ export function createApp({ dataDir, origin, passcode }: AppOptions) {
     : null;
   const signIn = appsCanSignIn(origin);
   const lastUsed = createLastUsed(tokensFile);
+  const forUs = knownHost(origin);
 
   // So no other site can frame the editor, the passcode page or the page
   // that allows an app, and trick someone into clicking.
   app.use((_req, res, next) => {
     res.set("X-Frame-Options", "DENY");
     next();
+  });
+  app.use((req, res, next) => {
+    if (forUs(req)) return next();
+    res.status(403).send("Redline doesn't answer to that address.");
   });
   if (gate) app.use(gate.router);
   if (signIn)
@@ -128,6 +133,9 @@ export function createApp({ dataDir, origin, passcode }: AppOptions) {
     res.type("html").attachment(`${deckId}-review.html`).send(html);
   });
 
-  sync.attach(httpServer, gate?.signedIn);
+  sync.attach(
+    httpServer,
+    (req) => forUs(req) && sameSite(req) && (gate?.signedIn(req) ?? true),
+  );
   return { app, httpServer, sync, tokensFile, gated: gate !== null, signIn };
 }

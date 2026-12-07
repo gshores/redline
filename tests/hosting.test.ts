@@ -1,15 +1,22 @@
 import express from "express";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import {
+  createGuessLimit,
+  GUESS_WINDOW_MS,
+  GUESSES_IN_ALL,
+  GUESSES_PER_ADDRESS,
+  knownHost,
   mcpAddCommand,
   passcodeGate,
   publicOrigin,
+  sameSite,
 } from "../src/server/hosting";
 import { createSync } from "../src/server/sync";
 
@@ -57,9 +64,9 @@ function cookieFrom(res: Response) {
 }
 
 // Resolves with the HTTP status the sync server answers an upgrade with.
-function openCollab(base: string, cookie?: string) {
+function openCollab(base: string, cookie?: string, path = "/collab") {
   return new Promise<number>((resolve) => {
-    const ws = new WebSocket(`${base.replace("http", "ws")}/collab`, {
+    const ws = new WebSocket(`${base.replace("http", "ws")}${path}`, {
       headers: cookie ? { Cookie: cookie } : {},
     });
     ws.on("open", () => {
@@ -189,5 +196,94 @@ describe("passcode gate", () => {
     });
     expect(res.status).toBe(401);
     expect(await openCollab(after, cookie)).toBe(401);
+  });
+});
+
+describe("guessing the passcode", () => {
+  it("turns away an address after a few wrong guesses, and everyone after many", () => {
+    let now = 0;
+    const guesses = createGuessLimit(() => now);
+    for (let i = 0; i < GUESSES_PER_ADDRESS; i++) {
+      expect(guesses.blocked("a")).toBe(false);
+      guesses.wrong("a");
+    }
+    expect(guesses.blocked("a")).toBe(true);
+    expect(guesses.blocked("b")).toBe(false);
+    for (let i = GUESSES_PER_ADDRESS; i < GUESSES_IN_ALL; i++)
+      guesses.wrong(`address ${i}`);
+    expect(guesses.blocked("b")).toBe(true);
+    now += GUESS_WINDOW_MS;
+    expect(guesses.blocked("a")).toBe(false);
+    expect(guesses.blocked("b")).toBe(false);
+  });
+
+  it("answers 429 without checking once an address has guessed too often", async () => {
+    const base = await startGated();
+    const wrong = await Promise.all(
+      Array.from({ length: GUESSES_PER_ADDRESS }, (_, i) =>
+        signIn(base, `guess ${i}`),
+      ),
+    );
+    expect(wrong.map((res) => res.status)).toEqual(wrong.map(() => 401));
+    const start = Date.now();
+    // Even the right one, or the answer would say it was right.
+    const res = await signIn(base, "open sesame");
+    expect(res.status).toBe(429);
+    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(await res.text()).toContain("Too many wrong passcodes");
+    expect(Date.now() - start).toBeLessThan(900);
+  });
+});
+
+describe("WebSocket upgrades", () => {
+  it("keeps running when a connection errors mid-upgrade", () => {
+    const dir = mkdtempSync(join(tmpdir(), "redline-hosting-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const server = createServer();
+    createSync(dir).attach(server, () => false);
+    for (const url of ["/collab", "/elsewhere"]) {
+      const socket = new PassThrough();
+      server.emit("upgrade", { url, headers: {} }, socket, Buffer.alloc(0));
+      // Unhandled, a reset would stop the whole server.
+      expect(() =>
+        socket.emit("error", new Error("read ECONNRESET")),
+      ).not.toThrow();
+    }
+  });
+
+  it("answers an upgrade to anywhere but /collab with 404", async () => {
+    const base = await startGated();
+    expect(await openCollab(base, undefined, "/elsewhere")).toBe(404);
+  });
+});
+
+describe("other sites", () => {
+  const request = (host?: string, origin?: string) =>
+    ({ headers: { host, origin } }) as IncomingMessage;
+
+  it("only answers to this server's own names, or a numeric address", () => {
+    const forUs = knownHost("https://redline.example.com");
+    for (const host of [
+      "redline.example.com",
+      "localhost:4321",
+      "127.0.0.1:4321",
+      "[::1]:4321",
+      "192.168.1.20:4321",
+    ])
+      expect(forUs(request(host))).toBe(true);
+    // A name someone else's page pointed here.
+    expect(forUs(request("evil.example:4321"))).toBe(false);
+    expect(forUs(request())).toBe(false);
+  });
+
+  it("lets only the editor's own pages open live sync", () => {
+    expect(sameSite(request("localhost:4321"))).toBe(true);
+    expect(sameSite(request("localhost:4321", "http://localhost:4321"))).toBe(
+      true,
+    );
+    expect(sameSite(request("localhost:4321", "https://evil.example"))).toBe(
+      false,
+    );
+    expect(sameSite(request("localhost:4321", "null"))).toBe(false);
   });
 });

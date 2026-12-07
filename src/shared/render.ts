@@ -232,11 +232,12 @@ function wrapParagraph(paragraph: string, width: number, measure: Measure) {
   // How wide the line is without the spaces at its end.
   let drawnWidth = 0;
   const breakAt = (i: number) => {
-    lines.push({
-      // Only spaces hang at a line's end; a tab or no-break space is drawn.
-      text: paragraph.slice(lineStart, i).replace(/ +$/, ""),
-      width: drawnWidth,
-    });
+    // Only spaces hang at a line's end; a tab or no-break space is drawn.
+    // Counted back by hand: / +$/ takes time squared in a long run of
+    // spaces mid-line, long enough to stall the server.
+    let end = i;
+    while (end > lineStart && paragraph.charCodeAt(end - 1) === 32) end--;
+    lines.push({ text: paragraph.slice(lineStart, end), width: drawnWidth });
     lineStart = i;
     lineWidth = drawnWidth = 0;
   };

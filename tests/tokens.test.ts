@@ -1,5 +1,6 @@
 import express from "express";
 import {
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -107,6 +108,24 @@ describe("agent tokens", () => {
     expect(findAgent(readTokens(file), `Bearer ${b.token}`)?.agent.name).toBe(
       "B",
     );
+  });
+
+  it("gives two tokens with one name different names", () => {
+    // Saved before names were kept apart: both "Claude".
+    const file = newFile();
+    const [a, b] = saved(CLAUDE, { ...SAM, name: CLAUDE.name });
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify([a, b]));
+    expect(readTokens(file).map((t) => t.name)).toEqual(["Claude", "Claude 2"]);
+    expect(findAgent(readTokens(file), `Bearer ${SAM.token}`)?.agent.name).toBe(
+      "Claude 2",
+    );
+    // New ones get a free name too, and the first keeps its own.
+    expect(addToken(file, "Claude")!.saved.name).toBe("Claude 3");
+    expect(addToken(file, "Sam")!.saved.name).toBe("Sam");
+    expect(
+      findAgent(readTokens(file), `Bearer ${CLAUDE.token}`)?.agent.name,
+    ).toBe("Claude");
   });
 
   it("finds the agent only for its exact token", () => {

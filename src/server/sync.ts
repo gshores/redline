@@ -1,16 +1,12 @@
 import { Hocuspocus } from "@hocuspocus/server";
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import type { IncomingMessage, Server } from "node:http";
 import { join } from "node:path";
+import type { Duplex } from "node:stream";
 import { WebSocketServer } from "ws";
 import * as Y from "yjs";
 import { seedDemoDeck } from "../shared/seed";
+import { writeFileAtomically } from "./files";
 import type { DeckSource } from "./mcp";
 import { createAgentPresence } from "./presence";
 
@@ -63,7 +59,12 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
     async onStoreDocument({ document, documentName }) {
       if (!changed.has(document)) return;
       changed.delete(document);
-      writeFileSync(fileFor(documentName), Y.encodeStateAsUpdate(document));
+      // A deck file cut short can't be loaded at all, so the deck would be
+      // lost rather than missing its last edits.
+      writeFileAtomically(
+        fileFor(documentName),
+        Y.encodeStateAsUpdate(document),
+      );
     },
   });
 
@@ -83,7 +84,10 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
         });
         return result;
       } finally {
-        await connection.disconnect();
+        // Kept loaded until calls stop for a moment, as for editors. Else
+        // with nobody in the editor, every call (and each wait, twice a
+        // second) would read the whole deck from disk again.
+        await connection.disconnect({ unloadImmediately: false });
       }
     },
     deckIds() {
@@ -120,15 +124,27 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
     ws.on("close", () => clearInterval(ping));
   });
 
+  const refuse = (socket: Duplex, status: string) =>
+    socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
+
   // Editors connect over WebSocket at /collab on the app's own HTTP server.
   const attach = (
     httpServer: Server,
     allowed: (req: IncomingMessage) => boolean = () => true,
   ) =>
     httpServer.on("upgrade", (req, socket, head) => {
-      if (!req.url?.startsWith("/collab")) return;
+      // Node gives a socket being upgraded no error handler of its own, so
+      // anyone resetting the connection would otherwise stop the server.
+      socket.on("error", () => socket.destroy());
+      if (!req.url?.startsWith("/collab")) {
+        // `npm run dev` adds Vite's own WebSocket for reloading. Anything
+        // else would hang open, unanswered.
+        if (httpServer.listenerCount("upgrade") === 1)
+          refuse(socket, "404 Not Found");
+        return;
+      }
       if (!allowed(req)) {
-        socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+        refuse(socket, "401 Unauthorized");
         return;
       }
       wss.handleUpgrade(req, socket, head, (ws) =>

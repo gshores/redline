@@ -2,7 +2,7 @@ import JSZip from "jszip";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { exportPptx } from "../src/server/export";
-import { MAX_MEASURE_TEXT } from "../src/server/mcp";
+import { MAX_TEXT } from "../src/server/mcp";
 import {
   addElement,
   addSlide,
@@ -121,6 +121,17 @@ describe("wrapping", () => {
     expect(at("One two", room("One"))).toEqual(["One", "two"]);
   });
 
+  it("lays out a long run of spaces quickly, keeping it mid-line", () => {
+    // Trimming it with a regex took seconds, and the server lays text out
+    // for every proposal.
+    const spaces = " ".repeat(60_000);
+    const start = Date.now();
+    expect(linesOf({ text: `a${spaces}b   `, w: 960, fontSize: 0.01 })).toEqual(
+      [`a${spaces}b`],
+    );
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+
   it("reads a size or spacing of 0 or less as the default", () => {
     // Lines 0 apart would pile up, and lint would never see them overflow.
     for (const bad of [0, -1])
@@ -212,7 +223,7 @@ describe("measure_text", () => {
     const client = await connectAgent(mcp.url);
     const result = await client.callTool({
       name: "measure_text",
-      arguments: { text: "a-".repeat(MAX_MEASURE_TEXT), w: 1 },
+      arguments: { text: "a-".repeat(MAX_TEXT), w: 1 },
     });
     expect(result.isError).toBe(true);
     await client.close();

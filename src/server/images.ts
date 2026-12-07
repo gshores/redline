@@ -5,10 +5,10 @@ import {
   readdirSync,
   readFileSync,
   statSync,
-  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import express from "express";
+import { writeFileAtomically } from "./files";
 
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 // All pictures together, so uploads can't fill the disk.
@@ -56,7 +56,8 @@ export function createImages(dataDir: string, maxStorage = MAX_IMAGE_STORAGE) {
     const file = join(dir, name);
     if (!existsSync(file)) {
       if (stored + bytes.length > maxStorage) return "full";
-      writeFileSync(file, bytes);
+      // A picture cut short would be kept, since its name is already taken.
+      writeFileAtomically(file, bytes);
       stored += bytes.length;
     }
     return `/api/images/${name}`;

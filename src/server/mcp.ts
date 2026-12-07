@@ -74,9 +74,16 @@ const deckId = z
   .default("demo")
   .describe('Deck id, from the editor URL (?deck=...). Defaults to "demo".');
 
+// Every proposal stays in the deck file for good, so text that size is
+// loaded and synced to everyone each time the deck opens.
+export const MAX_SUMMARY = 500;
+// Far more than a slide holds.
+export const MAX_TEXT = 10_000;
+
 const summaryField = z
   .string()
   .min(1)
+  .max(MAX_SUMMARY)
   .describe("One line telling the reviewer what this edit does and why.");
 
 const revisesField = z
@@ -87,7 +94,7 @@ const revisesField = z
   );
 
 const boxFields = {
-  text: z.string().optional(),
+  text: z.string().max(MAX_TEXT).optional(),
   x: z.number().optional().describe("Left edge in px; slide is 960 wide."),
   y: z.number().optional().describe("Top edge in px; slide is 540 tall."),
   w: z
@@ -185,11 +192,15 @@ const colorField = z
 // quick transaction. A bigger restyle goes in one set per section.
 export const MAX_EDITS = 500;
 
-// Far more than a slide holds. Measuring is quick, but its answer grows with
-// the text, so a megabyte of it would answer with tens of megabytes.
-export const MAX_MEASURE_TEXT = 10_000;
-
 const REVOKED = "This token was revoked.";
+
+// Waiting suggestions an agent may have in one deck. More than anyone could
+// review at once, and each stays in the deck file for good.
+export const MAX_PENDING = 100;
+// Each wait reads the deck twice a second for up to 55 s. An agent needs one
+// or two at a time; without a cap one token could start thousands.
+export const MAX_WAITS = 4;
+const TOO_MANY_WAITS = `This token is already waiting ${MAX_WAITS} times. Let one of those waits finish first.`;
 
 const requestIdField = z
   .string()
@@ -479,11 +490,24 @@ function createMcpServer(
   decks: DeckSource,
   noteUse: (deckId: string, look: AgentLook) => void,
   revoked: () => boolean,
+  // Counts a wait, or says no with null; call what it returns once done.
+  startWait: () => (() => void) | null,
 ): McpServer {
   const server = new McpServer({ name: "redline", version: "0.1.0" });
 
   // Shows people where the agent is looking and, unless it is only
   // listening, the request it's on.
+  // Runs a wait, unless this token already has too many going.
+  const counted = async <T>(wait: () => Promise<T>) => {
+    const done = startWait();
+    if (!done) return error(TOO_MANY_WAITS);
+    try {
+      return await wait();
+    } finally {
+      done();
+    }
+  };
+
   const show = (
     doc: Y.Doc,
     deck: string,
@@ -510,6 +534,16 @@ function createMcpServer(
       show(doc, deck, lookAt(doc, op), requestId);
       const problem = proposalProblem(doc, op);
       if (problem) return error(problem);
+      // Revising a waiting proposal replaces it, so it adds none.
+      if (
+        !revises &&
+        listProposals(doc).filter(
+          (p) => p.status === "pending" && p.agent.name === agent.name,
+        ).length >= MAX_PENDING
+      )
+        return error(
+          `You have ${MAX_PENDING} proposals waiting in this deck already. wait_for_decision until people decide some, then propose more.`,
+        );
       if (requestId) {
         const cant = cantWorkOn(requestsMap(doc).get(requestId), agent);
         if (cant) return error(cant);
@@ -655,7 +689,8 @@ function createMcpServer(
       inputSchema: {
         text: z
           .string()
-          .max(MAX_MEASURE_TEXT)
+          // Measuring is quick, but its answer grows with the text.
+          .max(MAX_TEXT)
           .describe("The box's text; each line of it is a paragraph."),
         w: z
           .number()
@@ -891,28 +926,29 @@ function createMcpServer(
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ deck, seconds }, { signal }) => {
-      const deadline = Date.now() + seconds * 1000;
-      let shownAt = -Infinity;
-      for (;;) {
-        // A token revoked mid-wait hears nothing more and stops listening.
-        if (revoked()) return error(REVOKED);
-        const found = await decks.withDeck(deck, (doc) => {
-          // Shown again before it fades, for as long as the wait lasts.
-          if (Date.now() - shownAt >= LISTEN_REFRESH_MS) {
-            show(doc, deck, { activity: "listening" });
-            shownAt = Date.now();
-          }
-          const open = listRequests(doc).find(
-            (r) => r.status === "open" && isFor(r, agent.name),
-          );
-          return open ? describeRequest(doc, open) : null;
-        });
-        if (found || Date.now() >= deadline || signal.aborted)
-          return json({ request: found });
-        await new Promise((r) => setTimeout(r, WAIT_POLL_MS));
-      }
-    },
+    ({ deck, seconds }, { signal }) =>
+      counted(async () => {
+        const deadline = Date.now() + seconds * 1000;
+        let shownAt = -Infinity;
+        for (;;) {
+          // A token revoked mid-wait hears nothing more and stops listening.
+          if (revoked()) return error(REVOKED);
+          const found = await decks.withDeck(deck, (doc) => {
+            // Shown again before it fades, for as long as the wait lasts.
+            if (Date.now() - shownAt >= LISTEN_REFRESH_MS) {
+              show(doc, deck, { activity: "listening" });
+              shownAt = Date.now();
+            }
+            const open = listRequests(doc).find(
+              (r) => r.status === "open" && isFor(r, agent.name),
+            );
+            return open ? describeRequest(doc, open) : null;
+          });
+          if (found || Date.now() >= deadline || signal.aborted)
+            return json({ request: found });
+          await new Promise((r) => setTimeout(r, WAIT_POLL_MS));
+        }
+      }),
   );
 
   server.registerTool(
@@ -1139,58 +1175,59 @@ function createMcpServer(
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ deck, proposalIds, seconds }, { signal }) => {
-      const ids = await decks.withDeck(deck, (doc) => {
-        if (!proposalIds)
-          return listProposals(doc)
-            .filter(
-              (p) => p.agent.name === agent.name && p.status === "pending",
-            )
-            .map((p) => p.id);
-        for (const id of proposalIds) {
-          const p = proposalsMap(doc).get(id);
-          if (!p) return `There is no proposal ${id}.`;
-          if (p.agent.name !== agent.name)
-            return `${id} is ${p.agent.name}'s proposal, not yours.`;
-        }
-        return proposalIds;
-      });
-      if (typeof ids === "string") return error(ids);
-      const deadline = Date.now() + seconds * 1000;
-      for (;;) {
-        if (revoked()) return error(REVOKED);
-        const found = await decks.withDeck(deck, (doc) => {
-          const all = listProposals(doc);
-          const decided = [];
-          const pending = [];
-          for (const id of ids) {
+    ({ deck, proposalIds, seconds }, { signal }) =>
+      counted(async () => {
+        const ids = await decks.withDeck(deck, (doc) => {
+          if (!proposalIds)
+            return listProposals(doc)
+              .filter(
+                (p) => p.agent.name === agent.name && p.status === "pending",
+              )
+              .map((p) => p.id);
+          for (const id of proposalIds) {
             const p = proposalsMap(doc).get(id);
-            if (p?.status === "pending") {
-              pending.push(id);
-              continue;
-            }
-            decided.push({
-              id,
-              summary: p?.summary ?? null,
-              status: p?.status ?? "gone",
-              decidedBy: p?.decidedBy ?? null,
-              note: p?.note ?? null,
-              ...(p ? partialResult(p) : {}),
-              revisedBy: all.find((q) => q.revises === id)?.id ?? null,
-            });
+            if (!p) return `There is no proposal ${id}.`;
+            if (p.agent.name !== agent.name)
+              return `${id} is ${p.agent.name}'s proposal, not yours.`;
           }
-          return { decided, pending };
+          return proposalIds;
         });
-        if (
-          found.decided.length > 0 ||
-          found.pending.length === 0 ||
-          Date.now() >= deadline ||
-          signal.aborted
-        )
-          return json(found);
-        await new Promise((r) => setTimeout(r, WAIT_POLL_MS));
-      }
-    },
+        if (typeof ids === "string") return error(ids);
+        const deadline = Date.now() + seconds * 1000;
+        for (;;) {
+          if (revoked()) return error(REVOKED);
+          const found = await decks.withDeck(deck, (doc) => {
+            const all = listProposals(doc);
+            const decided = [];
+            const pending = [];
+            for (const id of ids) {
+              const p = proposalsMap(doc).get(id);
+              if (p?.status === "pending") {
+                pending.push(id);
+                continue;
+              }
+              decided.push({
+                id,
+                summary: p?.summary ?? null,
+                status: p?.status ?? "gone",
+                decidedBy: p?.decidedBy ?? null,
+                note: p?.note ?? null,
+                ...(p ? partialResult(p) : {}),
+                revisedBy: all.find((q) => q.revises === id)?.id ?? null,
+              });
+            }
+            return { decided, pending };
+          });
+          if (
+            found.decided.length > 0 ||
+            found.pending.length === 0 ||
+            Date.now() >= deadline ||
+            signal.aborted
+          )
+            return json(found);
+          await new Promise((r) => setTimeout(r, WAIT_POLL_MS));
+        }
+      }),
   );
 
   return server;
@@ -1209,6 +1246,8 @@ export function mcpRouter(
   noteUse: NoteUse = () => {},
 ): express.Router {
   const router = express.Router();
+  // Waits going on now, by token id.
+  const waiting = new Map<string, number>();
   router.post("/mcp", express.json({ limit: "1mb" }), async (req, res) => {
     const found = findAgent(getTokens(), req.headers.authorization);
     if (!found) {
@@ -1229,6 +1268,16 @@ export function mcpRouter(
       decks,
       (deckId, look) => noteUse(tokenId, deckId, look),
       () => !getTokens().some((t) => t.id === tokenId),
+      () => {
+        const n = waiting.get(tokenId) ?? 0;
+        if (n >= MAX_WAITS) return null;
+        waiting.set(tokenId, n + 1);
+        return () => {
+          const left = waiting.get(tokenId)! - 1;
+          if (left > 0) waiting.set(tokenId, left);
+          else waiting.delete(tokenId);
+        };
+      },
     );
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,

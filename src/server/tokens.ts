@@ -1,15 +1,10 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import express from "express";
 import type { AgentInfo, AgentLook } from "../shared/presence";
 import type { Agent } from "../shared/proposals";
+import { writeFileAtomically } from "./files";
 import { mcpAddCommand } from "./hosting";
 
 // Only a hash of each token is kept, so the file alone can't sign anyone in.
@@ -50,23 +45,40 @@ export function readTokens(file: string): AgentToken[] {
     token?: string;
   })[];
   // Files from before tokens were hashed hold the tokens themselves.
-  if (!saved.some((t) => t.token !== undefined)) return saved;
+  if (!saved.some((t) => t.token !== undefined)) return uniquelyNamed(saved);
   const tokens = saved.map(({ token, ...t }) =>
     token === undefined
       ? t
       : { ...t, id: newTokenId(), hash: hashToken(token), createdAt: 0 },
   );
   writeTokens(file, tokens);
-  return tokens;
+  return uniquelyNamed(tokens);
+}
+
+// Proposals, requests and the Agents panel tell agents apart by name, so two
+// tokens both called "Claude" could revise and claim each other's work. A
+// later token with a name already taken reads as "Claude 2", and so on.
+function uniquelyNamed(tokens: AgentToken[]) {
+  const taken = new Set<string>();
+  return tokens.map((t) => {
+    const name = freeName(t.name, taken);
+    taken.add(name);
+    return name === t.name ? t : { ...t, name };
+  });
+}
+
+function freeName(name: string, taken: Set<string>) {
+  if (!taken.has(name)) return name;
+  let n = 2;
+  while (taken.has(`${name} ${n}`)) n++;
+  return `${name} ${n}`;
 }
 
 function writeTokens(file: string, tokens: AgentToken[]) {
   mkdirSync(dirname(file), { recursive: true });
-  // Written often, to note when each token was last used. Renamed into place
-  // so a crash mid-write can't leave a broken file that locks every agent out.
-  const partial = `${file}.${process.pid}.tmp`;
-  writeFileSync(partial, JSON.stringify(tokens, null, 2));
-  renameSync(partial, file);
+  // Written often, to note when each token was last used, and a broken file
+  // would lock every agent out.
+  writeFileAtomically(file, JSON.stringify(tokens, null, 2));
 }
 
 function newTokenId() {
@@ -93,7 +105,7 @@ export function addToken(
   const token = `rl_${randomBytes(24).toString("base64url")}`;
   const saved: AgentToken = {
     id: newTokenId(),
-    name,
+    name: freeName(name, new Set(tokens.map((t) => t.name))),
     color: leastUsedColor(tokens),
     hash: hashToken(token),
     createdAt: Date.now(),
@@ -200,7 +212,10 @@ export function tokenRouter(
       });
       return;
     }
-    res.json({ name, command: mcpAddCommand(origin, added.token) });
+    res.json({
+      name: added.saved.name,
+      command: mcpAddCommand(origin, added.token),
+    });
   });
   router.delete("/api/tokens/:id", (req, res) => {
     res.status(removeToken(file, req.params.id) ? 204 : 404).end();

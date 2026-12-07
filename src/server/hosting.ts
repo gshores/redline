@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import { isIP } from "node:net";
 import express from "express";
 
 // What it takes to run Redline somewhere other people can reach: the address
@@ -20,9 +21,77 @@ export function mcpAddCommand(origin: string, token: string) {
   return `claude mcp add --transport http redline ${origin}/mcp --header "Authorization: Bearer ${token}"`;
 }
 
+// Whether a request is for this server by a name it goes by. A page on
+// another site can point its own name at this machine (DNS rebinding) and
+// then reach the server as itself; its name gives it away in Host. An
+// address by number can't be rebound like that.
+export function knownHost(origin: string) {
+  const publicName = new URL(origin).hostname;
+  return (req: IncomingMessage) => {
+    const name = hostnameOf(`http://${req.headers.host ?? ""}`);
+    return (
+      name === publicName ||
+      name === "localhost" ||
+      isIP(name.replace(/^\[|\]$/g, "")) !== 0
+    );
+  };
+}
+
+// Browsers say which page opens a WebSocket. Another site's page may not
+// use the editor's connection, even without a passcode to stop it.
+export function sameSite(req: IncomingMessage) {
+  const from = req.headers.origin;
+  return (
+    from === undefined ||
+    hostnameOf(from) === hostnameOf(`http://${req.headers.host ?? ""}`)
+  );
+}
+
+function hostnameOf(url: string) {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
+}
+
 const COOKIE = "redline_passcode";
 const THIRTY_DAYS = 30 * 24 * 60 * 60;
 const WRONG_PASSCODE_DELAY_MS = 1000;
+// The delay alone slows one guess at a time, not hundreds sent at once. Past
+// these, wrong passcodes are turned away unchecked until the window ends:
+// from one address, and from everyone together, for guessers with many.
+export const GUESS_WINDOW_MS = 15 * 60 * 1000;
+export const GUESSES_PER_ADDRESS = 10;
+export const GUESSES_IN_ALL = 100;
+
+// Wrong guesses this window, counted from its start. A count that only
+// resets keeps the map no bigger than GUESSES_IN_ALL addresses.
+export function createGuessLimit(now = Date.now) {
+  let windowStart = now();
+  let total = 0;
+  const byAddress = new Map<string, number>();
+  const roll = () => {
+    if (now() - windowStart < GUESS_WINDOW_MS) return;
+    windowStart = now();
+    total = 0;
+    byAddress.clear();
+  };
+  return {
+    blocked(address: string) {
+      roll();
+      return (
+        total >= GUESSES_IN_ALL ||
+        (byAddress.get(address) ?? 0) >= GUESSES_PER_ADDRESS
+      );
+    },
+    wrong(address: string) {
+      roll();
+      total++;
+      byAddress.set(address, (byAddress.get(address) ?? 0) + 1);
+    },
+  };
+}
 
 // The cookie holds a hash rather than the passcode, and changing the passcode
 // signs everyone out.
@@ -62,26 +131,38 @@ const FOR_AGENTS = new Set([
   "/.well-known/oauth-protected-resource/mcp",
 ]);
 
-export function passcodeGate(passcode: string, secure: boolean) {
+export function passcodeGate(
+  passcode: string,
+  secure: boolean,
+  guesses = createGuessLimit(),
+) {
   const expected = hash(passcode);
   const signedIn = (req: IncomingMessage) =>
     same(readCookie(req.headers.cookie, COOKIE), expected);
 
   const router = express.Router();
   router.get("/login", (req, res) => {
-    res.type("html").send(loginPage(safeNext(req.query.next), false));
+    res.type("html").send(loginPage(safeNext(req.query.next), null));
   });
   router.post(
     "/login",
     express.urlencoded({ extended: false }),
     async (req, res) => {
       const next = safeNext(req.body?.next);
+      const address = req.ip ?? "";
+      // Turned away before checking, so the answer doesn't say whether a
+      // guess was right.
+      if (guesses.blocked(address)) {
+        res.status(429).type("html").send(loginPage(next, TOO_MANY));
+        return;
+      }
       if (!same(hash(String(req.body?.passcode ?? "")), expected)) {
+        guesses.wrong(address);
         // Slows down anyone guessing.
         await new Promise((resolve) =>
           setTimeout(resolve, WRONG_PASSCODE_DELAY_MS),
         );
-        res.status(401).type("html").send(loginPage(next, true));
+        res.status(401).type("html").send(loginPage(next, WRONG));
         return;
       }
       res.cookie(COOKIE, expected, {
@@ -133,13 +214,17 @@ ${form}
 </html>`;
 }
 
-function loginPage(next: string, wrong: boolean) {
+const WRONG = "That passcode isn't right.";
+const TOO_MANY =
+  "Too many wrong passcodes. Wait a few minutes, then try again.";
+
+function loginPage(next: string, problem: string | null) {
   return formPage(`<form method="post" action="/login">
   <h1>Redline</h1>
   <label for="passcode">Passcode</label>
   <input id="passcode" name="passcode" type="password" autocomplete="current-password" autofocus required>
   <input type="hidden" name="next" value="${escapeHtml(next)}">
-  ${wrong ? `<p class="wrong">That passcode isn't right.</p>` : ""}
+  ${problem ? `<p class="wrong">${problem}</p>` : ""}
   <button type="submit">Open the editor</button>
 </form>`);
 }

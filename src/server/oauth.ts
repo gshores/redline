@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import {
   InvalidGrantError,
@@ -14,6 +14,7 @@ import { mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
 import express from "express";
 import { MINE_KEY, NAME_KEY } from "../shared/mine";
+import { writeFileAtomically } from "./files";
 import { escapeHtml, formPage } from "./hosting";
 import {
   addToken,
@@ -85,7 +86,7 @@ export function oauthRouter(
   };
   const writeClients = (clients: SavedClient[]) => {
     mkdirSync(dirname(clientsFile), { recursive: true });
-    writeFileSync(clientsFile, JSON.stringify(clients));
+    writeFileAtomically(clientsFile, JSON.stringify(clients));
   };
 
   // Forgets expired entries as new ones come in, so ones nobody finishes
