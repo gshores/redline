@@ -124,16 +124,19 @@ as you move forward, and the first slide's from black.
 - **Custom 3D** is Redline's own: the new slide swings in from a tilt, turn,
   spin and depth you set. PowerPoint can't play custom transitions, so the
   exported file plays the PowerPoint transition you pick instead.
-- **3D letters** is Redline's own too: the old slide breaks into tiles that
-  tumble together into solid block letters spelling a word (the first word of
-  the deck's title unless you give one), the word turns, then it bursts and
-  the tiles unfold into the new slide. You set the word, the letters' colors
-  (or take them from the slides), depth, tile size and each phase's length.
-  PowerPoint plays Crush in its place, or the transition you pick; Redline's
-  own import reads the settings back. It's drawn on a canvas: at 1280 × 720
-  in Chrome on an RTX 4070 laptop it keeps to the display's 120 Hz (8.3 ms a
-  frame, 95th percentile 8.5 ms), and with the CPU slowed 4× it holds about
-  40 fps. The same tiles as CSS 3D layers in one 3D scene ran at 17 fps.
+- **From code** is a transition written from scratch, usually by an agent:
+  JavaScript that draws every frame on a canvas, given pictures of the old
+  and new slides. Anything an agent can describe and draw works, like a slide
+  that crumples into tiles that fly together into solid 3D letters of a word,
+  swing round, then burst into the next slide. The code runs in a worker
+  inside a sandboxed iframe whose policy allows no network, so it can't reach
+  the page, the deck or anywhere else. If it fails or stops drawing, the slide
+  says why and the new slide comes on. The review card plays it and shows
+  its code before you accept. PowerPoint can't play code, so the exported
+  file plays the PowerPoint transition it names instead, and Redline's own
+  import reads the code back. An agent's 3D letters code ran at 120 frames a
+  second (8.3 ms a frame, 95th percentile 9.6 ms) at 1280 × 720 in Chrome,
+  off the page's main thread.
 - **Airplane** and **Origami** fold the old slide like paper along creases:
   Airplane folds the nose corners in, folds the slide in half and the wings
   out, then flies off; Origami folds the four corners in, then in half.
