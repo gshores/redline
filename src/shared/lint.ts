@@ -5,11 +5,12 @@ import {
   SLIDE_WIDTH,
   type SlideElement,
 } from "./deck";
+import { lintAnimations } from "./animationLint";
 import { checkLinks } from "./links";
 import { layoutText, TEXT_PADDING } from "./render";
 
 export interface LintIssue {
-  kind: "number" | "layout";
+  kind: "number" | "layout" | "animation";
   slideId: string;
   slideNumber: number;
   elementId: string;
@@ -42,6 +43,7 @@ function drawnBox(el: SlideElement) {
 export function lintDeck(deck: Deck): LintIssue[] {
   const issues: LintIssue[] = [];
   deck.slides.forEach((slide, i) => {
+    issues.push(...lintAnimations(slide, i + 1));
     for (const el of slide.elements) {
       const at = { slideId: slide.id, slideNumber: i + 1, elementId: el.id };
       checkLinks(deck, el).forEach((check, linkIndex) => {

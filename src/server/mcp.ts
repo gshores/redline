@@ -62,6 +62,15 @@ import {
   transitionWithDefaults,
 } from "../shared/transitions";
 import { IMAGE_SRC } from "./images";
+import {
+  ANIMATIONS_GUIDE,
+  animationFrames,
+  animationsField,
+  animationsFrom,
+  atField,
+  listAnimations,
+  transitionFrames,
+} from "./mcpAnimations";
 import { type AgentToken, findAgent, type NoteUse } from "./tokens";
 
 export interface DeckSource {
@@ -302,6 +311,14 @@ const editField = z.discriminatedUnion("kind", [
         "A slide id from read_deck, or the ref of a slide an earlier edit in this set adds.",
       ),
     box: z.object({ type: boxType, ...boxFields }),
+    ref: z
+      .string()
+      .min(1)
+      .max(40)
+      .optional()
+      .describe(
+        'A name for the new box, like "chart", so a set_animations edit later in this set can animate it.',
+      ),
   }),
   z.object({ kind: z.literal("delete_box"), ...boxRef }),
   z.object({
@@ -334,6 +351,15 @@ const editField = z.discriminatedUnion("kind", [
       ),
     ...transitionFields,
   }),
+  z.object({
+    kind: z.literal("set_animations"),
+    slideId: z
+      .string()
+      .describe(
+        "A slide id from read_deck, or the ref of a slide an earlier edit in this set adds.",
+      ),
+    animations: animationsField,
+  }),
 ]);
 type Edit = z.infer<typeof editField>;
 
@@ -350,7 +376,12 @@ function editToOp(edit: Edit): ProposalOp | string {
         changes: edit.changes,
       };
     case "add_box":
-      return { kind: "addElement", slideId: edit.slideId, element: edit.box };
+      return {
+        kind: "addElement",
+        slideId: edit.slideId,
+        element: edit.box,
+        ...(edit.ref ? { ref: edit.ref } : {}),
+      };
     case "delete_box":
       return {
         kind: "deleteElement",
@@ -374,6 +405,12 @@ function editToOp(edit: Edit): ProposalOp | string {
       return typeof transition === "string"
         ? transition
         : { kind: "setTransition", slideId: edit.slideId, transition };
+    }
+    case "set_animations": {
+      const animations = animationsFrom(edit.animations);
+      return typeof animations === "string"
+        ? animations
+        : { kind: "setAnimations", slideId: edit.slideId, animations };
     }
   }
 }
@@ -679,6 +716,7 @@ function createMcpServer(
               background: s.background,
               notes: s.notes,
               transition: s.transition,
+              animations: s.animations,
               boxes: s.elements.map((el) => ({
                 ...el,
                 version: elementVersion(el),
@@ -1146,6 +1184,117 @@ function createMcpServer(
         custom3d: CUSTOM_3D,
         powerpoint:
           "Every type but custom3d exports as itself, wrapped so PowerPoint 2007 plays a fade (or the same classic transition) instead of a newer one.",
+      }),
+  );
+
+  server.registerTool(
+    "propose_slide_animations",
+    {
+      description:
+        "Propose a slide's animations: the whole ordered list of steps, each bringing a box in, drawing the eye to it, taking it out or moving it, with PowerPoint's effects. A person must accept it before it reaches the deck, and they can play it first. In a change set, use a set_animations edit; add_box edits there can take a `ref` to animate the boxes they add. " +
+        ANIMATIONS_GUIDE,
+      inputSchema: {
+        deck: deckId,
+        summary: summaryField,
+        slideId: z.string(),
+        animations: animationsField,
+        revises: revisesField,
+        requestId: requestIdField,
+      },
+    },
+    ({ deck, summary, slideId, animations, revises, requestId }) =>
+      proposeEdit(
+        deck,
+        summary,
+        { kind: "set_animations", slideId, animations },
+        revises,
+        requestId,
+      ),
+  );
+
+  server.registerTool(
+    "list_animations",
+    {
+      description:
+        "List the animation effects you can propose: each with its class (entrance, emphasis, exit or path), options (the first is the default) and default length in ms, the triggers, and how a slide's steps play.",
+      annotations: { readOnlyHint: true },
+    },
+    () => json(listAnimations()),
+  );
+
+  server.registerTool(
+    "render_motion_frames",
+    {
+      description:
+        "See motion before a person does: draw a slide at moments through its animations, or through the transition that brings it on, as SVG from the same renderer the editor uses. For animations, each frame also lists every animated box: shown or not, opacity, transform, whether it's partly revealed, and how many paragraphs show. Look at the deck as it is, at one of your pending proposals (proposalId), or at edits you haven't sent (edits, a dry run like preview_proposal). Clicks play one after another with no pause.",
+      inputSchema: {
+        deck: deckId,
+        slide: z
+          .number()
+          .int()
+          .positive()
+          .describe(
+            "Slide number, from 1, in the deck as it would be with the proposal or edits.",
+          ),
+        what: z
+          .enum(["animations", "transition"])
+          .optional()
+          .describe("The slide's animations (the default) or its transition."),
+        at: atField,
+        proposalId: z.string().optional(),
+        edits: z.array(editField).min(1).max(MAX_EDITS).optional(),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    ({ deck, slide, what, at, proposalId, edits }) =>
+      decks.withDeck(deck, (doc) => {
+        if (proposalId !== undefined && edits !== undefined)
+          return error("Give proposalId or edits, not both.");
+        let shown = readDeck(doc);
+        if (proposalId !== undefined || edits !== undefined) {
+          let change: ProposedChange | string;
+          if (proposalId !== undefined) {
+            const proposal = proposalsMap(doc).get(proposalId);
+            if (!proposal) return error("No such proposal.");
+            change = proposal.op;
+          } else {
+            change = editsToChange(edits!, true);
+            if (typeof change === "string") return error(change);
+            const problem = proposalProblem(doc, change);
+            if (problem) return error(problem);
+          }
+          shown = proposedDeck(shown, change);
+        }
+        const found = shown.slides[slide - 1];
+        if (!found) return error(`There is no slide ${slide}.`);
+        show(doc, deck, {
+          activity: "checking",
+          ...(findSlide(doc, found.id) ? { slideId: found.id } : {}),
+        });
+        const result =
+          what === "transition"
+            ? transitionFrames(shown.slides[slide - 2] ?? null, found, at)
+            : animationFrames(found, at);
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify(
+                {
+                  ...result.summary,
+                  frames: result.frames.map(({ svg: _, ...rest }) => rest),
+                  note: "Each frame's SVG follows, in this order.",
+                },
+                null,
+                2,
+              ),
+            },
+            ...result.frames.map((f) => ({
+              type: "text" as const,
+              text: f.svg,
+            })),
+          ],
+        };
       }),
   );
 

@@ -558,7 +558,10 @@ export function slideMotion(slide: Slide, click: number, t: number): Motion {
         p:
           i < click
             ? 1
-            : i > click || t < part.start
+            : // A part that takes time hasn't started at its first instant.
+              i > click ||
+                t < part.start ||
+                (t === part.start && part.end > part.start)
               ? null
               : part.end > part.start
                 ? clamp01((t - part.start) / (part.end - part.start))
