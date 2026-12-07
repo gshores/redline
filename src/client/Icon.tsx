@@ -48,6 +48,7 @@ const PATHS = {
   layout: "M3.5 4.5h13v11h-13zM3.5 8h13M10 8v7.5",
   notes: "M5 3.5h10v13H5zM7.5 7h5M7.5 10h5M7.5 13h3",
   caret: "M6 8l4 4 4-4",
+  history: "M3.5 10a6.5 6.5 0 1 0 2-4.7M3.5 3.5v3h3M10 6.5V10l2.5 1.5",
 };
 
 export type IconName = keyof typeof PATHS;

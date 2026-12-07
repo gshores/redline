@@ -356,7 +356,7 @@ suggestion and before each restore, so both can be undone. It keeps the 20
 latest automatic versions and every named one. Agents can't save or restore
 versions.
 
-**Compare** (or **Compare with now** on a version) puts any two versions, or a
+**Compare versions** (or **Compare with now** on a version) puts any two versions, or a
 version and the current deck, side by side, or as a before/after toggle. Added,
 removed and changed boxes are outlined, each change is listed property by
 property (old → new), and the agent suggestion behind it is named, with who
@@ -365,6 +365,14 @@ changed. **Download report** saves the same comparison as one standalone HTML
 file: every suggestion accepted or rejected in the range, with its agent,
 summary, who decided and when, and each changed slide drawn before and after.
 It opens in any browser and can be emailed or attached as it is.
+
+**History** (in a slide's ⋯ menu, or **History of slide N** in the Versions
+tab) shows one slide through the saved versions: only the versions where it
+looks different, newest first, each with who saved it, when, and the accepted
+suggestion that changed it. Tick one version to see it beside the slide as it
+is now, or two to see them side by side, with changed boxes outlined. **Restore
+this slide** puts back just that slide, in one transaction, after saving a
+version, and leaves every other slide and the source tables as they are.
 
 ## Box history
 

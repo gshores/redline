@@ -10,16 +10,8 @@ import {
   type Version,
   versionDifferences,
 } from "../shared/versions";
-import { CompareView, NOW } from "./CompareView";
-
-function when(time: number): string {
-  return new Date(time).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
+import { Icon } from "./Icon";
+import { CompareView, NOW, when } from "./CompareView";
 
 export function VersionsPanel({
   doc,
@@ -28,6 +20,8 @@ export function VersionsPanel({
   versions,
   proposals,
   me,
+  slideNumber,
+  onSlideHistory,
 }: {
   doc: Y.Doc;
   deckId: string;
@@ -35,6 +29,9 @@ export function VersionsPanel({
   versions: Version[];
   proposals: Proposal[];
   me: string;
+  // The slide being edited, from 1, if there is one.
+  slideNumber: number | null;
+  onSlideHistory: () => void;
 }) {
   const [name, setName] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
@@ -49,17 +46,23 @@ export function VersionsPanel({
     <section className="panel versions">
       <h3>
         Versions <span className="count">{versions.length}</span>
-        {versions.length > 0 && (
+      </h3>
+      {versions.length > 0 && (
+        <div className="version-tools">
           <button
-            className="compare-open"
             onClick={() =>
               setComparing((versions.find((v) => !v.auto) ?? versions[0]).id)
             }
           >
-            Compare
+            Compare versions
           </button>
-        )}
-      </h3>
+          {slideNumber !== null && (
+            <button onClick={onSlideHistory}>
+              <Icon name="history" /> History of slide {slideNumber}
+            </button>
+          )}
+        </div>
+      )}
       {comparing && (
         <CompareView
           deckId={deckId}

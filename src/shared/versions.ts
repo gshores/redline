@@ -9,6 +9,7 @@ import {
   newId,
   readDeck,
   sameValue,
+  type Slide,
   type SlideElement,
   slidesArray,
   slideWithDefaults,
@@ -106,6 +107,39 @@ export function deleteVersion(doc: Y.Doc, versionId: string): void {
   doc.transact(() => versionsMap(doc).delete(versionId));
 }
 
+// Boxes keep their ids through a restore, so only what it changed is
+// credited to it.
+function creditRestore(
+  doc: Y.Doc,
+  before: Slide[],
+  after: Slide[],
+  restoredBy: string,
+  note: string,
+) {
+  const old = new Map<string, SlideElement>();
+  for (const slide of before)
+    for (const el of slide.elements) old.set(el.id, el);
+  const change = changeBy(doc, restoredBy, { note });
+  for (const slide of after)
+    for (const el of slide.elements) {
+      const was = old.get(el.id);
+      const keys = ELEMENT_KEYS.filter(
+        (key) => !was || !sameValue(was[key], el[key]),
+      );
+      if (keys.length > 0) recordChange(doc, el.id, keys, change);
+    }
+}
+
+function putSlide(doc: Y.Doc, slide: Slide, index: number) {
+  addSlide(doc, {
+    id: slide.id,
+    index,
+    background: slide.background,
+    notes: slide.notes,
+    elements: slide.elements,
+  });
+}
+
 // Puts the deck back the way it was in a version. The current deck is saved
 // first, so a restore can itself be undone.
 export function restoreVersion(
@@ -121,35 +155,62 @@ export function restoreVersion(
     saveVersion(doc, `Before restoring "${version.name}"`, restoredBy, {
       auto: true,
     });
-    const before = new Map<string, SlideElement>();
-    for (const slide of readDeck(doc).slides)
-      for (const el of slide.elements) before.set(el.id, el);
+    const before = readDeck(doc).slides;
     const slides = slidesArray(doc);
     slides.delete(0, slides.length);
-    for (const slide of version.deck.slides)
-      addSlide(doc, {
-        id: slide.id,
-        background: slide.background,
-        notes: slide.notes,
-        elements: slide.elements,
-      });
+    version.deck.slides.forEach((slide, i) => putSlide(doc, slide, i));
     const tables = tablesMap(doc);
     for (const id of [...tables.keys()]) tables.delete(id);
     for (const table of version.deck.tables)
       addTable(doc, table.name, table.cells, table.id);
-    // Boxes keep their ids through a restore, so only what it changed is
-    // credited to it.
-    const change = changeBy(doc, restoredBy, {
-      note: `Restored "${version.name}"`,
-    });
-    for (const slide of version.deck.slides)
-      for (const el of slide.elements) {
-        const old = before.get(el.id);
-        const keys = ELEMENT_KEYS.filter(
-          (key) => !old || !sameValue(old[key], el[key]),
-        );
-        if (keys.length > 0) recordChange(doc, el.id, keys, change);
-      }
+    creditRestore(
+      doc,
+      before,
+      version.deck.slides,
+      restoredBy,
+      `Restored "${version.name}"`,
+    );
+    restored = true;
+  });
+  return restored;
+}
+
+// Puts one slide back the way it was in a version, leaving every other slide
+// and the source tables as they are. It stays where it is now, or goes back
+// where it was if it has since been deleted. The deck is saved first, as for
+// a whole restore.
+export function restoreSlide(
+  doc: Y.Doc,
+  versionId: string,
+  slideId: string,
+  restoredBy: string,
+): boolean {
+  let restored = false;
+  doc.transact(() => {
+    const saved = versionsMap(doc).get(versionId);
+    if (!saved) return;
+    const version = withDefaults(saved);
+    const then = version.deck.slides.findIndex((s) => s.id === slideId);
+    if (then < 0) return;
+    const slide = version.deck.slides[then];
+    const current = readDeck(doc).slides;
+    const now = current.findIndex((s) => s.id === slideId);
+    const index = now >= 0 ? now : then;
+    saveVersion(
+      doc,
+      `Before restoring slide ${Math.min(index, current.length) + 1} from "${version.name}"`,
+      restoredBy,
+      { auto: true },
+    );
+    if (now >= 0) slidesArray(doc).delete(now, 1);
+    putSlide(doc, slide, index);
+    creditRestore(
+      doc,
+      now >= 0 ? [current[now]] : [],
+      [slide],
+      restoredBy,
+      `Restored slide from "${version.name}"`,
+    );
     restored = true;
   });
   return restored;

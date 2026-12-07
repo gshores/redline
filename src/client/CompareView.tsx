@@ -22,7 +22,7 @@ import type { Version } from "../shared/versions";
 
 export const NOW = "now";
 
-function when(time: number): string {
+export function when(time: number): string {
   return new Date(time).toLocaleString(undefined, {
     month: "short",
     day: "numeric",
@@ -36,13 +36,13 @@ function status(slide: SlideDiff): string {
   return slide.moved ? `${slide.kind}, moved` : slide.kind;
 }
 
-function Svg({ svg, className }: { svg: string; className?: string }) {
+export function Svg({ svg, className }: { svg: string; className?: string }) {
   return (
     <div className={className} dangerouslySetInnerHTML={{ __html: svg }} />
   );
 }
 
-function Suggestions({ list }: { list: Proposal[] | undefined }) {
+export function Suggestions({ list }: { list: Proposal[] | undefined }) {
   return (list ?? []).map((p) => (
     <div key={p.id} className="compare-by">
       Suggested by <b style={{ color: p.agent.color }}>{p.agent.name}</b>: “
@@ -50,6 +50,59 @@ function Suggestions({ list }: { list: Proposal[] | undefined }) {
       {p.decidedAt ? `, ${when(p.decidedAt)}` : ""}
     </div>
   ));
+}
+
+// What changed on one slide, box by box, with the suggestions behind it.
+export function SlideChanges({
+  slide,
+  byTarget,
+}: {
+  slide: SlideDiff;
+  byTarget: Map<string, Proposal[]>;
+}) {
+  return (
+    <>
+      <div className="compare-legend">
+        {Object.entries(DIFF_COLORS).map(([kind, color]) => (
+          <span key={kind}>
+            <i style={{ borderColor: color }} /> {kind}
+          </span>
+        ))}
+      </div>
+      <Suggestions list={byTarget.get(slide.id)} />
+      <ul className="compare-changes">
+        {slide.kind === "added" && <li>This slide was added.</li>}
+        {slide.kind === "removed" && <li>This slide was removed.</li>}
+        {slide.kind === "unchanged" && (
+          <li>
+            {slide.moved
+              ? "Only its place in the deck changed."
+              : "Nothing changed on this slide."}
+          </li>
+        )}
+        {slide.changes.map((c) => (
+          <li key={c.key}>Slide {describeChange(c)}</li>
+        ))}
+        {slide.kind === "changed" &&
+          slide.elements.map((el) => (
+            <li key={el.id} className={el.kind}>
+              <b>
+                {describeElement(el.kind === "added" ? el.after : el.before)}
+              </b>{" "}
+              {el.kind}
+              {el.kind === "changed" && (
+                <ul>
+                  {el.changes.map((c) => (
+                    <li key={c.key}>{describeChange(c)}</li>
+                  ))}
+                </ul>
+              )}
+              <Suggestions list={byTarget.get(el.id)} />
+            </li>
+          ))}
+      </ul>
+    </>
+  );
 }
 
 // Two versions of the deck, slide by slide: the same slide from each, drawn
@@ -303,47 +356,7 @@ export function CompareView({
                   {side(showAfter ? "after" : "before")}
                 </div>
               )}
-              <div className="compare-legend">
-                {Object.entries(DIFF_COLORS).map(([kind, color]) => (
-                  <span key={kind}>
-                    <i style={{ borderColor: color }} /> {kind}
-                  </span>
-                ))}
-              </div>
-              <Suggestions list={byTarget.get(slide.id)} />
-              <ul className="compare-changes">
-                {slide.kind === "added" && <li>This slide was added.</li>}
-                {slide.kind === "removed" && <li>This slide was removed.</li>}
-                {slide.kind === "unchanged" && (
-                  <li>
-                    {slide.moved
-                      ? "Only its place in the deck changed."
-                      : "Nothing changed on this slide."}
-                  </li>
-                )}
-                {slide.changes.map((c) => (
-                  <li key={c.key}>Slide {describeChange(c)}</li>
-                ))}
-                {slide.kind === "changed" &&
-                  slide.elements.map((el) => (
-                    <li key={el.id} className={el.kind}>
-                      <b>
-                        {describeElement(
-                          el.kind === "added" ? el.after : el.before,
-                        )}
-                      </b>{" "}
-                      {el.kind}
-                      {el.kind === "changed" && (
-                        <ul>
-                          {el.changes.map((c) => (
-                            <li key={c.key}>{describeChange(c)}</li>
-                          ))}
-                        </ul>
-                      )}
-                      <Suggestions list={byTarget.get(el.id)} />
-                    </li>
-                  ))}
-              </ul>
+              <SlideChanges slide={slide} byTarget={byTarget} />
             </>
           )}
         </main>

@@ -6,8 +6,10 @@ import {
   describeChange,
   diffDecks,
   diffHighlights,
+  diffSlide,
   inOrder,
   slideChanged,
+  slideHistory,
   suggestionsByTarget,
 } from "../src/shared/compare";
 import {
@@ -271,5 +273,152 @@ describe("decisionsBetween", () => {
       "Box A",
       "Box B",
     ]);
+  });
+});
+
+describe("decidedAt", () => {
+  it("is set on every way a suggestion is decided", () => {
+    const doc = demo();
+    const deck = readDeck(doc);
+    const [title, other] = deck.slides[0].elements;
+    const edit = (el: typeof title, text: string) => ({
+      kind: "updateElement" as const,
+      elementId: el.id,
+      baseVersion: elementVersion(el),
+      changes: { text },
+    });
+    const one = addProposal(doc, claude, "One edit", edit(title, "A")).id;
+    const set = addProposal(doc, claude, "A change set", {
+      kind: "changeSet",
+      ops: [
+        edit(other, "B"),
+        { kind: "addSlide", index: 1, ref: "new" },
+        { kind: "addElement", slideId: "new", element: { type: "rect" } },
+      ],
+    }).id;
+    const rejected = addProposal(doc, claude, "Rejected", {
+      kind: "addSlide",
+    }).id;
+    acceptProposal(doc, one, "Jordan");
+    acceptProposal(doc, set, "Jordan");
+    rejectProposal(doc, rejected, "Sam", "Not needed");
+
+    const byId = new Map(listProposals(doc).map((p) => [p.id, p]));
+    const times = [one, set, rejected].map((id) => byId.get(id)!.decidedAt);
+    expect(times.every((t) => typeof t === "number")).toBe(true);
+    expect(times).toEqual([...times].sort((a, b) => a! - b!));
+    expect(new Set(times).size).toBe(3);
+    expect(byId.get(rejected)!.note).toBe("Not needed");
+
+    // A change set is credited with every slide and box it touched.
+    const added = readDeck(doc).slides[1];
+    expect(byId.get(set)!.createdIds).toEqual([added.id, added.elements[0].id]);
+    const byTarget = suggestionsByTarget(listProposals(doc));
+    for (const id of [other.id, added.id, added.elements[0].id])
+      expect(byTarget.get(id)?.map((p) => p.summary)).toEqual(["A change set"]);
+  });
+});
+
+describe("slideHistory", () => {
+  beforeEach(() => vi.useFakeTimers({ now: 1_000_000 }));
+  afterEach(() => vi.useRealTimers());
+  const tick = () => vi.advanceTimersByTime(1000);
+
+  function history(doc: Y.Doc, slideId: string) {
+    return slideHistory(
+      slideId,
+      readDeck(doc),
+      listVersions(doc),
+      listProposals(doc),
+    );
+  }
+
+  it("lists only the versions where the slide looks different, newest first", () => {
+    const doc = demo();
+    const [first, second] = readDeck(doc).slides;
+    const title = first.elements[0];
+    saveVersion(doc, "Start", "Jordan");
+    tick();
+    // Changes another slide only: this slide's history skips it.
+    updateElement(doc, second.elements[0].id, { text: "Elsewhere" });
+    saveVersion(doc, "Other slide edited", "Jordan");
+    tick();
+    const id = addProposal(doc, claude, "Shorter title", {
+      kind: "updateElement",
+      elementId: title.id,
+      baseVersion: elementVersion(title),
+      changes: { text: "Short" },
+    }).id;
+    acceptProposal(doc, id, "Sam");
+    tick();
+    saveVersion(doc, "After", "Jordan");
+    tick();
+
+    const entries = history(doc, first.id);
+    expect(entries.map((e) => [e.version.name, e.kind])).toEqual([
+      ["Current deck", "same"],
+      ["After", "changed"],
+      ["Start", "first"],
+    ]);
+    expect(entries[1].version.savedBy).toBe("Jordan");
+    expect(entries[1].suggestions.map((p) => p.summary)).toEqual([
+      "Shorter title",
+    ]);
+    expect(entries[1].slide.elements[0].text).toBe("Short");
+    expect(entries[2].slide.elements[0].text).toBe(title.text);
+    expect(entries[0].suggestions).toEqual([]);
+
+    // The other slide changed once, by a person, before any suggestion.
+    expect(
+      history(doc, second.id).map((e) => [
+        e.version.name,
+        e.kind,
+        e.suggestions.length,
+      ]),
+    ).toEqual([
+      ["Current deck", "same", 0],
+      ["Other slide edited", "changed", 0],
+      ["Start", "first", 0],
+    ]);
+  });
+
+  it("marks where the slide was added and credits the change to now", () => {
+    const doc = demo();
+    saveVersion(doc, "Before", "Jordan");
+    tick();
+    const id = addProposal(doc, claude, "New slide", {
+      kind: "changeSet",
+      ops: [
+        { kind: "addSlide", ref: "s" },
+        { kind: "addElement", slideId: "s", element: { type: "rect" } },
+      ],
+    }).id;
+    acceptProposal(doc, id, "Sam");
+    const added = readDeck(doc).slides.at(-1)!;
+    tick();
+    updateElement(doc, added.elements[0].id, { x: 400 });
+
+    const entries = history(doc, added.id);
+    // "Before Claude's suggestion" has no copy of the slide, so it's skipped.
+    expect(entries.map((e) => e.kind)).toEqual(["added"]);
+    expect(entries[0].version.id).toBe("now");
+    expect(entries[0].index).toBe(readDeck(doc).slides.length - 1);
+    expect(entries[0].suggestions.map((p) => p.summary)).toEqual(["New slide"]);
+  });
+
+  it("gives a diff of the slide between any two entries", () => {
+    const doc = demo();
+    const slide = readDeck(doc).slides[0];
+    saveVersion(doc, "Start", "Jordan");
+    tick();
+    updateElement(doc, slide.elements[0].id, { bold: true });
+    const [now, start] = history(doc, slide.id);
+    const diff = diffSlide(start.slide, now.slide);
+    expect(diff.kind).toBe("changed");
+    expect(diff.elements.map((el) => el.id)).toEqual([slide.elements[0].id]);
+    expect(diffHighlights(diff).after).toEqual({
+      [slide.elements[0].id]: "#d97706",
+    });
+    expect(diffSlide(null, now.slide).kind).toBe("added");
   });
 });

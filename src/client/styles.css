@@ -2166,13 +2166,14 @@ button.link:hover {
 }
 
 /* Comparing two versions. */
-.panel h3 .compare-open {
-  margin-left: auto;
-  height: 24px;
-  padding: 0 8px;
-  font-size: 12px;
-  text-transform: none;
-  letter-spacing: 0;
+.version-tools {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.version-tools button {
+  flex: 1;
 }
 
 .compare {
@@ -2422,4 +2423,41 @@ button.link:hover {
 .compare-by {
   font-size: 12px;
   color: #374151;
+}
+
+/* One slide through the saved versions. */
+.history-list {
+  width: 230px;
+}
+
+.history-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  border: 2px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.history-entry.current {
+  border-color: var(--blue);
+}
+
+.history-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.history-name b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.restore-slide {
+  margin-top: 8px;
 }

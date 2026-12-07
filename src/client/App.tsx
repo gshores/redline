@@ -53,6 +53,7 @@ import { RequestsPanel } from "./RequestsPanel";
 import { ReviewPanel } from "./ReviewPanel";
 import { nextSize, Ribbon } from "./Ribbon";
 import { SidePanel } from "./SidePanel";
+import { SlideHistory } from "./SlideHistory";
 import { claudeTabLive, type SideTab, tabAfterSelect } from "./sideTabs";
 import { SlideCanvas } from "./SlideCanvas";
 import { Slideshow } from "./Slideshow";
@@ -362,6 +363,7 @@ function Editor({
   const pptxInput = useRef<HTMLInputElement>(null);
   const [importNote, setImportNote] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [historyOf, setHistoryOf] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
 
@@ -632,6 +634,12 @@ function Editor({
                       </button>
                       <button
                         role="menuitem"
+                        onClick={() => setHistoryOf(s.id)}
+                      >
+                        <Icon name="history" /> History
+                      </button>
+                      <button
+                        role="menuitem"
                         className="danger"
                         disabled={deck.slides.length === 1}
                         onClick={deleteCurrent}
@@ -807,11 +815,24 @@ function Editor({
                   versions={versions}
                   proposals={proposals}
                   me={me.name}
+                  slideNumber={slide ? slideIndex + 1 : null}
+                  onSlideHistory={() => slide && setHistoryOf(slide.id)}
                 />
               ),
             },
           ]}
         />
+        {historyOf && (
+          <SlideHistory
+            doc={doc}
+            deck={deck}
+            versions={versions}
+            proposals={proposals}
+            slideId={historyOf}
+            me={me.name}
+            onClose={() => setHistoryOf(null)}
+          />
+        )}
       </div>
       <footer className="status-bar">
         <span>

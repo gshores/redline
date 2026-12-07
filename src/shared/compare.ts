@@ -389,3 +389,77 @@ export function diffHighlights(slide: SlideDiff) {
   }
   return { before, after };
 }
+
+// The same slide in two versions, as a diff. Either side can be missing.
+export function diffSlide(
+  before: Slide | null,
+  after: Slide | null,
+): SlideDiff {
+  return diffDecks(
+    { slides: before ? [before] : [], tables: [] },
+    { slides: after ? [after] : [], tables: [] },
+  ).slides[0];
+}
+
+export interface SlideHistoryEntry {
+  version: Version;
+  slide: Slide;
+  // Its place in that version's deck, from 0.
+  index: number;
+  // How it came to look this way since the version before it: "first" for
+  // the oldest version that has it, "added" if the version before didn't.
+  // Only the current deck can be "same", when nothing changed since.
+  kind: "first" | "added" | "changed" | "same";
+  // The accepted suggestions that changed it since the version before.
+  suggestions: Proposal[];
+}
+
+// One slide across the saved versions, newest first: the current deck, then
+// each version where the slide looks different from the version before it.
+export function slideHistory(
+  slideId: string,
+  deck: Deck,
+  versions: Version[],
+  proposals: Proposal[],
+): SlideHistoryEntry[] {
+  // Later than any decision, so one decided this very millisecond counts.
+  const now = currentVersion(deck, Number.MAX_SAFE_INTEGER);
+  const entries: SlideHistoryEntry[] = [];
+  let previous: { version: Version; slide: Slide | null } | null = null;
+  for (const version of [...versions].reverse().concat(now)) {
+    const index = version.deck.slides.findIndex((s) => s.id === slideId);
+    const slide = index < 0 ? null : version.deck.slides[index];
+    const kind = !previous
+      ? "first"
+      : !previous.slide
+        ? "added"
+        : same(previous.slide, slide)
+          ? "same"
+          : "changed";
+    if (slide && (kind !== "same" || version === now)) {
+      const decided = previous
+        ? decisionsBetween(proposals, previous.version, version)
+        : [];
+      const byTarget = suggestionsByTarget(decided);
+      const touched = [
+        slideId,
+        ...slide.elements.map((el) => el.id),
+        ...(previous?.slide?.elements.map((el) => el.id) ?? []),
+      ];
+      entries.push({
+        version,
+        slide,
+        index,
+        kind,
+        suggestions:
+          kind === "same"
+            ? []
+            : decided.filter((p) =>
+                touched.some((id) => byTarget.get(id)?.includes(p)),
+              ),
+      });
+    }
+    previous = { version, slide };
+  }
+  return entries.reverse();
+}
