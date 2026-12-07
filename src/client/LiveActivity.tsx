@@ -8,6 +8,9 @@ import { type Presence, presenceLabel } from "./useDeck";
 // How long a new suggestion's note and its slide's flash stay up.
 export const ARRIVAL_MS = 6_000;
 
+// As many notes as fit above the slide, so they don't cover it.
+export const MAX_ARRIVAL_NOTES = 2;
+
 // A suggestion that came in while the deck was open, and where it landed.
 export interface Arrival {
   id: string;
@@ -22,6 +25,19 @@ export const peerKey = (p: Presence) =>
   p.agent ? `${p.clientId}-${p.at}` : `${p.clientId}`;
 
 export const initial = (name = "") => name.trim().charAt(0).toUpperCase();
+
+// White, or near black where white wouldn't read, for text on a person's or
+// an agent's color. Agents' colors are bright, so outlines show on slides.
+export function inkOn(color = "#000000"): string {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(color.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return 1.05 / (luminance + 0.05) >= 4.5 ? "#fff" : "#111827";
+}
+
+const chip = (color?: string) => ({ background: color, color: inkOn(color) });
 
 function slideNumber(p: Presence, slideIds: string[]) {
   return p.slideId ? slideIds.indexOf(p.slideId) + 1 : 0;
@@ -66,17 +82,22 @@ function Strip({
         ),
       )}
       {!collapsed &&
-        agents.map((p) => (
-          <button
-            key={peerKey(p)}
-            className={`person agent ${p.activity}`}
-            style={{ background: p.user?.color }}
-            title="See what each agent is doing"
-            onClick={showAgentsPanel}
-          >
-            {presenceLabel(p, slideNumber(p, slideIds))}
-          </button>
-        ))}
+        agents.map((p) => {
+          const label = presenceLabel(p, slideNumber(p, slideIds));
+          return (
+            <button
+              key={peerKey(p)}
+              className={`person agent ${p.activity}`}
+              style={chip(p.user?.color)}
+              // In full, since a long one is cut short on the chip.
+              title={`${label}
+Click to see what each agent is doing`}
+              onClick={showAgentsPanel}
+            >
+              <span className="chip-label">{label}</span>
+            </button>
+          );
+        })}
       {collapsed && agents.length > 0 && (
         <button
           className="person agent agents-summary"
@@ -142,7 +163,7 @@ export function OnSlide({ peers }: { peers: Presence[] }) {
         <span
           key={peerKey(p)}
           className={p.agent ? `who agent ${p.activity}` : "who"}
-          style={{ background: p.user?.color }}
+          style={chip(p.user?.color)}
           title={presenceLabel(p)}
         >
           {initial(p.user?.name)}
@@ -192,6 +213,19 @@ export function useArrivals(proposals: Proposal[], deck: Deck): Arrival[] {
   return arrivals;
 }
 
+// The notes to show: each agent's newest, and only the newest few of those.
+// `more` counts the suggestions left out.
+export function arrivalNotes(arrivals: Arrival[]): {
+  shown: Arrival[];
+  more: number;
+} {
+  const newestEach = arrivals.filter(
+    (a, i) => !arrivals.slice(i + 1).some((b) => b.name === a.name),
+  );
+  const shown = newestEach.slice(-MAX_ARRIVAL_NOTES);
+  return { shown, more: arrivals.length - shown.length };
+}
+
 // "Sam's Claude suggested on slide 5: Shorter title", over the canvas.
 export function ArrivalNotes({
   arrivals,
@@ -201,9 +235,10 @@ export function ArrivalNotes({
   onShow: (slideId: string) => void;
 }) {
   if (arrivals.length === 0) return null;
+  const { shown, more } = arrivalNotes(arrivals);
   return (
     <div className="arrivals" aria-live="polite">
-      {arrivals.map((a) => {
+      {shown.map((a, i) => {
         const go = a.slides.find((s) => !s.isNew);
         const where = a.slides
           .map((s) => `${s.isNew ? "new " : ""}slide ${s.number}`)
@@ -215,8 +250,11 @@ export function ArrivalNotes({
             style={{ borderLeftColor: a.color }}
             onClick={() => go && onShow(go.id)}
           >
-            <strong style={{ color: a.color }}>{a.name}</strong> suggested
+            <strong>{a.name}</strong> suggested
             {where ? ` on ${where}` : ""}: {a.summary}
+            {i === 0 && more > 0 && (
+              <span className="arrival-more">+{more} more</span>
+            )}
           </button>
         );
       })}

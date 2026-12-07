@@ -26,6 +26,14 @@ export const MAX_TOKENS = 50;
 
 const AGENT_COLORS = ["#f97316", "#a855f7", "#14b8a6", "#ec4899", "#eab308"];
 
+// So agents on a deck at once can be told apart: after a revoke, the next
+// token takes the color that's free rather than one still in use.
+function leastUsedColor(tokens: AgentToken[]) {
+  const uses = (color: string) =>
+    tokens.filter((t) => t.color === color).length;
+  return AGENT_COLORS.reduce((best, c) => (uses(c) < uses(best) ? c : best));
+}
+
 export function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
@@ -76,7 +84,7 @@ export function addToken(
   const saved: AgentToken = {
     id: newTokenId(),
     name,
-    color: AGENT_COLORS[tokens.length % AGENT_COLORS.length],
+    color: leastUsedColor(tokens),
     hash: hashToken(token),
     createdAt: Date.now(),
   };

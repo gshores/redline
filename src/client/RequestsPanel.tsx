@@ -47,11 +47,21 @@ export function listeningAgents(peers: Presence[]): string[] {
   return [...new Set(names)];
 }
 
+// Agents answering an ask right now. They stopped listening only for that,
+// so an ask made meanwhile is heard once they're done.
+export function answeringAgents(peers: Presence[]): string[] {
+  const names = peers
+    .filter((p) => p.agent && p.request && p.activity !== "listening")
+    .map((p) => p.user?.name ?? "An agent");
+  return [...new Set(names)];
+}
+
 // An open ask says whether anyone will hear it, so nobody waits on an agent
 // that isn't listening.
 export function requestStatus(
   request: AgentRequest,
   listening: string[],
+  answering: string[] = [],
 ): { text: string; unheard: boolean } {
   if (request.status === "claimed")
     return {
@@ -60,13 +70,33 @@ export function requestStatus(
     };
   if (request.status === "done") return { text: "Done", unheard: false };
   const forAgent = request.forAgent;
-  if (forAgent)
-    return listening.includes(forAgent)
-      ? { text: `${forAgent} is listening, picking it up`, unheard: false }
-      : { text: `Waiting for ${forAgent}, who isn't listening`, unheard: true };
-  return listening.length
-    ? { text: `Waiting · ${listening.join(", ")} listening`, unheard: false }
-    : { text: "Waiting · no agent is listening", unheard: true };
+  if (forAgent) {
+    if (listening.includes(forAgent))
+      return {
+        text: `${forAgent} is listening, picking it up`,
+        unheard: false,
+      };
+    if (answering.includes(forAgent))
+      return {
+        text: `Waiting for ${forAgent}, who is on another ask`,
+        unheard: false,
+      };
+    return {
+      text: `Waiting for ${forAgent}, who isn't listening`,
+      unheard: true,
+    };
+  }
+  if (listening.length)
+    return {
+      text: `Waiting · ${listening.join(", ")} listening`,
+      unheard: false,
+    };
+  if (answering.length)
+    return {
+      text: `Waiting · ${answering.join(", ")} on another ask`,
+      unheard: false,
+    };
+  return { text: "Waiting · no agent is listening", unheard: true };
 }
 
 // Lets a person ask a connected agent for something. The agent picks it up
@@ -74,6 +104,7 @@ export function requestStatus(
 export function RequestsPanel(props: Props) {
   const { doc, deck, requests, proposals, me, mine, slide, selected } = props;
   const listening = listeningAgents(props.peers);
+  const answering = answeringAgents(props.peers);
   const [text, setText] = useState("");
   const [agents, setAgents] = useState<string[]>([]);
   const [askFor, setAskFor] = useState(
@@ -116,7 +147,7 @@ export function RequestsPanel(props: Props) {
 
   const card = (r: AgentRequest) => {
     const answers = proposals.filter((p) => p.requestId === r.id);
-    const status = requestStatus(r, listening);
+    const status = requestStatus(r, listening, answering);
     return (
       <div
         key={r.id}
@@ -165,14 +196,20 @@ export function RequestsPanel(props: Props) {
         Ask Claude <span className="count">{active.length}</span>
       </h3>
       {listening.length > 0 ? (
-        <p className="listening on">
-          <span className="listening-dot" />
+        <p className="ask-listening on">
+          <span className="ask-listening-dot" />
           {listening.join(", ")} {listening.length === 1 ? "is" : "are"}{" "}
           listening for asks
         </p>
+      ) : answering.length > 0 ? (
+        <p className="ask-listening busy">
+          <span className="ask-listening-dot" />
+          {answering.join(", ")} {answering.length === 1 ? "is" : "are"} on an
+          ask, and will hear a new one when done
+        </p>
       ) : (
-        <p className="listening off">
-          <span className="listening-dot" />
+        <p className="ask-listening off">
+          <span className="ask-listening-dot" />
           No agent is listening, so an ask waits. Tell your Claude to “wait for
           asks in Redline”, or connect one with Connect Claude.
         </p>

@@ -4,9 +4,20 @@ import {
   agentRows,
   agentsSummary,
   lastActive,
+  workingAgents,
 } from "../src/client/AgentsPanel";
-import { initial, newArrivals } from "../src/client/LiveActivity";
-import { listeningAgents, requestStatus } from "../src/client/RequestsPanel";
+import {
+  type Arrival,
+  arrivalNotes,
+  initial,
+  inkOn,
+  newArrivals,
+} from "../src/client/LiveActivity";
+import {
+  answeringAgents,
+  listeningAgents,
+  requestStatus,
+} from "../src/client/RequestsPanel";
 import { type Presence, presenceLabel } from "../src/client/useDeck";
 import { elementVersion, readDeck } from "../src/shared/deck";
 import type { AgentRequest } from "../src/shared/requests";
@@ -217,7 +228,40 @@ describe("the Agents panel's rows", () => {
   });
 });
 
+describe("names on colors", () => {
+  it("writes dark on bright agent colors and white on dark ones", () => {
+    for (const bright of ["#eab308", "#14b8a6", "#f97316"])
+      expect(inkOn(bright)).toBe("#111827");
+    for (const dark of ["#2563eb", "#047857", "#7c3aed", "#374151"])
+      expect(inkOn(dark)).toBe("#fff");
+  });
+});
+
 describe("suggestions arriving", () => {
+  const arrival = (id: string, name: string): Arrival => ({
+    id,
+    name,
+    color: "#000000",
+    summary: id,
+    slides: [],
+  });
+
+  it("shows each agent's newest note, two at most, and counts the rest", () => {
+    const arrivals = [
+      arrival("a1", "Scout"),
+      arrival("b1", "Copy"),
+      arrival("a2", "Scout"),
+      arrival("c1", "Layout"),
+    ];
+    const { shown, more } = arrivalNotes(arrivals);
+    expect(shown.map((a) => a.id)).toEqual(["a2", "c1"]);
+    expect(more).toBe(2);
+    expect(arrivalNotes(arrivals.slice(0, 2))).toEqual({
+      shown: arrivals.slice(0, 2),
+      more: 0,
+    });
+  });
+
   it("says which slide each new one landed on, once", () => {
     const doc = new Y.Doc();
     seedDemoDeck(doc);
@@ -274,6 +318,16 @@ describe("whether anyone will hear an ask", () => {
     expect(listeningAgents(peers)).toEqual(["Claude"]);
   });
 
+  it("doesn't count agents only listening for asks as working", () => {
+    const peers: Presence[] = [
+      agentHere("Helper", { activity: "listening" }, 1),
+      agentHere("Scout", { activity: "proposing" }, 2),
+      agentHere("Scout", { activity: "reading" }, 3),
+      { clientId: 4, user: { name: "Gabe", color: "#000000" } },
+    ];
+    expect(workingAgents(peers)).toEqual(["Scout"]);
+  });
+
   it("warns when nobody is listening for an ask to any agent", () => {
     expect(requestStatus(open(), [])).toEqual({
       text: "Waiting · no agent is listening",
@@ -291,6 +345,24 @@ describe("whether anyone will hear an ask", () => {
       unheard: true,
     });
     expect(requestStatus(open("Claude"), ["Claude"]).unheard).toBe(false);
+  });
+
+  it("doesn't warn while the only agent is answering another ask", () => {
+    const peers: Presence[] = [
+      agentHere("Helper", { activity: "reading", request: ask }, 1),
+      agentHere("Scout", { activity: "proposing" }, 2),
+    ];
+    const answering = answeringAgents(peers);
+    expect(answering).toEqual(["Helper"]);
+    expect(requestStatus(open(), [], answering)).toEqual({
+      text: "Waiting · Helper on another ask",
+      unheard: false,
+    });
+    expect(requestStatus(open("Helper"), [], answering)).toEqual({
+      text: "Waiting for Helper, who is on another ask",
+      unheard: false,
+    });
+    expect(requestStatus(open("Scout"), [], answering).unheard).toBe(true);
   });
 
   it("stops warning once an agent has it", () => {

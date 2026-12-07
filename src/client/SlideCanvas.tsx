@@ -18,7 +18,7 @@ import {
   renderSlideSvg,
   TEXT_PADDING,
 } from "../shared/render";
-import { peerKey } from "./LiveActivity";
+import { inkOn, peerKey } from "./LiveActivity";
 import { type Presence, presenceLabel } from "./useDeck";
 
 interface Drag {
@@ -226,6 +226,8 @@ export function SlideCanvas(props: Props) {
             width: SLIDE_WIDTH,
             height: SLIDE_HEIGHT,
             transform: `scale(${scale})`,
+            // Who's where stays readable however small the slide is drawn.
+            ["--px" as string]: 1 / scale,
           }}
           onPointerMove={onPointerMove}
           onPointerUp={() => (drag.current = null)}
@@ -282,7 +284,8 @@ export function SlideCanvas(props: Props) {
                       <span
                         style={{
                           background: color,
-                          top: -20 - 20 * nextTag(el.id),
+                          color: inkOn(color),
+                          top: `calc(${-20 - 20 * nextTag(el.id)}px * var(--px))`,
                         }}
                       >
                         {label}
@@ -294,7 +297,13 @@ export function SlideCanvas(props: Props) {
                       className="peer-selection whole-slide"
                       style={{ borderColor: color, color, inset: whole * 5 }}
                     >
-                      <span style={{ background: color, top: 6 + 24 * whole }}>
+                      <span
+                        style={{
+                          background: color,
+                          color: inkOn(color),
+                          bottom: `calc(${6 + 22 * whole}px * var(--px))`,
+                        }}
+                      >
                         {label}
                       </span>
                     </div>

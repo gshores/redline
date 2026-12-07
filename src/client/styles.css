@@ -244,14 +244,16 @@ header {
   animation: chip-pulse 0.9s ease-out;
 }
 
+/* Drawn inside the chip: growing past it would cover the chips beside it,
+   and the strip clips anything outside. */
 @keyframes chip-pulse {
   from {
-    box-shadow: 0 0 0 0 rgb(17 24 39 / 0.45);
-    transform: scale(1.06);
+    box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.9);
+    filter: brightness(1.25);
   }
   to {
-    box-shadow: 0 0 0 8px rgb(17 24 39 / 0);
-    transform: scale(1);
+    box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0);
+    filter: brightness(1);
   }
 }
 
@@ -260,7 +262,7 @@ header {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #fff;
+  background: currentColor;
   animation: breathe 1.6s ease-in-out infinite;
 }
 
@@ -299,6 +301,14 @@ button.person {
   height: auto;
   border: none;
   gap: 5px;
+  justify-content: flex-start;
+}
+
+/* A button's text can't end in an ellipsis on its own, being a flex item. */
+.person .chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 button.person:hover {
@@ -1032,20 +1042,22 @@ button.status-issues:hover {
   pointer-events: none;
 }
 
+/* --px is one screen pixel in slide pixels, so tags keep their size on
+   screen however the slide is scaled. */
 .peer-selection span,
 .peer-pointer {
   position: absolute;
   color: #fff;
-  font-size: 12px;
+  font-size: calc(12px * var(--px, 1));
+  line-height: calc(18px * var(--px, 1));
   font-weight: 500;
-  padding: 0 6px;
-  border-radius: 4px;
+  padding: 0 calc(6px * var(--px, 1));
+  border-radius: calc(4px * var(--px, 1));
   white-space: nowrap;
   pointer-events: none;
 }
 
 .peer-selection span {
-  top: -20px;
   left: -2px;
 }
 
@@ -1054,9 +1066,9 @@ button.status-issues:hover {
   border-width: 3px;
 }
 
+/* Along the bottom, clear of the titles and the tags of boxes up top. */
 .peer-selection.whole-slide span {
-  top: 6px;
-  left: 6px;
+  left: calc(6px * var(--px, 1));
 }
 
 /* Fades over the agent's idle time, until the server takes it away. */
@@ -1111,6 +1123,16 @@ button.status-issues:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   animation: arrive 0.3s ease-out;
+}
+
+.arrival-more {
+  flex: none;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 11px;
 }
 
 @keyframes arrive {
@@ -1632,7 +1654,7 @@ button.link:hover {
   color: #b91c1c;
 }
 
-.listening {
+.ask-listening {
   display: flex;
   gap: 6px;
   align-items: baseline;
@@ -1642,17 +1664,22 @@ button.link:hover {
   border-radius: var(--radius);
 }
 
-.listening.on {
+.ask-listening.on {
   background: #f0fdf4;
   color: #166534;
 }
 
-.listening.off {
+.ask-listening.busy {
+  background: var(--subtle);
+  color: var(--text);
+}
+
+.ask-listening.off {
   background: #fef2f2;
   color: #991b1b;
 }
 
-.listening-dot {
+.ask-listening-dot {
   flex: none;
   width: 8px;
   height: 8px;
@@ -1660,7 +1687,7 @@ button.link:hover {
   background: currentColor;
 }
 
-.listening.on .listening-dot {
+.ask-listening.on .ask-listening-dot {
   animation: agent-listening 2s ease-in-out infinite;
 }
 
@@ -2144,7 +2171,7 @@ button.link:hover {
   .thumb.landed,
   .agent-look .peer-selection,
   .agent-row.listening .agent-dot,
-  .listening.on .listening-dot,
+  .ask-listening.on .ask-listening-dot,
   .arrival {
     animation: none;
   }

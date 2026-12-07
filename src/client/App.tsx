@@ -34,7 +34,7 @@ import { renderSlideSvg } from "../shared/render";
 import { listRequests } from "../shared/requests";
 import { createUndoManager } from "../shared/undo";
 import { listVersions } from "../shared/versions";
-import { AgentsPanel } from "./AgentsPanel";
+import { AgentsPanel, workingAgents } from "./AgentsPanel";
 import { ConnectClaude } from "./ConnectClaude";
 import { BoxHistory } from "./BoxHistory";
 import { addImage, uploadImage } from "./images";
@@ -302,7 +302,7 @@ function Editor({
     tab,
     pending.map((p) => p.id),
     seenIds,
-    peers.filter((p) => p.agent).map((p) => p.user?.name ?? "An agent"),
+    workingAgents(peers),
   );
   // Once decided, a proposal's card goes away without a mouseleave, so only
   // preview it while it's still pending.

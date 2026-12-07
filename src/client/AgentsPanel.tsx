@@ -51,6 +51,14 @@ export function agentsSummary(agents: Presence[]): string {
   return `${working} working, ${listening} listening`;
 }
 
+// The agents doing something on this deck, not just listening for asks.
+export function workingAgents(peers: Presence[]): string[] {
+  const names = peers
+    .filter((p) => p.agent && p.activity !== "listening")
+    .map((p) => p.user?.name ?? "An agent");
+  return [...new Set(names)];
+}
+
 function lookState(look: AgentLook) {
   return look.activity === "listening" ? "listening" : "working";
 }
