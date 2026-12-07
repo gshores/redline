@@ -21,8 +21,15 @@ function CopyLine({ text }: { text: string }) {
 }
 
 // Shows each way to connect an AI to this Redline, and lists the agents that
-// are connected so any of them can be revoked.
-export function ConnectClaude({ me, deckId }: { me: string; deckId: string }) {
+// are connected so any of them can be revoked. A star marks the ones that are
+// mine in this browser.
+export function ConnectClaude(props: {
+  me: string;
+  deckId: string;
+  mine: string[];
+  onMine: (name: string, mine: boolean) => void;
+}) {
+  const { me, deckId, mine, onMine } = props;
   const [open, setOpen] = useState(false);
   const [command, setCommand] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +56,12 @@ export function ConnectClaude({ me, deckId }: { me: string; deckId: string }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: name || `${me}'s Claude` }),
     });
-    const body = (await res.json()) as { command?: string; error?: string };
+    const body = (await res.json()) as {
+      name?: string;
+      command?: string;
+      error?: string;
+    };
+    if (body.name) onMine(body.name, true);
     setCommand(body.command ?? null);
     setError(body.error ?? null);
     void load();
@@ -111,6 +123,22 @@ export function ConnectClaude({ me, deckId }: { me: string; deckId: string }) {
                       style={{ background: agent.color }}
                     />
                     <span className="agent-name">{agent.name}</span>
+                    <button
+                      className={
+                        mine.includes(agent.name) ? "star mine" : "star"
+                      }
+                      aria-pressed={mine.includes(agent.name)}
+                      title={
+                        mine.includes(agent.name)
+                          ? "Mine. Click to unmark it."
+                          : "Mark it as mine"
+                      }
+                      onClick={() =>
+                        onMine(agent.name, !mine.includes(agent.name))
+                      }
+                    >
+                      {mine.includes(agent.name) ? "★" : "☆"}
+                    </button>
                     <button onClick={() => revoke(agent)}>Revoke</button>
                   </li>
                 ))}

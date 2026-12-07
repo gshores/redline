@@ -21,6 +21,7 @@ import {
 } from "../shared/deck";
 import { readPptx } from "../shared/importPptx";
 import { lintDeck } from "../shared/lint";
+import { markMine, NAME_KEY, MINE_KEY, readMine } from "../shared/mine";
 import { listProposals, type Proposal } from "../shared/proposals";
 import { renderSlideSvg } from "../shared/render";
 import { listRequests } from "../shared/requests";
@@ -39,6 +40,12 @@ import { ReviewPanel } from "./ReviewPanel";
 import { nextSize, Ribbon } from "./Ribbon";
 import { SlideCanvas } from "./SlideCanvas";
 import { Slideshow } from "./Slideshow";
+import {
+  filterSuggestions,
+  readFilter,
+  saveFilter,
+  type SuggestionFilter,
+} from "./suggestionFilter";
 import { TablesPanel } from "./TablesPanel";
 import {
   type Connection,
@@ -65,11 +72,20 @@ export function App() {
   const deckId = new URLSearchParams(location.search).get("deck") ?? "demo";
   const { connection, peers, revision } = useDeck(deckId);
   const [me, setMe] = useState(loadMe);
+  const [mine, setMine] = useState(() => readMine(localStorage));
 
   useEffect(
     () => sessionStorage.setItem("redline-me", JSON.stringify(me)),
     [me],
   );
+
+  // Allowing an app in another tab marks it as mine there.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) =>
+      e.key === MINE_KEY && setMine(readMine(localStorage));
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   return (
     <div className="app">
@@ -95,11 +111,21 @@ export function App() {
             className="me"
             style={{ borderColor: me.color }}
             value={me.name}
-            onChange={(e) => setMe({ ...me, name: e.target.value })}
+            onChange={(e) => {
+              setMe({ ...me, name: e.target.value });
+              localStorage.setItem(NAME_KEY, e.target.value);
+            }}
             title="Your name"
           />
         </div>
-        <ConnectClaude me={me.name} deckId={deckId} />
+        <ConnectClaude
+          me={me.name}
+          deckId={deckId}
+          mine={mine}
+          onMine={(name, isMine) =>
+            setMine(markMine(localStorage, name, isMine))
+          }
+        />
       </header>
       {connection ? (
         <Editor
@@ -108,6 +134,7 @@ export function App() {
           revision={revision}
           peers={peers}
           me={me}
+          mine={mine}
         />
       ) : (
         <p className="loading">Connecting…</p>
@@ -122,12 +149,14 @@ function Editor({
   revision,
   peers,
   me,
+  mine,
 }: {
   deckId: string;
   connection: Connection;
   revision: number;
   peers: ReturnType<typeof useDeck>["peers"];
   me: Person;
+  mine: string[];
 }) {
   const { doc, provider } = connection;
   // Only worked out again when the document changes, not on every pointer
@@ -150,6 +179,11 @@ function Editor({
   // Which of the previewed proposal's slides to show; null for the one open,
   // if it touches it.
   const [previewSlideId, setPreviewSlideId] = useState<string | null>(null);
+  const [filter, setFilter] = useState(() => readFilter(localStorage));
+  const changeFilter = (next: SuggestionFilter) => {
+    setFilter(next);
+    saveFilter(localStorage, next);
+  };
 
   const slide =
     deck.slides.find((s) => s.id === slideId) ?? deck.slides[0] ?? null;
@@ -248,9 +282,16 @@ function Editor({
   // Forget it too, or undoing the decision would bring back a preview that
   // nothing is hovering.
   if (previewId !== null && !previewing) setPreviewId(null);
+  const shownPending = filterSuggestions(
+    deck,
+    pending,
+    filter,
+    mine,
+    slide?.id ?? null,
+  );
   const highlights: Record<string, string> = {};
   for (const issue of issues) highlights[issue.elementId] = LINT_COLOR;
-  for (const p of pending)
+  for (const p of shownPending)
     for (const id of targetIds(p.op)) highlights[id] = p.agent.color;
   const touched = previewing ? touchedSlides(deck, previewing.op) : [];
   const shownStep =
@@ -266,8 +307,17 @@ function Editor({
     previewHighlights[id] = previewing!.agent.color;
   // A proposal can be previewed on a slide other than the open one.
   const shown = preview && shownBase ? shownBase : slide;
+  // Only whose counts here: with "this slide" too, every other slide's badge
+  // would go, and the badges are how people find suggestions elsewhere.
   const waitingBySlide = new Map<string, Proposal[]>();
-  for (const p of pending)
+  const badged = filterSuggestions(
+    deck,
+    pending,
+    { ...filter, thisSlide: false },
+    mine,
+    null,
+  );
+  for (const p of badged)
     for (const t of touchedSlides(deck, p.op))
       waitingBySlide.set(t.id, [...(waitingBySlide.get(t.id) ?? []), p]);
 
@@ -628,6 +678,7 @@ function Editor({
             requests={requests}
             proposals={proposals}
             me={me.name}
+            mine={mine}
             slide={slide}
             selected={selected}
             onShow={(r) => r.scope.slideId && setSlideId(r.scope.slideId)}
@@ -638,6 +689,10 @@ function Editor({
             proposals={proposals}
             requests={requests}
             me={me.name}
+            mine={mine}
+            slideId={slide?.id ?? null}
+            filter={filter}
+            onFilter={changeFilter}
             shown={
               previewing && shownStep
                 ? { proposalId: previewing.id, slideId: shownStep.id }

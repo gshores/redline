@@ -14,6 +14,12 @@ import {
 } from "../shared/proposals";
 import type { AgentRequest } from "../shared/requests";
 import { slideOfOp, type Touched, touchedSlides } from "./preview";
+import {
+  filterSuggestions,
+  SHOW_ALL,
+  type SuggestionFilter,
+  whoseCounts,
+} from "./suggestionFilter";
 
 interface Props {
   doc: Y.Doc;
@@ -21,6 +27,11 @@ interface Props {
   proposals: Proposal[];
   requests: AgentRequest[];
   me: string;
+  mine: string[];
+  // The slide that's open, for the "this slide" filter.
+  slideId: string | null;
+  filter: SuggestionFilter;
+  onFilter: (filter: SuggestionFilter) => void;
   // The proposal being previewed and which of its slides the canvas shows.
   shown: { proposalId: string; slideId: string } | null;
   onPreview: (proposal: Proposal | null) => void;
@@ -154,8 +165,57 @@ function VersionTag({ chain }: { chain: Proposal[] }) {
   return <span className="version-tag">v{chain.length}</span>;
 }
 
+// Whose suggestions to show, and only the open slide's, with how many each
+// choice shows.
+function FilterRow(props: {
+  counts: ReturnType<typeof whoseCounts>;
+  filter: SuggestionFilter;
+  onFilter: (filter: SuggestionFilter) => void;
+}) {
+  const { counts, filter, onFilter } = props;
+  const { whose } = filter;
+  const agents = [...counts.agents];
+  // An agent picked earlier stays a choice after its suggestions are gone.
+  if (typeof whose === "object" && !agents.some(([a]) => a === whose.agent))
+    agents.push([whose.agent, 0]);
+  return (
+    <div className="suggestion-filter">
+      <select
+        aria-label="Whose suggestions"
+        value={typeof whose === "object" ? `agent:${whose.agent}` : whose}
+        onChange={(e) => {
+          const v = e.target.value;
+          onFilter({
+            ...filter,
+            whose:
+              v === "all" || v === "mine"
+                ? v
+                : { agent: v.slice("agent:".length) },
+          });
+        }}
+      >
+        <option value="all">All ({counts.all})</option>
+        <option value="mine">Mine ({counts.mine})</option>
+        {agents.map(([name, n]) => (
+          <option key={name} value={`agent:${name}`}>
+            {name} ({n})
+          </option>
+        ))}
+      </select>
+      <label className="this-slide">
+        <input
+          type="checkbox"
+          checked={filter.thisSlide}
+          onChange={(e) => onFilter({ ...filter, thisSlide: e.target.checked })}
+        />
+        This slide
+      </label>
+    </div>
+  );
+}
+
 export function ReviewPanel(props: Props) {
-  const { doc, deck, proposals, requests, me } = props;
+  const { doc, deck, proposals, requests, me, mine, slideId, filter } = props;
   // Each chain of revisions shows once, as its newest version, and
   // suggestions that answer the same request sit together.
   const latest = latestVersions(proposals);
@@ -165,6 +225,7 @@ export function ReviewPanel(props: Props) {
     .sort((a, b) => groups.indexOf(a.requestId) - groups.indexOf(b.requestId));
   const decided = latest.filter((p) => p.status !== "pending").reverse();
   const boxes = boxesById(deck);
+  const shown = filterSuggestions(deck, pending, filter, mine, slideId);
 
   return (
     <section className="panel review">
@@ -176,7 +237,22 @@ export function ReviewPanel(props: Props) {
           Nothing waiting. Suggestions from Claude show up here.
         </p>
       )}
-      {pending.map((p) => {
+      {pending.length > 0 && (
+        <FilterRow
+          counts={whoseCounts(deck, pending, filter, mine, slideId)}
+          filter={filter}
+          onFilter={props.onFilter}
+        />
+      )}
+      {shown.length < pending.length && (
+        <p className="filter-note">
+          {shown.length} of {pending.length} shown ·{" "}
+          <button className="link" onClick={() => props.onFilter(SHOW_ALL)}>
+            Show all
+          </button>
+        </p>
+      )}
+      {shown.map((p) => {
         const stale = staleReason(doc, p.op);
         const chain = proposalChain(proposals, p.id);
         const request = requests.find((r) => r.id === p.requestId);

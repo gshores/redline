@@ -31,6 +31,7 @@ import {
   cantWorkOn,
   claimRequest,
   finishRequest,
+  isFor,
   listRequests,
   requestsMap,
 } from "../shared/requests";
@@ -233,6 +234,7 @@ function describeRequest(doc: Y.Doc, request: AgentRequest) {
     id: request.id,
     text: request.text,
     askedBy: request.askedBy,
+    forAgent: request.forAgent ?? null,
     status: request.status,
     claimedBy: request.claimedBy?.name ?? null,
     note: request.note ?? null,
@@ -588,7 +590,7 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     "list_requests",
     {
       description:
-        "List what people have asked agents to do from inside the editor, with each request's scope (whole deck, or a slide and maybe some of its boxes) and the proposals made for it so far. Done requests are left out unless you ask for them.",
+        "List what people have asked agents to do from inside the editor, with each request's scope (whole deck, or a slide and maybe some of its boxes) and the proposals made for it so far. Only requests for any agent or for you are listed. Done requests are left out unless you ask for them.",
       inputSchema: {
         deck: deckId,
         includeDone: z.boolean().default(false),
@@ -599,6 +601,7 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
       decks.withDeck(deck, (doc) =>
         json(
           listRequests(doc)
+            .filter((r) => isFor(r, agent.name))
             .filter((r) => includeDone || r.status !== "done")
             .map((r) => describeRequest(doc, r)),
         ),
@@ -609,7 +612,7 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     "wait_for_request",
     {
       description:
-        "Wait for a person to ask for something in the editor, and return the oldest open request (or null if none came in time). To keep working on a deck, loop: wait_for_request, claim_request, read the deck, propose edits with the request's id, finish_request, then wait again.",
+        "Wait for a person to ask for something in the editor, and return the oldest open request for any agent or for you (or null if none came in time). To keep working on a deck, loop: wait_for_request, claim_request, read the deck, propose edits with the request's id, finish_request, then wait again.",
       inputSchema: {
         deck: deckId,
         seconds: z
@@ -625,7 +628,9 @@ function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
       const deadline = Date.now() + seconds * 1000;
       for (;;) {
         const found = await decks.withDeck(deck, (doc) => {
-          const open = listRequests(doc).find((r) => r.status === "open");
+          const open = listRequests(doc).find(
+            (r) => r.status === "open" && isFor(r, agent.name),
+          );
           return open ? describeRequest(doc, open) : null;
         });
         if (found || Date.now() >= deadline || signal.aborted)

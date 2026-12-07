@@ -18,6 +18,8 @@ export interface AgentRequest {
   text: string;
   scope: RequestScope;
   askedBy: string;
+  // The name of the one agent it's for. Without it, any agent can take it.
+  forAgent?: string;
   status: RequestStatus;
   createdAt: number;
   claimedBy?: Agent;
@@ -42,17 +44,24 @@ export function askAgent(
   text: string,
   scope: RequestScope,
   askedBy: string,
+  forAgent?: string,
 ): AgentRequest {
   const request: AgentRequest = {
     id: newId(),
     text,
     scope,
     askedBy,
+    ...(forAgent ? { forAgent } : {}),
     status: "open",
     createdAt: Date.now(),
   };
   doc.transact(() => requestsMap(doc).set(request.id, request));
   return request;
+}
+
+// Whether an agent may see and take a request: it's for anyone, or for it.
+export function isFor(request: AgentRequest, agentName: string): boolean {
+  return !request.forAgent || request.forAgent === agentName;
 }
 
 // Why this agent can't work on the request, or null if it can. Claiming one
@@ -62,6 +71,8 @@ export function cantWorkOn(
   agent: Agent,
 ): string | null {
   if (!request) return "No such request.";
+  if (!isFor(request, agent.name))
+    return `That request is for ${request.forAgent}, not ${agent.name}.`;
   if (request.status === "done") return "That request is already done.";
   if (request.claimedBy && request.claimedBy.name !== agent.name)
     return `${request.claimedBy.name} is already working on it.`;

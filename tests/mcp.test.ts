@@ -454,6 +454,7 @@ interface Request {
   id: string;
   text: string;
   askedBy: string;
+  forAgent: string | null;
   status: string;
   claimedBy: string | null;
   note: string | null;
@@ -616,6 +617,77 @@ describe("requests from the editor over MCP", () => {
       callJson(claude, "claim_request", { deck: "claims", requestId: "nope" }),
     ).rejects.toThrow(/No such request/);
     expect(listProposals(doc)).toHaveLength(1);
+    await claude.close();
+    await sam.close();
+  });
+
+  it("only hands an agent requests for it or for anyone", async () => {
+    const claude = await connectAgent(mcp.url);
+    const sam = await connectAgent(mcp.url, SAM.token);
+    await callJson(claude, "read_deck", { deck: "addressed" });
+    const doc = decks.docs.get("addressed")!;
+    const forSam = askAgent(doc, "Sam's slide", {}, "Sam", SAM.name);
+    // Requests go oldest first, so make Sam's the older one.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const forAnyone = askAgent(doc, "Anyone", {}, "Jordan");
+
+    // Claude never sees Sam's request, though it's older.
+    const listed = await callJson<Request[]>(claude, "list_requests", {
+      deck: "addressed",
+    });
+    expect(listed.map((r) => r.text)).toEqual(["Anyone"]);
+    const waited = await callJson<{ request: Request }>(
+      claude,
+      "wait_for_request",
+      { deck: "addressed", seconds: 0 },
+    );
+    expect(waited.request).toMatchObject({ id: forAnyone.id, forAgent: null });
+
+    // And can't take it by its id.
+    for (const [tool, args] of [
+      ["claim_request", {}],
+      ["finish_request", {}],
+      ["propose_add_slide", { summary: "Mine now" }],
+    ] as const)
+      await expect(
+        callJson(claude, tool, {
+          deck: "addressed",
+          requestId: forSam.id,
+          ...args,
+        }),
+      ).rejects.toThrow("That request is for Claude (Sam), not Claude.");
+    expect(listProposals(doc)).toEqual([]);
+
+    // Sam's Claude gets it first, and can still take the one for anyone.
+    const samWaited = await callJson<{ request: Request }>(
+      sam,
+      "wait_for_request",
+      { deck: "addressed", seconds: 0 },
+    );
+    expect(samWaited.request).toMatchObject({
+      id: forSam.id,
+      forAgent: "Claude (Sam)",
+    });
+    expect(
+      (
+        await callJson<Request[]>(sam, "list_requests", { deck: "addressed" })
+      ).map((r) => r.text),
+    ).toEqual(["Sam's slide", "Anyone"]);
+    await callJson(sam, "claim_request", {
+      deck: "addressed",
+      requestId: forSam.id,
+    });
+
+    // Once nothing open is for Claude, it waits for nothing.
+    await callJson(claude, "claim_request", {
+      deck: "addressed",
+      requestId: forAnyone.id,
+    });
+    const none = await callJson<{ request: null }>(claude, "wait_for_request", {
+      deck: "addressed",
+      seconds: 0,
+    });
+    expect(none.request).toBeNull();
     await claude.close();
     await sam.close();
   });

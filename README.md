@@ -178,6 +178,28 @@ Claude can't be woken by the server, so **Connect Claude** also shows a
 prompt that has it loop on `wait_for_request`. Claude Code keeps looping until
 you stop it; in the Claude app or ChatGPT it answers while that chat runs.
 
+**Ask** picks who it's for: any agent, or one connected agent by name. An
+agent only sees, waits for and can claim requests for it or for anyone;
+claiming someone else's, or proposing with its id, is refused and says whose
+it is. The card says who it's waiting for.
+
+## Your own agents, and filtering suggestions
+
+Redline has no accounts, so each browser keeps its own list of agents that are
+**mine** (in localStorage). An agent becomes mine when you make its token in
+**Connect Claude**, or when you click **Allow** for an app in this browser;
+that page also suggests "<your name>'s Claude" once you've set your name in
+the editor. The star beside each agent in **Connect Claude** marks or unmarks
+it. Your agents come first, starred, in the Ask choice.
+
+The Suggestions panel can show everyone's suggestions, only mine, or one
+agent's, each with how many, and only the ones that touch the open slide.
+The same filter decides which boxes are outlined on the canvas, and which
+agents count toward the badges on the slide thumbnails (those keep counting
+every slide, so you can still find suggestions elsewhere). When the filter
+hides anything, the panel says "3 of 7 shown · Show all". The choice is
+remembered in this browser.
+
 ## Source tables and the linter
 
 Edit cells in the **Source tables** panel. Select a box and use **Linked
