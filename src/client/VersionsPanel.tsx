@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type * as Y from "yjs";
 import type { Deck } from "../shared/deck";
+import type { Proposal } from "../shared/proposals";
 import { renderSlideSvg } from "../shared/render";
 import {
   deleteVersion,
@@ -9,29 +10,32 @@ import {
   type Version,
   versionDifferences,
 } from "../shared/versions";
-
-function when(time: number): string {
-  return new Date(time).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
+import { Icon } from "./Icon";
+import { CompareView, NOW, when } from "./CompareView";
 
 export function VersionsPanel({
   doc,
+  deckId,
   deck,
   versions,
+  proposals,
   me,
+  slideNumber,
+  onSlideHistory,
 }: {
   doc: Y.Doc;
+  deckId: string;
   deck: Deck;
   versions: Version[];
+  proposals: Proposal[];
   me: string;
+  // The slide being edited, from 1, if there is one.
+  slideNumber: number | null;
+  onSlideHistory: () => void;
 }) {
   const [name, setName] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
+  const [comparing, setComparing] = useState<string | null>(null);
 
   const save = () => {
     saveVersion(doc, name.trim() || "Saved version", me);
@@ -43,6 +47,33 @@ export function VersionsPanel({
       <h3>
         Versions <span className="count">{versions.length}</span>
       </h3>
+      {versions.length > 0 && (
+        <div className="version-tools">
+          <button
+            onClick={() =>
+              setComparing((versions.find((v) => !v.auto) ?? versions[0]).id)
+            }
+          >
+            Compare versions
+          </button>
+          {slideNumber !== null && (
+            <button onClick={onSlideHistory}>
+              <Icon name="history" /> History of slide {slideNumber}
+            </button>
+          )}
+        </div>
+      )}
+      {comparing && (
+        <CompareView
+          deckId={deckId}
+          deck={deck}
+          versions={versions}
+          proposals={proposals}
+          initialFrom={comparing}
+          initialTo={NOW}
+          onClose={() => setComparing(null)}
+        />
+      )}
       <form
         className="save-version"
         onSubmit={(e) => {
@@ -104,6 +135,9 @@ export function VersionsPanel({
                       }}
                     >
                       Restore
+                    </button>
+                    <button onClick={() => setComparing(v.id)}>
+                      Compare with now
                     </button>
                     <button
                       className="danger"

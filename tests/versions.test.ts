@@ -20,6 +20,7 @@ import {
   AUTO_VERSIONS_KEPT,
   deleteVersion,
   listVersions,
+  restoreSlide,
   restoreVersion,
   saveVersion,
 } from "../src/shared/versions";
@@ -194,3 +195,93 @@ describe("version history", () => {
 function getElementVersion(doc: Y.Doc, id: string) {
   return elementVersion(getElement(doc, id)!);
 }
+
+describe("restoreSlide", () => {
+  it("puts back one slide and leaves the rest of the deck alone", () => {
+    const { doc, box, table } = demo();
+    const [first, second] = readDeck(doc).slides;
+    const id = saveVersion(doc, "Start", "Jordan");
+    updateElement(doc, box.id, { text: "Changed", x: 300 });
+    updateElement(doc, second.elements[0].id, { text: "Also changed" });
+    setCell(doc, table.id, 1, 1, "999");
+    addSlide(doc, { index: 0 });
+
+    expect(restoreSlide(doc, id, first.id, "Sam")).toBe(true);
+    const deck = readDeck(doc);
+    // It stays where it is now, one down from where it was saved.
+    expect(deck.slides[1]).toEqual(first);
+    expect(deck.slides.length).toBe(4);
+    expect(deck.slides[2].elements[0].text).toBe("Also changed");
+    expect(deck.tables[0].cells[1][1]).toBe("999");
+    expect(listVersions(doc)[0].name).toBe(
+      'Before restoring slide 2 from "Start"',
+    );
+    expect(listVersions(doc)[0].deck.slides[1].elements[0].text).toBe(
+      "Changed",
+    );
+  });
+
+  it("is one transaction, live for everyone", () => {
+    const { doc, box } = demo();
+    const other = new Y.Doc();
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(doc));
+    const slideId = readDeck(doc).slides[0].id;
+    const id = saveVersion(doc, "Start", "Jordan");
+    updateElement(doc, box.id, { text: "Changed" });
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(doc));
+    let updates = 0;
+    doc.on("update", (update: Uint8Array) => {
+      updates++;
+      Y.applyUpdate(other, update);
+    });
+    restoreSlide(doc, id, slideId, "Sam");
+    expect(updates).toBe(1);
+    expect(readDeck(other)).toEqual(readDeck(doc));
+    expect(getElement(other, box.id)!.text).toBe(box.text);
+  });
+
+  it("brings back a deleted slide where it was", () => {
+    const { doc } = demo();
+    const slides = readDeck(doc).slides;
+    const id = saveVersion(doc, "Start", "Jordan");
+    deleteSlide(doc, slides[1].id);
+    restoreSlide(doc, id, slides[1].id, "Sam");
+    expect(readDeck(doc).slides.map((s) => s.id)).toEqual(
+      slides.map((s) => s.id),
+    );
+  });
+
+  it("can be undone by restoring the version saved before it", () => {
+    const { doc, box } = demo();
+    const slideId = readDeck(doc).slides[0].id;
+    const id = saveVersion(doc, "Start", "Jordan");
+    updateElement(doc, box.id, { text: "Changed" });
+    restoreSlide(doc, id, slideId, "Sam");
+    restoreSlide(doc, listVersions(doc)[0].id, slideId, "Sam");
+    expect(getElement(doc, box.id)!.text).toBe("Changed");
+  });
+
+  it("holds a pending suggestion for a box it changed", () => {
+    const { doc, box } = demo();
+    const slideId = readDeck(doc).slides[0].id;
+    const id = saveVersion(doc, "Start", "Jordan");
+    updateElement(doc, box.id, { text: "Changed" });
+    const proposal = addProposal(doc, claude, "Retitle", {
+      kind: "updateElement",
+      elementId: box.id,
+      baseVersion: elementVersion(getElement(doc, box.id)!),
+      changes: { text: "Agent title" },
+    });
+    restoreSlide(doc, id, slideId, "Sam");
+    expect(staleReason(doc, proposal.op)).not.toBeNull();
+  });
+
+  it("does nothing for a version or slide that isn't there", () => {
+    const { doc } = demo();
+    const slideId = readDeck(doc).slides[0].id;
+    const id = saveVersion(doc, "Start", "Jordan");
+    expect(restoreSlide(doc, "nope", slideId, "Sam")).toBe(false);
+    expect(restoreSlide(doc, id, "nope", "Sam")).toBe(false);
+    expect(listVersions(doc)).toHaveLength(1);
+  });
+});

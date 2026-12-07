@@ -1,7 +1,11 @@
 import express from "express";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { currentVersion } from "../shared/compare";
 import { readDeck } from "../shared/deck";
+import { listProposals } from "../shared/proposals";
+import { reviewReport } from "../shared/report";
+import { listVersions } from "../shared/versions";
 import { exportPptx } from "./export";
 import { passcodeGate } from "./hosting";
 import { createImages } from "./images";
@@ -89,6 +93,39 @@ export function createApp({ dataDir, origin, passcode }: AppOptions) {
       )
       .attachment(`${deckId}.pptx`)
       .send(await exportPptx(deck, images.read));
+  });
+
+  // ?from= and ?to= are version ids, or "now" for the current deck.
+  app.get("/api/decks/:deck/report.html", async (req, res) => {
+    const deckId = req.params.deck;
+    if (!DECK_ID.test(deckId)) {
+      res.status(400).send("Bad deck id");
+      return;
+    }
+    const html = await sync.decks
+      .withDeck(deckId, (doc) => {
+        const now = currentVersion(readDeck(doc));
+        const versions = [now, ...listVersions(doc)];
+        const from = versions.find((v) => v.id === req.query.from);
+        const to = versions.find((v) => v.id === (req.query.to ?? "now"));
+        if (!from || !to) return null;
+        return reviewReport({
+          deckName: deckId,
+          from,
+          to,
+          proposals: listProposals(doc),
+          inlineImage: (src) => {
+            const data = images.read(src);
+            return data ? `data:${data}` : null;
+          },
+        });
+      })
+      .catch(() => null);
+    if (!html) {
+      res.status(404).send("No such deck or version");
+      return;
+    }
+    res.type("html").attachment(`${deckId}-review.html`).send(html);
   });
 
   sync.attach(httpServer, gate?.signedIn);

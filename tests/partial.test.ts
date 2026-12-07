@@ -111,6 +111,8 @@ describe("taking part of a box update", () => {
       decidedBy: "Jordan",
       acceptedParts: ["1:text"],
     });
+    // The review report places it between versions by this.
+    expect(accepted.decidedAt).toEqual(expect.any(Number));
     expect(partialResult(accepted)).toEqual({
       taken: [expect.objectContaining({ edit: 1, changes: { text: "New" } })],
       left: [

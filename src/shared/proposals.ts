@@ -13,7 +13,7 @@ import {
   setBackground,
   updateElement,
 } from "./deck";
-import { saveVersion } from "./versions";
+import { nextTime, saveVersion } from "./versions";
 
 export interface Agent {
   name: string;
@@ -64,12 +64,17 @@ export interface Proposal {
   status: ProposalStatus;
   createdAt: number;
   decidedBy?: string;
+  // When it was accepted or rejected, so a review report can say when and
+  // tell which versions it falls between.
+  decidedAt?: number;
   // Why it was rejected, written by decidedBy, for the agent to act on.
   note?: string;
   // The id of the earlier proposal this one is a revised version of.
   revises?: string;
   // The request in the editor that this proposal answers, if any.
   requestId?: string;
+  // The slides and boxes an accepted proposal added, so the UI can credit it.
+  createdIds?: string[];
   // Set when a person took only some of its parts (keys from partsOf). The
   // rest were dropped, not left pending: the taken part changes the deck, so
   // what's left could be stale at once, and the agent sees it in
@@ -498,7 +503,7 @@ export function acceptProposal(
       decidedBy,
       { auto: true },
     );
-    applyOps(
+    const createdIds = applyOps(
       doc,
       part ? keptEdits(proposal.op, part).map((e) => e.op) : opsOf(proposal.op),
       changeBy(doc, decidedBy, {
@@ -506,7 +511,11 @@ export function acceptProposal(
         agent: proposal.agent,
       }),
     );
-    proposalsMap(doc).set(proposalId, accepted);
+    proposalsMap(doc).set(proposalId, {
+      ...accepted,
+      decidedAt: nextTime(doc),
+      ...(createdIds.length ? { createdIds } : {}),
+    });
     return { ok: true };
   });
 }
@@ -532,8 +541,10 @@ export function canOverride(
 }
 
 // Applies edits in order, swapping each slide ref for the id the slide got.
-function applyOps(doc: Y.Doc, ops: ProposalOp[], change: Change) {
+// Returns the ids of the slides and boxes it added.
+function applyOps(doc: Y.Doc, ops: ProposalOp[], change: Change): string[] {
   const refs = new Map<string, string>();
+  const created: string[] = [];
   for (const op of ops) {
     const id = applyOp(
       doc,
@@ -542,8 +553,10 @@ function applyOps(doc: Y.Doc, ops: ProposalOp[], change: Change) {
         : op,
       change,
     );
+    if (id) created.push(id);
     if (op.kind === "addSlide" && op.ref && id) refs.set(op.ref, id);
   }
+  return created;
 }
 
 function applyOp(doc: Y.Doc, op: ProposalOp, change: Change): string | null {
@@ -578,6 +591,7 @@ export function rejectProposal(
       ...proposal,
       status: "rejected",
       decidedBy,
+      decidedAt: nextTime(doc),
       ...(note.trim() ? { note: note.trim() } : {}),
     });
     return { ok: true };
