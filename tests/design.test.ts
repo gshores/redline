@@ -223,7 +223,7 @@ describe("rendering the new styles", () => {
       fontSize: 20,
     });
     expect(svg).toContain(
-      `font-family="'Georgia', Arial, Helvetica, sans-serif"`,
+      `font-family="'Georgia', 'Times New Roman', 'Liberation Serif', serif"`,
     );
     expect(svg).toContain('font-weight="bold"');
     expect(svg).toContain('font-style="italic"');
@@ -261,10 +261,11 @@ describe("rendering the new styles", () => {
     const doc = new Y.Doc();
     const slideId = addSlide(doc);
     const text = "A line that is long enough to wrap in a narrow box";
-    const wide = addElement(doc, slideId, { type: "text", w: 300, text })!;
+    // Calibri fits it on one line of this box; Arial needs two.
+    const wide = addElement(doc, slideId, { type: "text", w: 510, text })!;
     const narrow = addElement(doc, slideId, {
       type: "text",
-      w: 300,
+      w: 510,
       text,
       font: "Calibri",
     })!;

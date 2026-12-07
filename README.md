@@ -120,6 +120,37 @@ deck: proposals wait in the editor's Suggestions panel until a person accepts
 or rejects them. If someone
 changed a box after Claude read it, Claude's edit to that box is held as stale.
 
+`measure_text` lays out text the way the renderer does, without a deck: it
+tells Claude where each line breaks, how wide each line is and how tall the
+box must be. The tool descriptions spell out the layout rules (padding, line
+height, bullet indent, baselines, wrapping), taken from the renderer's own
+numbers.
+
+## Text measuring
+
+Lines wrap using each font's real character widths, not a guess. The widths
+come from open fonts with the same widths as the fonts decks use: Liberation
+Sans for Arial and Helvetica, Liberation Serif for Times New Roman, Liberation
+Mono for Courier New, Carlito for Calibri and Caladea for Cambria (to within
+1/1000 em a letter), each in
+regular, bold, italic and bold italic. Liberation and Carlito are under the
+SIL Open Font License, Caladea under Apache 2.0. Only their widths are kept,
+in `src/shared/fontWidths.ts`, made by `scripts/font-widths.ts` (which says
+how to run it again and how it was checked against Microsoft's fonts).
+
+Fonts with no open twin are measured with a stand-in scaled to their average
+width, so their lines can be a few percent off: Verdana (DejaVu Sans), Tahoma,
+Segoe UI, Trebuchet MS and Impact (Liberation Sans), Georgia and Garamond
+(Liberation Serif), Consolas (Liberation Mono) and Arial Narrow (exactly 0.82
+of Arial). Fonts Redline doesn't know are measured as Arial, which browsers
+draw them with when they don't have them.
+
+Lines break at spaces and after a hyphen inside a word, and a word too long
+for a line breaks between letters, as browsers and PowerPoint do. Kerning and
+ligatures are left out of the widths, and the editor turns them off too, so
+what you see on the slide and while typing breaks where Redline says. The
+export keeps those breaks and turns PowerPoint's own wrapping off.
+
 **Reject** can carry a short reason ("too wordy", "keep the brand blue"):
 type it and press Enter, or just press Enter to reject without one. Claude
 finds proposals rejected with a note through `list_proposals` with
@@ -250,10 +281,25 @@ transparency, pictures, backgrounds and speaker notes.
 - **One look per box.** A box has one font, size, color and list style for
   all its text. Imports take the one most of the text uses, so mixed styles
   within a box (a bold word, a heading line above bullets) are lost.
-- **Imports are close, not exact.** Tables and charts are skipped, curved
-  and elbow connectors come in as straight lines, and fonts a browser
-  doesn't have are drawn with a fallback, so lines may wrap a little
-  differently. The linter may flag imported text that overflows its box.
+- **Imports are close, not exact.** Tables and charts are skipped, and curved
+  and elbow connectors come in as straight lines. The linter may flag
+  imported text that overflows its box.
+- **Text in stand-in fonts is measured closely, not exactly.** Verdana,
+  Tahoma, Segoe UI, Trebuchet MS, Impact, Georgia, Garamond and Consolas
+  have no open font with the same widths (see Text measuring), so their
+  lines can be a few percent longer or shorter than drawn (Impact and
+  Garamond italic up to about 15%). A viewer without a deck's font, or its
+  open twin, sees a fallback font that may be wider or narrower than the
+  lines were measured for. Kerning is left out, so text in PowerPoint, which
+  kerns large text, can come out a little narrower than in Redline.
+- **The text box you type in can wrap lists differently.** While you type,
+  the browser wraps the text itself. In a list, a wrapped line of a nested
+  paragraph starts at the first level there instead of under its own text,
+  and in a centered or right-aligned list the box doesn't show the bullets,
+  so those lines can break in other places until you click away. Plain text
+  and the first level of a left-aligned list break where the slide does,
+  except, rarely (about 1 paragraph in 350), a line that comes within a
+  hundredth of a pixel of the edge, where Chrome's own rounding decides.
 - **Exported line breaks are fixed.** The export breaks lines where Redline
   does, so it matches the editor; a line PowerPoint wraps comes back as two
   lines if the file is imported again. Linked numbers go out as plain text,

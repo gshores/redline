@@ -772,13 +772,23 @@ button.slide-menu-button {
   }
 }
 
+/* Lines here must break where the renderer breaks them, so the text gets the
+   same room as on the slide: the frame is drawn outside the box, and no
+   scroll bar takes room. Text is measured without kerning or ligatures
+   (TEXT_STYLE in render.ts). */
 .text-editor {
   position: absolute;
-  border: 2px solid var(--blue);
+  border: none;
+  box-shadow: 0 0 0 2px var(--blue);
   background: rgb(255 255 255 / 0.95);
   resize: none;
   line-height: 1.2;
   outline: none;
+  scrollbar-width: none;
+  font-kerning: none;
+  font-variant-ligatures: none;
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
 }
 
 .preview-note {

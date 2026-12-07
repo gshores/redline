@@ -84,11 +84,8 @@ export function lintDeck(deck: Deck): LintIssue[] {
           message: "Box goes past the edge of the slide.",
         });
       }
-      const { lines, lineHeight } = layoutText(el);
-      if (
-        lines.length > 0 &&
-        lines.length * lineHeight + 2 * TEXT_PADDING > el.h + 1
-      ) {
+      const { lines, height } = layoutText(el);
+      if (lines.length > 0 && height + 2 * TEXT_PADDING > el.h + 1) {
         issues.push({
           ...at,
           kind: "layout",

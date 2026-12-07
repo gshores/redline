@@ -6,28 +6,185 @@ import {
   type SlideElement,
 } from "./deck";
 
+import { DIGITS, RANGES, UNITS, WIDTHS } from "./fontWidths";
+
+// Line pitch, as a share of the font size, before the box's line spacing.
 export const LINE_HEIGHT = 1.2;
+// Space between a box's edges and its text, in px, on every side.
 export const TEXT_PADDING = 8;
 // How far each list level indents, and the gap a bullet sits in, as a share
 // of the font size.
 export const LIST_INDENT = 1.5;
-// Rough average glyph width, as a share of the font size: Arial's, then
-// those of other fonts decks often use. It only decides where lines wrap, so
-// being a little off is fine.
-const CHAR_WIDTH = 0.52;
-const CHAR_WIDTHS: [RegExp, number][] = [
-  [/condensed|narrow/i, 0.4],
-  [/times|garamond|cambria/i, 0.46],
-  [/calibri|candara|segoe|ubuntu|open sans|aptos/i, 0.45],
-  [/georgia|rockwell/i, 0.53],
-  [/verdana|tahoma/i, 0.56],
-  [/courier|consolas|mono/i, 0.6],
-];
+// How far a line's baseline is below the top of the line, as a share of the
+// font size.
+export const BASELINE = 0.9;
 
-function charWidth(el: SlideElement): number {
-  const width =
-    CHAR_WIDTHS.find(([name]) => name.test(el.font))?.[1] ?? CHAR_WIDTH;
-  return el.bold ? width * 1.04 : width;
+// The open font whose widths each font is measured with, how much wider the
+// font is than that (regular, bold, italic, bold italic), and what browsers
+// draw when they don't have it. The first fonts have exactly the same widths
+// as their open font; the rest are stand-ins scaled to the font's average
+// width, so their lines can be a few percent off. scripts/font-widths.ts
+// says where the widths and scales come from.
+interface Metrics {
+  family: string;
+  scale: number[];
+  fallback: string;
+}
+const SANS = "Arial, 'Liberation Sans', sans-serif";
+const SERIF = "'Times New Roman', 'Liberation Serif', serif";
+const MONO = "'Courier New', 'Liberation Mono', monospace";
+const same = (family: string, fallback: string): Metrics => ({
+  family,
+  scale: [1, 1, 1, 1],
+  fallback,
+});
+const ARIAL = same("Liberation Sans", SANS);
+const TIMES = same("Liberation Serif", SERIF);
+const COURIER = same("Liberation Mono", MONO);
+const CALIBRI = same("Carlito", "Carlito, sans-serif");
+const CAMBRIA = same("Caladea", "Caladea, serif");
+const METRICS: Record<string, Metrics> = {
+  arial: ARIAL,
+  helvetica: ARIAL,
+  arimo: ARIAL,
+  "liberation sans": ARIAL,
+  "times new roman": TIMES,
+  times: TIMES,
+  tinos: TIMES,
+  "liberation serif": TIMES,
+  "courier new": COURIER,
+  courier: COURIER,
+  cousine: COURIER,
+  "liberation mono": COURIER,
+  calibri: CALIBRI,
+  carlito: CALIBRI,
+  cambria: CAMBRIA,
+  caladea: CAMBRIA,
+  "dejavu sans": same("DejaVu Sans", "sans-serif"),
+  "arial narrow": {
+    family: "Liberation Sans",
+    scale: [0.82, 0.82, 0.82, 0.82],
+    fallback: "'Liberation Sans Narrow', sans-serif",
+  },
+  verdana: {
+    family: "DejaVu Sans",
+    scale: [1.012, 0.996, 1.012, 0.996],
+    fallback: "'DejaVu Sans', sans-serif",
+  },
+  tahoma: {
+    family: "Liberation Sans",
+    scale: [0.986, 1.053, 0.986, 1.053],
+    fallback: SANS,
+  },
+  "segoe ui": {
+    family: "Liberation Sans",
+    scale: [0.975, 0.986, 0.954, 0.978],
+    fallback: SANS,
+  },
+  "trebuchet ms": {
+    family: "Liberation Sans",
+    scale: [0.989, 0.982, 0.998, 0.996],
+    fallback: SANS,
+  },
+  impact: {
+    family: "Liberation Sans",
+    scale: [0.868, 0.82, 0.868, 0.82],
+    fallback: SANS,
+  },
+  georgia: {
+    family: "Liberation Serif",
+    scale: [1.078, 1.168, 1.102, 1.233],
+    fallback: SERIF,
+  },
+  garamond: {
+    family: "Liberation Serif",
+    scale: [0.974, 0.983, 0.867, 0.843],
+    fallback: SERIF,
+  },
+  consolas: {
+    family: "Liberation Mono",
+    scale: [0.916, 0.916, 0.916, 0.916],
+    fallback: MONO,
+  },
+};
+
+// Fonts Redline doesn't know are measured as Arial, which browsers fall back
+// to for them.
+const metricsOf = (font: string) =>
+  METRICS[fontName(font).toLowerCase()] ?? ARIAL;
+
+// The tables as em widths, by slot; SLOTS gives each character's slot. Made
+// on first use.
+const SLOTS = new Map<number, number>();
+RANGES.forEach(([from, to]) => {
+  for (let code = from; code <= to; code++) SLOTS.set(code, SLOTS.size);
+});
+const ASCII_SLOTS = Int16Array.from({ length: 128 }, (_, c) =>
+  SLOTS.has(c) ? SLOTS.get(c)! : -1,
+);
+const tables = new Map<string, Float64Array[]>();
+
+function tableOf(family: string, style: number): Float64Array {
+  if (!tables.has(family)) tables.set(family, []);
+  const styles = tables.get(family)!;
+  let table = styles[style];
+  if (!table) {
+    const data = WIDTHS[family][style];
+    table = Float64Array.from(
+      { length: data.length / 2 },
+      (_, i) =>
+        (DIGITS.indexOf(data[2 * i]) * 64 + DIGITS.indexOf(data[2 * i + 1])) /
+        UNITS,
+    );
+    styles[style] = table;
+  }
+  return table;
+}
+
+// How wide text is in a font, in px. Each character is as wide as the font
+// says (its advance width); kerning and ligatures are left out, and the
+// editor draws text without them too. A character the tables don't have is
+// as wide as an "n", or 1 em for Chinese, Japanese and Korean.
+export function textWidth(
+  text: string,
+  font: string,
+  fontSize: number,
+  bold = false,
+  italic = false,
+): number {
+  return measurer(font, fontSize, bold, italic)(text);
+}
+
+// Measures text, or the part of it from `from` up to `to`.
+type Measure = (text: string, from?: number, to?: number) => number;
+
+// textWidth for one font, size and style, looked up once: a box measures
+// many pieces of text.
+function measurer(
+  font: string,
+  fontSize: number,
+  bold: boolean,
+  italic: boolean,
+): Measure {
+  const metrics = metricsOf(font);
+  const style = (bold ? 1 : 0) + (italic ? 2 : 0);
+  const table = tableOf(metrics.family, style);
+  const other = table[ASCII_SLOTS[110]];
+  const px = fontSize * metrics.scale[style];
+  return (text, from = 0, to = text.length) => {
+    let em = 0;
+    for (let i = from; i < to; i++) {
+      const code = text.charCodeAt(i);
+      const slot = code < 128 ? ASCII_SLOTS[code] : (SLOTS.get(code) ?? -1);
+      if (slot >= 0 && table[slot] > 0) em += table[slot];
+      // The second half of a surrogate pair was counted with the first.
+      else if (code >= 0xdc00 && code <= 0xdfff) continue;
+      else if (code === 9) em += table[0];
+      else
+        em += code >= 0x2e80 || (code >= 0xd800 && code < 0xdc00) ? 1 : other;
+    }
+    return em * px;
+  };
 }
 
 export interface RenderOptions {
@@ -35,24 +192,67 @@ export interface RenderOptions {
   highlights?: Record<string, string>;
 }
 
-function wrapParagraph(paragraph: string, maxChars: number): string[] {
-  const lines: string[] = [];
-  let line = "";
-  for (const word of paragraph.split(" ")) {
-    const next = line ? `${line} ${word}` : word;
-    if (next.length > maxChars && line) {
-      lines.push(line);
-      line = word;
-    } else {
-      line = next;
-    }
-  }
-  lines.push(line);
-  return lines;
+// Where a line may break: after spaces (which stay at the end of the line
+// and take no room there), and after a hyphen or dash between two other
+// characters, as in "well-known" or "2020-21". That is where Chrome breaks
+// them in the box people type in.
+function breakAfter(text: string, i: number): boolean {
+  const code = text.charCodeAt(i);
+  if (code === 32) return text.charCodeAt(i + 1) !== 32;
+  if (!isDash(code) || i === 0 || i === text.length - 1) return false;
+  const next = text.charCodeAt(i + 1);
+  return !isSpace(text.charCodeAt(i - 1)) && !isSpace(next) && !isDash(next);
 }
 
-function maxChars(width: number, fontSize: number, glyphWidth: number) {
-  return Math.max(1, Math.floor(width / (fontSize * glyphWidth)));
+const isDash = (code: number) =>
+  code === 45 || code === 0x2013 || code === 0x2014;
+const isSpace = (code: number) => code === 32 || code === 9;
+
+// A paragraph's lines, each as wide as `width` at most: as many words on a
+// line as fit, and a word too wide for a line of its own broken between
+// letters. Without kerning, a line is as wide as its pieces added up, so it
+// keeps a running width rather than measuring lines again.
+function wrapParagraph(paragraph: string, width: number, measure: Measure) {
+  const lines: { text: string; width: number }[] = [];
+  let lineStart = 0;
+  let lineWidth = 0;
+  // How wide the line is without the spaces at its end.
+  let drawnWidth = 0;
+  const breakAt = (i: number) => {
+    lines.push({
+      text: paragraph.slice(lineStart, i).trimEnd(),
+      width: drawnWidth,
+    });
+    lineStart = i;
+    lineWidth = drawnWidth = 0;
+  };
+  // Each piece runs from start to i: a word, then the spaces after it.
+  let start = 0;
+  for (let i = 0; i < paragraph.length; i++) {
+    if (i < paragraph.length - 1 && !breakAfter(paragraph, i)) continue;
+    let wordEnd = i + 1;
+    while (wordEnd > start && paragraph.charCodeAt(wordEnd - 1) === 32)
+      wordEnd--;
+    const wordWidth = measure(paragraph, start, wordEnd);
+    if (drawnWidth > 0 && lineWidth + wordWidth > width) breakAt(start);
+    if (drawnWidth === 0 && lineWidth + wordWidth > width) {
+      for (let k = start; k < wordEnd;) {
+        // Keep the two halves of a surrogate pair together.
+        const code = paragraph.charCodeAt(k);
+        const next = code >= 0xd800 && code < 0xdc00 ? k + 2 : k + 1;
+        const charWidth = measure(paragraph, k, next);
+        if (k > lineStart && lineWidth + charWidth > width) breakAt(k);
+        lineWidth = drawnWidth = lineWidth + charWidth;
+        k = next;
+      }
+    } else if (wordEnd > start) {
+      lineWidth = drawnWidth = lineWidth + wordWidth;
+    }
+    lineWidth += measure(paragraph, wordEnd, i + 1);
+    start = i + 1;
+  }
+  breakAt(paragraph.length);
+  return lines;
 }
 
 // A box's text as paragraphs. In a list, each leading tab is one level in.
@@ -102,6 +302,9 @@ function marker(el: SlideElement, level: number, count: number): string {
 
 export interface TextLine {
   text: string;
+  // How wide the line is drawn, in px, with its bullet or number when that
+  // sits in the line.
+  width: number;
   // Where the text starts, in px right of the box's padding.
   indent: number;
   // The bullet or number, on a paragraph's first line only.
@@ -116,7 +319,7 @@ export interface TextLine {
 export function layoutText(el: SlideElement) {
   const lineHeight = el.fontSize * LINE_HEIGHT * el.lineSpacing;
   const step = el.list === "none" ? 0 : el.fontSize * LIST_INDENT;
-  const glyph = charWidth(el);
+  const measure = measurer(el.font, el.fontSize, el.bold, el.italic);
   const lines: TextLine[] = [];
   // How many paragraphs each level has had so far, for numbers.
   const counts: number[] = [];
@@ -132,14 +335,15 @@ export function layoutText(el: SlideElement) {
       // Off the left edge, the bullet sits in the text's line instead of in a
       // hanging indent.
       const indent = el.align === "left" ? (level + 1) * step : 0;
-      const inline = el.align === "left" || !mark ? 0 : mark.length + 1;
+      const inline = el.align === "left" || !mark ? "" : `${mark} `;
       const width = el.w - 2 * TEXT_PADDING - indent;
-      wrapParagraph(
-        text,
-        Math.max(1, maxChars(width, el.fontSize, glyph) - inline),
-      ).forEach((line, i) =>
+      // A bullet in the line takes room from every line of its paragraph,
+      // not just the first: simpler, and never too little.
+      const inlineWidth = measure(inline);
+      wrapParagraph(text, width - inlineWidth, measure).forEach((line, i) =>
         lines.push({
-          text: line,
+          text: line.text,
+          width: line.width + (i === 0 ? inlineWidth : 0),
           indent,
           marker: i === 0 ? mark : "",
           starts: i === 0,
@@ -148,7 +352,15 @@ export function layoutText(el: SlideElement) {
       );
     }
   }
-  return { lines, lineHeight, step, align: el.align, valign: el.valign };
+  return {
+    lines,
+    lineHeight,
+    // How tall the lines are together, without the padding.
+    height: lines.length * lineHeight,
+    step,
+    align: el.align,
+    valign: el.valign,
+  };
 }
 
 function escapeXml(text: string): string {
@@ -161,11 +373,19 @@ function escapeXml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-// The font a box asks for, then fallbacks for viewers that don't have it.
-export function fontStack(font: string): string {
-  const name = font.replace(/["'<>&;]/g, "").trim() || "Arial";
-  return `'${name}', Arial, Helvetica, sans-serif`;
+function fontName(font: string): string {
+  return font.replace(/["'<>&;]/g, "").trim() || "Arial";
 }
+
+// The font a box asks for, then, for viewers that don't have it, fonts as
+// wide as the ones its text is measured with, so lines still fit.
+export function fontStack(font: string): string {
+  return `'${fontName(font)}', ${metricsOf(font).fallback}`;
+}
+
+// Browsers kern and join some letter pairs by default; the widths text is
+// measured with don't, so the editor turns both off.
+const TEXT_STYLE = "font-kerning:none;font-variant-ligatures:none";
 
 // A corner can't be rounder than half the shorter side.
 export function cornerRadius(el: SlideElement): number {
@@ -312,9 +532,8 @@ function flipTransform(el: SlideElement): string {
 const ANCHORS = { left: "start", center: "middle", right: "end" };
 
 function renderText(el: SlideElement): string {
-  const { lines, lineHeight, step, align, valign } = layoutText(el);
+  const { lines, lineHeight, height, step, align, valign } = layoutText(el);
   if (lines.length === 0) return "";
-  const height = lines.length * lineHeight;
   const x =
     align === "center"
       ? el.x + el.w / 2
@@ -328,7 +547,7 @@ function renderText(el: SlideElement): string {
         ? el.y + el.h - TEXT_PADDING - height
         : el.y + TEXT_PADDING;
   const baseline = (i: number) =>
-    round(top + i * lineHeight + el.fontSize * 0.9);
+    round(top + i * lineHeight + el.fontSize * BASELINE);
   const tspans = lines
     .map((line, i) => {
       const inline = align !== "left" && line.marker ? `${line.marker} ` : "";
@@ -336,7 +555,8 @@ function renderText(el: SlideElement): string {
     })
     .join("");
   const look =
-    `font-family="${escapeXml(fontStack(el.font))}" font-size="${el.fontSize}" fill="${escapeXml(el.color)}"` +
+    // Spaces are drawn as typed, as they are measured.
+    `xml:space="preserve" style="${TEXT_STYLE}" font-family="${escapeXml(fontStack(el.font))}" font-size="${el.fontSize}" fill="${escapeXml(el.color)}"` +
     (el.bold ? ' font-weight="bold"' : "") +
     (el.italic ? ' font-style="italic"' : "");
   const decoration = [

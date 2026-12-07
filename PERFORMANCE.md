@@ -128,3 +128,34 @@ and edits made in a second tab, still show up live.
 - **`restoreVersion`.** Its time goes to deleting and re-adding every slide and
   box, which is what a restore is. It's rare and takes about 20 ms on this
   deck.
+
+## Later: real font widths
+
+Wrapping now adds up each character's real width instead of counting
+characters (see "Text measuring" in the README), so laying out a box costs
+more. Measured with `npm run bench`, alternating the code before
+(`c88b381`, results `bench/results/metrics-before-*.json`) and after
+(`metrics-after-*.json`), two runs each, the faster of the two. Other work
+was running on the machine at the time (2026-12-07), so every row is slower
+than in the table above; compare the two columns with each other.
+
+| Part                             | Before (ms) | After (ms) | Change |
+| -------------------------------- | ----------: | ---------: | -----: |
+| **Editor update** (every change) |    **22.6** |   **23.6** |    +4% |
+| `lintDeck`                       |        2.96 |       3.51 |   +18% |
+| Render every slide to SVG        |        4.00 |       4.58 |   +14% |
+| Export to .pptx                  |         361 |        350 |      – |
+
+What keeps it cheap:
+
+- The font, style and size are looked up once per box, not per word.
+- Widths are decoded from `src/shared/fontWidths.ts` into a typed array per
+  font and style the first time they're used.
+- With no kerning, a line's width is the sum of its words' widths, so each
+  line keeps a running width instead of being measured again as it grows,
+  and pieces are measured in place, without copying strings.
+- Break points are found with character codes, not one-letter strings.
+
+A first version, which measured every candidate line from the start, made
+lint and rendering about four times slower; profiling found the per-call
+font lookup and the repeated measuring.
