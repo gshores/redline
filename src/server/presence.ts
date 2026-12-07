@@ -6,6 +6,7 @@ import {
 import * as Y from "yjs";
 import {
   AGENT_IDLE_MS,
+  AGENT_LISTEN_MS,
   type AgentLook,
   type AgentPresence,
 } from "../shared/presence";
@@ -46,12 +47,14 @@ export function createAgentPresence() {
     };
     own.setLocalState(state);
     send(deck, own);
+    const fadeMs =
+      look.activity === "listening" ? AGENT_LISTEN_MS : AGENT_IDLE_MS;
     const timer = setTimeout(() => {
       own.setLocalState(null);
       send(deck, own);
       own.destroy();
       agents.delete(agent.name);
-    }, AGENT_IDLE_MS);
+    }, fadeMs);
     agents.set(agent.name, { own, timer });
   };
 }

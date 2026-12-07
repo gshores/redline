@@ -8,7 +8,7 @@ import { createImages } from "./images";
 import { mcpRouter } from "./mcp";
 import { oauthRouter, resourceMetadataUrl } from "./oauth";
 import { createSync, DECK_ID } from "./sync";
-import { readTokens, tokenRouter } from "./tokens";
+import { createLastUsed, readTokens, tokenRouter } from "./tokens";
 
 interface AppOptions {
   dataDir: string;
@@ -41,6 +41,7 @@ export function createApp({ dataDir, origin, passcode }: AppOptions) {
     ? passcodeGate(passcode, origin.startsWith("https:"))
     : null;
   const signIn = appsCanSignIn(origin);
+  const lastUsed = createLastUsed(tokensFile);
 
   // So no other site can frame the editor, the passcode page or the page
   // that allows an app, and trick someone into clicking.
@@ -58,6 +59,7 @@ export function createApp({ dataDir, origin, passcode }: AppOptions) {
       () => readTokens(tokensFile),
       sync.decks,
       signIn ? resourceMetadataUrl(origin) : undefined,
+      lastUsed.note,
     ),
   );
   // The address to give the Claude app or ChatGPT. They reach the server
@@ -68,7 +70,7 @@ export function createApp({ dataDir, origin, passcode }: AppOptions) {
     });
   });
   app.use(images.router);
-  app.use(tokenRouter(tokensFile, origin));
+  app.use(tokenRouter(tokensFile, origin, lastUsed));
 
   app.get("/api/decks/:deck/export.pptx", async (req, res) => {
     const deckId = req.params.deck;

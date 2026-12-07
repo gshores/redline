@@ -3,11 +3,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import {
   addToken,
+  createLastUsed,
   findAgent,
   hashToken,
+  LAST_USED_SAVE_MS,
   MAX_TOKENS,
   readTokens,
   removeToken,
@@ -45,7 +47,9 @@ describe("agent tokens", () => {
     const onDisk = readFileSync(file, "utf8");
     expect(onDisk).not.toContain(token);
     expect(saved.hash).toBe(hashToken(token));
-    expect(findAgent(readTokens(file), `Bearer ${token}`)?.name).toBe("Claude");
+    expect(findAgent(readTokens(file), `Bearer ${token}`)?.agent.name).toBe(
+      "Claude",
+    );
   });
 
   it("hashes the tokens in a file from before they were hashed", () => {
@@ -58,7 +62,7 @@ describe("agent tokens", () => {
     const tokens = readTokens(file);
     expect(readFileSync(file, "utf8")).not.toContain(CLAUDE.token);
     expect(tokens).toHaveLength(1);
-    expect(findAgent(tokens, `Bearer ${CLAUDE.token}`)).toEqual({
+    expect(findAgent(tokens, `Bearer ${CLAUDE.token}`)?.agent).toEqual({
       name: "Claude",
       color: "#000",
     });
@@ -83,14 +87,19 @@ describe("agent tokens", () => {
     expect(removeToken(file, a.saved.id)).toBe(true);
     expect(removeToken(file, a.saved.id)).toBe(false);
     expect(findAgent(readTokens(file), `Bearer ${a.token}`)).toBeNull();
-    expect(findAgent(readTokens(file), `Bearer ${b.token}`)?.name).toBe("B");
+    expect(findAgent(readTokens(file), `Bearer ${b.token}`)?.agent.name).toBe(
+      "B",
+    );
   });
 
   it("finds the agent only for its exact token", () => {
     const tokens = saved(CLAUDE, SAM);
-    const claude = { name: CLAUDE.name, color: CLAUDE.color };
+    const claude = {
+      tokenId: tokens[0].id,
+      agent: { name: CLAUDE.name, color: CLAUDE.color },
+    };
     expect(findAgent(tokens, `Bearer ${CLAUDE.token}`)).toEqual(claude);
-    expect(findAgent(tokens, `Bearer ${SAM.token}`)?.name).toBe(SAM.name);
+    expect(findAgent(tokens, `Bearer ${SAM.token}`)?.agent.name).toBe(SAM.name);
     // Header values can carry trailing whitespace; the token itself can't.
     expect(findAgent(tokens, `Bearer ${CLAUDE.token}  `)).toEqual(claude);
     // The scheme's case doesn't matter in HTTP; some apps send "bearer".
@@ -106,16 +115,111 @@ describe("agent tokens", () => {
   });
 });
 
-describe("the token API in the editor", () => {
-  async function start() {
+describe("when each token was last used", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("remembers every use, and saves the time at most once a minute", () => {
+    vi.useFakeTimers();
     const file = newFile();
+    const { saved } = addToken(file, "Claude")!;
+    const unused = addToken(file, "Unused")!.saved;
+    const lastUsed = createLastUsed(file);
+    const saves = () => readTokens(file).find((t) => t.id === saved.id);
+    expect(lastUsed.info(readTokens(file)[0])).toEqual({
+      id: saved.id,
+      name: "Claude",
+      color: saved.color,
+      createdAt: saved.createdAt,
+      lastUsedAt: null,
+      deckId: null,
+      look: null,
+    });
+
+    const first = Date.now();
+    lastUsed.note(saved.id);
+    expect(saves()?.lastUsedAt).toBe(first);
+
+    vi.advanceTimersByTime(LAST_USED_SAVE_MS - 1);
+    lastUsed.note(saved.id, "trip", { activity: "reading", slideId: "s2" });
+    // Known at once, but not written yet.
+    expect(saves()?.lastUsedAt).toBe(first);
+    expect(lastUsed.info(saves()!)).toMatchObject({
+      lastUsedAt: Date.now(),
+      deckId: "trip",
+      look: { activity: "reading", slideId: "s2" },
+    });
+
+    // A use outside a deck keeps where it last looked.
+    vi.advanceTimersByTime(1);
+    lastUsed.note(saved.id);
+    expect(saves()?.lastUsedAt).toBe(Date.now());
+    expect(lastUsed.info(saves()!)).toMatchObject({
+      lastUsedAt: Date.now(),
+      deckId: "trip",
+    });
+
+    // Others are untouched, and a restart still knows the saved time.
+    expect(readTokens(file).find((t) => t.id === unused.id)).toEqual(unused);
+    expect(createLastUsed(file).info(saves()!)).toMatchObject({
+      lastUsedAt: Date.now(),
+      deckId: null,
+      look: null,
+    });
+  });
+
+  it("doesn't bring back a token revoked while it was in use", () => {
+    const file = newFile();
+    const { saved } = addToken(file, "Claude")!;
+    const lastUsed = createLastUsed(file);
+    removeToken(file, saved.id);
+    lastUsed.note(saved.id);
+    expect(readTokens(file)).toEqual([]);
+  });
+});
+
+describe("the token API in the editor", () => {
+  async function start(file = newFile(), lastUsed = createLastUsed(file)) {
     const app = express();
-    app.use(tokenRouter(file, "https://redline.example.com"));
+    app.use(tokenRouter(file, "https://redline.example.com", lastUsed));
     const server = app.listen(0);
     await new Promise((resolve) => server.once("listening", resolve));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     return { file, base, close: () => server.close() };
   }
+
+  it("lists when each agent was last used and what it was doing", async () => {
+    const file = newFile();
+    const used = addToken(file, "Used")!.saved;
+    const never = addToken(file, "Never")!.saved;
+    const lastUsed = createLastUsed(file);
+    lastUsed.note(used.id, "trip", { activity: "listening" });
+    const { base, close } = await start(file, lastUsed);
+    try {
+      const listed = await (await fetch(`${base}/api/tokens`)).json();
+      expect(listed).toEqual([
+        {
+          id: used.id,
+          name: "Used",
+          color: used.color,
+          createdAt: used.createdAt,
+          lastUsedAt: expect.any(Number),
+          deckId: "trip",
+          look: { activity: "listening" },
+        },
+        {
+          id: never.id,
+          name: "Never",
+          color: never.color,
+          createdAt: never.createdAt,
+          lastUsedAt: null,
+          deckId: null,
+          look: null,
+        },
+      ]);
+    } finally {
+      close();
+    }
+  });
 
   it("makes, lists and revokes tokens without ever listing a secret", async () => {
     const { file, base, close } = await start();

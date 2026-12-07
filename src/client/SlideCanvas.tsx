@@ -18,6 +18,7 @@ import {
   renderSlideSvg,
   TEXT_PADDING,
 } from "../shared/render";
+import { peerKey } from "./LiveActivity";
 import { type Presence, presenceLabel } from "./useDeck";
 
 interface Drag {
@@ -204,6 +205,14 @@ export function SlideCanvas(props: Props) {
   const selected = slide.elements.find((el) => el.id === selectedId);
   const isEmpty = (el: SlideElement) =>
     el.type === "text" && !el.text && !preview;
+  // Tags on the same box, or across the whole slide, stack instead of
+  // covering each other, so several agents on one slide stay readable.
+  const tagsAt = new Map<string, number>();
+  const nextTag = (at: string) => {
+    const n = tagsAt.get(at) ?? 0;
+    tagsAt.set(at, n + 1);
+    return n;
+  };
 
   return (
     <div className="stage" ref={wrapRef}>
@@ -251,11 +260,13 @@ export function SlideCanvas(props: Props) {
               const boxes = slide.elements.filter((x) => ids.includes(x.id));
               const color = p.user?.color;
               const label = presenceLabel(p);
-              // A new key each time an agent acts restarts its fade.
+              const whole = p.agent && boxes.length === 0 ? nextTag("") : -1;
+              // A new key each time an agent acts restarts its fade and
+              // plays its pulse.
               return (
                 <div
-                  key={p.agent ? `${p.clientId}-${p.at}` : p.clientId}
-                  className={p.agent ? "agent-look" : undefined}
+                  key={peerKey(p)}
+                  className={p.agent ? `agent-look ${p.activity}` : undefined}
                   style={
                     p.agent
                       ? { animationDuration: `${AGENT_IDLE_MS}ms` }
@@ -266,17 +277,26 @@ export function SlideCanvas(props: Props) {
                     <div
                       key={el.id}
                       className="peer-selection"
-                      style={{ ...placed(el), borderColor: color }}
+                      style={{ ...placed(el), borderColor: color, color }}
                     >
-                      <span style={{ background: color }}>{label}</span>
+                      <span
+                        style={{
+                          background: color,
+                          top: -20 - 20 * nextTag(el.id),
+                        }}
+                      >
+                        {label}
+                      </span>
                     </div>
                   ))}
-                  {p.agent && boxes.length === 0 && (
+                  {whole >= 0 && (
                     <div
                       className="peer-selection whole-slide"
-                      style={{ borderColor: color }}
+                      style={{ borderColor: color, color, inset: whole * 5 }}
                     >
-                      <span style={{ background: color }}>{label}</span>
+                      <span style={{ background: color, top: 6 + 24 * whole }}>
+                        {label}
+                      </span>
                     </div>
                   )}
                   {p.pointer && (

@@ -1,0 +1,229 @@
+import { useEffect, useState } from "react";
+import {
+  AGENT_IDLE_MS,
+  AGENT_LISTEN_MS,
+  type AgentInfo,
+  type AgentLook,
+  agentDoing,
+} from "../shared/presence";
+import type { Proposal } from "../shared/proposals";
+import type { Presence } from "./useDeck";
+
+// Often enough that "last active" stays about right.
+const REFRESH_MS = 15_000;
+const PANEL_ID = "agents-panel";
+
+export interface AgentRow {
+  name: string;
+  color: string;
+  state: "working" | "listening" | "idle" | "never";
+  // What it's doing, or when it was last active.
+  text: string;
+  // The request it's on, as the person asked it.
+  ask?: string;
+  // The slide it's on, in this deck.
+  slideId?: string;
+  // The deck it's working in, when that's another one.
+  deckId?: string;
+  lastUsedAt: number | null;
+  // Its suggestions waiting on this deck.
+  waiting: number;
+}
+
+export function lastActive(lastUsedAt: number | null, now: number): string {
+  if (lastUsedAt === null) return "never used";
+  const minutes = Math.floor((now - lastUsedAt) / 60_000);
+  if (minutes < 1) return "active just now";
+  if (minutes < 60) return `last active ${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `last active ${hours} h ago`;
+  return `last active ${Math.floor(hours / 24)} days ago`;
+}
+
+// "3 agents working", or how many are working and how many listening.
+export function agentsSummary(agents: Presence[]): string {
+  const listening = agents.filter((p) => p.activity === "listening").length;
+  const working = agents.length - listening;
+  const count = (n: number, doing: string) =>
+    `${n} agent${n === 1 ? "" : "s"} ${doing}`;
+  if (!listening) return count(working, "working");
+  if (!working) return count(listening, "listening");
+  return `${working} working, ${listening} listening`;
+}
+
+function lookState(look: AgentLook) {
+  return look.activity === "listening" ? "listening" : "working";
+}
+
+// One row per agent: from its live presence on this deck when it has one,
+// else from what the server last saw it do, which may be on another deck.
+export function agentRows(
+  agents: AgentInfo[],
+  peers: Presence[],
+  deckId: string,
+  slideIds: string[],
+  proposals: Proposal[],
+  now: number,
+): AgentRow[] {
+  const live = peers.filter((p) => p.agent && p.user && p.activity);
+  const named = new Set(agents.map((a) => a.name));
+  const all = [
+    ...agents,
+    // Agents shown here before the list of tokens has caught up.
+    ...live
+      .filter((p) => !named.has(p.user!.name))
+      .map((p) => ({ ...p.user!, lastUsedAt: now, deckId, look: null })),
+  ];
+  const rows = all.map((agent): AgentRow => {
+    const base = {
+      name: agent.name,
+      color: agent.color,
+      lastUsedAt: agent.lastUsedAt,
+      waiting: proposals.filter(
+        (p) => p.status === "pending" && p.agent.name === agent.name,
+      ).length,
+    };
+    const here = live.find((p) => p.user!.name === agent.name);
+    if (here) {
+      const look = here as AgentLook;
+      const number = look.slideId ? slideIds.indexOf(look.slideId) + 1 : 0;
+      return {
+        ...base,
+        state: lookState(look),
+        text: agentDoing(look, number),
+        ask: look.request?.text,
+        slideId: number ? look.slideId : undefined,
+      };
+    }
+    const { look, lastUsedAt } = agent;
+    const fadeMs =
+      look?.activity === "listening" ? AGENT_LISTEN_MS : AGENT_IDLE_MS;
+    if (
+      look &&
+      agent.deckId &&
+      agent.deckId !== deckId &&
+      lastUsedAt !== null &&
+      now - lastUsedAt < fadeMs
+    )
+      return {
+        ...base,
+        state: lookState(look),
+        text: `${agentDoing(look)} · in ${agent.deckId}`,
+        ask: look.request?.text,
+        deckId: agent.deckId,
+      };
+    return {
+      ...base,
+      state: lastUsedAt === null ? "never" : "idle",
+      text: lastActive(lastUsedAt, now),
+    };
+  });
+  // Working and listening agents keep their places among themselves, so a
+  // row doesn't move from under the pointer each time an agent picks up an
+  // ask. Idle ones follow, most recent first.
+  const rank = (row: AgentRow) =>
+    row.state === "never" ? 2 : row.state === "idle" ? 1 : 0;
+  return rows.sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      (rank(a) === 0 ? 0 : (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0)),
+  );
+}
+
+// For the header's agent chip, wherever the panel is placed.
+export function showAgentsPanel() {
+  const panel = document.getElementById(PANEL_ID);
+  panel?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  panel?.focus({ preventScroll: true });
+}
+
+// Every agent with a token: what it's doing now, or when it was last active,
+// and how many of its suggestions wait on this deck. Clicking one that's on
+// this deck goes to its slide.
+export function AgentsPanel({
+  deckId,
+  peers,
+  slideIds,
+  proposals,
+  onShow,
+}: {
+  deckId: string;
+  peers: Presence[];
+  slideIds: string[];
+  proposals: Proposal[];
+  onShow: (slideId: string) => void;
+}) {
+  const [agents, setAgents] = useState<AgentInfo[]>([]);
+  const [now, setNow] = useState(() => Date.now());
+  // Looked up again whenever an agent comes or goes here, too.
+  const liveNames = peers
+    .filter((p) => p.agent)
+    .map((p) => p.user?.name)
+    .sort()
+    .join("\n");
+
+  useEffect(() => {
+    const load = async () => {
+      const res = await fetch("/api/tokens");
+      if (res.ok) setAgents((await res.json()) as AgentInfo[]);
+      setNow(Date.now());
+    };
+    void load();
+    const timer = setInterval(load, REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [liveNames]);
+
+  const rows = agentRows(agents, peers, deckId, slideIds, proposals, now);
+  const active = rows.filter((r) => r.state === "working").length;
+
+  return (
+    <section className="panel agents-panel" id={PANEL_ID} tabIndex={-1}>
+      <h3>
+        Agents
+        {active > 0 && (
+          <span className="count" title="Working now">
+            {active}
+          </span>
+        )}
+      </h3>
+      {rows.length === 0 && (
+        <p className="hint">No agents yet. Connect Claude to add one.</p>
+      )}
+      <ul>
+        {rows.map((row, i) => {
+          const slideId = row.slideId;
+          return (
+            <li
+              // Two tokens can share a name.
+              key={`${i}-${row.name}`}
+              className={`agent-row ${row.state}${slideId ? " jump" : ""}`}
+              title={slideId ? "Go to the slide it's on" : undefined}
+              onClick={() => slideId && onShow(slideId)}
+            >
+              <span className="agent-dot" style={{ background: row.color }} />
+              <span className="agent-name">{row.name}</span>
+              {row.waiting > 0 && (
+                <span
+                  className="agent-waiting"
+                  title="Its suggestions waiting on this deck"
+                >
+                  {row.waiting}
+                </span>
+              )}
+              <span className="agent-doing">
+                {row.text}
+                {row.deckId && (
+                  <>
+                    {" "}
+                    <a href={`?deck=${encodeURIComponent(row.deckId)}`}>open</a>
+                  </>
+                )}
+              </span>
+              {row.ask && <span className="agent-ask">“{row.ask}”</span>}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}

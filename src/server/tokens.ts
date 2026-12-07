@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import express from "express";
+import type { AgentInfo, AgentLook } from "../shared/presence";
 import type { Agent } from "../shared/proposals";
 import { mcpAddCommand } from "./hosting";
 
@@ -11,7 +12,13 @@ export interface AgentToken extends Agent {
   id: string;
   hash: string;
   createdAt: number;
+  // Saved at most once every LAST_USED_SAVE_MS, so it can be that much behind.
+  lastUsedAt?: number;
 }
+
+// Often enough to tell a token in use from one nobody uses, without writing
+// the file on every tool call.
+export const LAST_USED_SAVE_MS = 60_000;
 
 // Enough for a class or a team, and a stop to anyone making them by the
 // thousand.
@@ -85,34 +92,86 @@ export function removeToken(file: string, id: string): boolean {
   return true;
 }
 
+// The agent alone is what goes into the deck with its proposals; the token's
+// id stays on the server.
 export function findAgent(
   tokens: AgentToken[],
   authorization: string | undefined,
-): Agent | null {
+): { tokenId: string; agent: Agent } | null {
   const given = authorization?.match(/^Bearer (.+)$/i)?.[1]?.trim();
   if (!given) return null;
   const hash = Buffer.from(hashToken(given));
-  for (const { hash: expected, name, color } of tokens) {
+  for (const { hash: expected, id, name, color } of tokens) {
     const saved = Buffer.from(expected);
     if (saved.length === hash.length && timingSafeEqual(saved, hash))
-      return { name, color };
+      return { tokenId: id, agent: { name, color } };
   }
   return null;
 }
 
+// Called on every request an agent makes, and with the deck and what it is
+// doing when it looks at one.
+export type NoteUse = (
+  tokenId: string,
+  deckId?: string,
+  look?: AgentLook,
+) => void;
+
+interface LastSeen {
+  at: number;
+  deckId?: string;
+  look?: AgentLook;
+}
+
+// Remembers when each token was last used, and where. Only the time is saved,
+// to the tokens file, so a restart still knows which tokens nobody uses.
+export function createLastUsed(file: string) {
+  const seen = new Map<string, LastSeen>();
+  const savedAt = new Map<string, number>();
+
+  const note: NoteUse = (tokenId, deckId, look) => {
+    const at = Date.now();
+    seen.set(
+      tokenId,
+      deckId ? { at, deckId, look } : { ...seen.get(tokenId), at },
+    );
+    if (at - (savedAt.get(tokenId) ?? -Infinity) < LAST_USED_SAVE_MS) return;
+    savedAt.set(tokenId, at);
+    const tokens = readTokens(file);
+    if (tokens.some((t) => t.id === tokenId))
+      writeTokens(
+        file,
+        tokens.map((t) => (t.id === tokenId ? { ...t, lastUsedAt: at } : t)),
+      );
+  };
+
+  const info = (token: AgentToken): AgentInfo => {
+    const last = seen.get(token.id);
+    return {
+      id: token.id,
+      name: token.name,
+      color: token.color,
+      createdAt: token.createdAt,
+      lastUsedAt: last?.at ?? token.lastUsedAt ?? null,
+      deckId: last?.deckId ?? null,
+      look: last?.look ?? null,
+    };
+  };
+
+  return { note, info };
+}
+
 // For people in the editor: make a token for their own Claude, see who has
-// one, and revoke one. Revoking takes effect on the agent's next request.
-export function tokenRouter(file: string, origin: string): express.Router {
+// one and when it was last used, and revoke one. Revoking takes effect on the
+// agent's next request.
+export function tokenRouter(
+  file: string,
+  origin: string,
+  lastUsed = createLastUsed(file),
+): express.Router {
   const router = express.Router();
   router.get("/api/tokens", (_req, res) => {
-    res.json(
-      readTokens(file).map(({ id, name, color, createdAt }) => ({
-        id,
-        name,
-        color,
-        createdAt,
-      })),
-    );
+    res.json(readTokens(file).map(lastUsed.info));
   });
   router.post("/api/tokens", express.json(), (req, res) => {
     const name = agentName(req.body?.name, "Claude");

@@ -1,10 +1,6 @@
 import { useEffect, useState } from "react";
-
-interface Connected {
-  id: string;
-  name: string;
-  color: string;
-}
+import type { AgentInfo } from "../shared/presence";
+import { lastActive } from "./AgentsPanel";
 
 // What to tell Claude so it keeps answering requests from the Ask Claude panel.
 function askLoopPrompt(deckId: string) {
@@ -34,12 +30,14 @@ export function ConnectClaude(props: {
   const [command, setCommand] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const [connected, setConnected] = useState<Connected[]>([]);
+  const [connected, setConnected] = useState<AgentInfo[]>([]);
+  const [now, setNow] = useState(() => Date.now());
   const [appAddress, setAppAddress] = useState<string | null>(null);
 
   const load = async () => {
     const res = await fetch("/api/tokens");
-    if (res.ok) setConnected((await res.json()) as Connected[]);
+    if (res.ok) setConnected((await res.json()) as AgentInfo[]);
+    setNow(Date.now());
   };
 
   useEffect(() => {
@@ -67,7 +65,7 @@ export function ConnectClaude(props: {
     void load();
   };
 
-  const revoke = async (agent: Connected) => {
+  const revoke = async (agent: AgentInfo) => {
     if (!confirm(`Revoke ${agent.name}'s token? It stops working right away.`))
       return;
     await fetch(`/api/tokens/${agent.id}`, { method: "DELETE" });
@@ -123,6 +121,9 @@ export function ConnectClaude(props: {
                       style={{ background: agent.color }}
                     />
                     <span className="agent-name">{agent.name}</span>
+                    <span className="agent-seen">
+                      {lastActive(agent.lastUsedAt, now)}
+                    </span>
                     <button
                       className={
                         mine.includes(agent.name) ? "star mine" : "star"

@@ -205,6 +205,35 @@ it reads one). It fades and goes away 20 seconds after Claude's last tool
 call. This uses Yjs awareness, so it is never a deck change and never shows
 up in versions.
 
+Several people and agents working at once stay in view outside the side
+panel:
+
+- The header shows everyone in the deck: people by name, and each agent with
+  what it's doing and where ("Sam's Claude · proposing on slide 5 · on Gabe's
+  ask"). An agent in `wait_for_request` shows as "listening for asks", with a
+  breathing dot, and goes away about 10 seconds after its wait ends. Only when
+  the strip doesn't fit do people shrink to initials and agents to one chip
+  ("2 working, 1 listening"), which still shows each agent's color.
+- Each slide thumbnail shows who is on it, people as round initials and
+  agents as square ones, and is ringed in the color of an agent working there.
+- On the canvas, each agent's outline and name tag sit on the box or slide it
+  works on: dashed while it reads or checks, solid while it proposes, with a
+  pulse each time it acts. Tags on the same box or slide stack, so several
+  agents on one slide stay readable.
+- A suggestion that comes in shows a note over the canvas ("Sam's Claude
+  suggested on slide 2: …") and flashes the slides it landed on. Click the
+  note to go there.
+
+That chip, or the **Agents** panel on the right, shows every agent with a
+token: working now (its slide, what it's doing and the ask it's on, or the
+deck it's working in), listening for asks, when it was last active, or never
+used, and how many of its suggestions wait on this deck. Click one to go to
+the slide it's on. The server remembers each token's last tool call and saves
+`lastUsedAt` to `data/tokens.json` at most once a minute per token, so
+**Connect Claude** can show how long ago each agent was used and tokens
+nobody uses stand out. Tokens from before this was added show as never used
+until their next call.
+
 ## Connect the Claude app or ChatGPT
 
 When Redline runs at an https address (see Host it for a group), apps that
