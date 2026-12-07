@@ -38,6 +38,10 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
   };
   const reachable = (name: string) =>
     existsSync(fileFor(name)) || hocuspocus.documents.has(name);
+  // Hocuspocus stores a deck every time an agent's call lets go of it, even
+  // when the call only read it, so without this list_decks would rewrite
+  // every deck file and each wait would rewrite one twice a second.
+  const changed = new WeakSet<Y.Doc>();
 
   const hocuspocus = new Hocuspocus({
     quiet: true,
@@ -48,11 +52,17 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
       if (existsSync(file)) Y.applyUpdate(document, readFileSync(file));
       else if (known.size >= maxDecks)
         throw new Error(`There are already ${maxDecks} decks.`);
-      else seedDemoDeck(document);
+      else {
+        seedDemoDeck(document);
+        changed.add(document);
+      }
       known.add(documentName);
+      document.on("update", () => changed.add(document));
       return document;
     },
     async onStoreDocument({ document, documentName }) {
+      if (!changed.has(document)) return;
+      changed.delete(document);
       writeFileSync(fileFor(documentName), Y.encodeStateAsUpdate(document));
     },
   });
@@ -79,11 +89,11 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
     deckIds() {
       return [...known].filter(reachable).sort();
     },
-    showAgent(deckId, agent, look) {
+    showAgent(deckId, tokenId, agent, look) {
       const document = hocuspocus.documents.get(deckId);
       // With no editor open there is nobody to show it to.
       if (document && document.getConnections().length > 0)
-        showAgent(document.awareness, agent, look);
+        showAgent(document.awareness, tokenId, agent, look);
     },
   };
 

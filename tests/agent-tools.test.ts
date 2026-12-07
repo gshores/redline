@@ -20,7 +20,7 @@ import {
   staleReason,
 } from "../src/shared/proposals";
 import { previewSlide, proposedDeck } from "../src/shared/preview";
-import { askAgent } from "../src/shared/requests";
+import { askAgent, claimRequest } from "../src/shared/requests";
 import { seedDemoDeck } from "../src/shared/seed";
 import { createUndoManager } from "../src/shared/undo";
 import {
@@ -293,6 +293,13 @@ describe("agent tools", () => {
         edits: [{ kind: "add_box", slideId: "gone", box: { type: "text" } }],
       }),
     ).rejects.toThrow(/slide was deleted/);
+    // One edit is checked like a set of one, as propose_change_set would.
+    await expect(
+      preview(client, {
+        deck,
+        edits: [{ kind: "add_slide", ref: slide.id }],
+      }),
+    ).rejects.toThrow(/taken/);
     await expect(preview(client, { deck })).rejects.toThrow(/either/);
 
     expect(changes).toBe(0);
@@ -370,6 +377,9 @@ describe("agent tools", () => {
     const doc = await openDeck("busy");
     await openDeck("quiet");
     askAgent(doc, "Tighten slide 2", {}, "Riley");
+    // Not for this agent, and already taken: list_requests shows neither.
+    askAgent(doc, "Only for Sam", {}, "Riley", SAM.name);
+    claimRequest(doc, askAgent(doc, "Taken", {}, "Riley").id, SAM);
     const sam = await connectAgent(mcp.url, SAM.token);
     for (const agent of [client, sam])
       await callJson(agent, "propose_add_slide", {

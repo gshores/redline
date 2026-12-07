@@ -35,6 +35,8 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
+const CLAUDE_USER = { name: CLAUDE.name, color: CLAUDE.color };
+
 function othersIn(awareness: Awareness) {
   return [...awareness.getStates()]
     .filter(([id]) => id !== awareness.clientID)
@@ -207,8 +209,8 @@ describe("agent presence in a deck's awareness", () => {
     cleanups.push(() => deck.destroy());
     const showAgent = createAgentPresence();
 
-    showAgent(deck, CLAUDE, { activity: "reading", slideId: "s1" });
-    showAgent(deck, SAM, { activity: "checking" });
+    showAgent(deck, "t-claude", CLAUDE, { activity: "reading", slideId: "s1" });
+    showAgent(deck, "t-sam", SAM, { activity: "checking" });
     expect(othersIn(deck)).toEqual([
       {
         user: { name: "Claude", color: CLAUDE.color },
@@ -227,7 +229,7 @@ describe("agent presence in a deck's awareness", () => {
 
     // Claude moves on, keeping its place in the awareness and its clock.
     vi.advanceTimersByTime(AGENT_IDLE_MS - 1000);
-    showAgent(deck, CLAUDE, {
+    showAgent(deck, "t-claude", CLAUDE, {
       activity: "proposing",
       slideId: "s2",
       elementIds: ["b1"],
@@ -248,8 +250,23 @@ describe("agent presence in a deck's awareness", () => {
     expect(othersIn(deck)).toEqual([]);
 
     // And comes back when it does something again.
-    showAgent(deck, CLAUDE, { activity: "reading" });
+    showAgent(deck, "t-claude", CLAUDE, { activity: "reading" });
     expect(othersIn(deck)).toHaveLength(1);
+  });
+
+  it("shows two agents with the same name apart", () => {
+    vi.useFakeTimers();
+    const deck = new Awareness(new Y.Doc());
+    cleanups.push(() => deck.destroy());
+    const showAgent = createAgentPresence();
+    const other = { name: CLAUDE.name, color: SAM.color };
+
+    showAgent(deck, "t-claude", CLAUDE, { activity: "reading" });
+    showAgent(deck, "t-other", other, { activity: "listening" });
+    expect(othersIn(deck)).toEqual([
+      expect.objectContaining({ user: CLAUDE_USER, activity: "reading" }),
+      expect.objectContaining({ user: other, activity: "listening" }),
+    ]);
   });
 
   it("lets a listening agent go soon after its wait ends", () => {
@@ -258,11 +275,11 @@ describe("agent presence in a deck's awareness", () => {
     cleanups.push(() => deck.destroy());
     const showAgent = createAgentPresence();
 
-    showAgent(deck, CLAUDE, { activity: "listening" });
-    showAgent(deck, SAM, { activity: "reading" });
+    showAgent(deck, "t-claude", CLAUDE, { activity: "listening" });
+    showAgent(deck, "t-sam", SAM, { activity: "reading" });
     // Refreshed while it waits, it stays.
     vi.advanceTimersByTime(AGENT_LISTEN_MS - 1000);
-    showAgent(deck, CLAUDE, { activity: "listening" });
+    showAgent(deck, "t-claude", CLAUDE, { activity: "listening" });
     vi.advanceTimersByTime(AGENT_LISTEN_MS - 1000);
     expect(othersIn(deck)).toHaveLength(2);
     // Its wait ended, and it goes well before an agent that was working.

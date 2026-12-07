@@ -2,6 +2,7 @@ import JSZip from "jszip";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { exportPptx } from "../src/server/export";
+import { MAX_MEASURE_TEXT } from "../src/server/mcp";
 import {
   addElement,
   addSlide,
@@ -177,6 +178,16 @@ describe("measure_text", () => {
     lineHeight: number;
     boxHeight: number;
   }
+
+  it("refuses more text than a slide could hold", async () => {
+    const client = await connectAgent(mcp.url);
+    const result = await client.callTool({
+      name: "measure_text",
+      arguments: { text: "a-".repeat(MAX_MEASURE_TEXT), w: 1 },
+    });
+    expect(result.isError).toBe(true);
+    await client.close();
+  });
 
   it("breaks lines where the renderer, the editor and lint do", async () => {
     const client = await connectAgent(mcp.url);
