@@ -26,6 +26,7 @@ import {
   type ProposedChange,
   changeSetProblem,
   listProposals,
+  partialResult,
   opsOf,
   proposalChain,
   type ProposalOp,
@@ -370,6 +371,9 @@ function lintChange(deck: Deck, change: ProposedChange) {
 // How often wait_for_request looks for a new request.
 const WAIT_POLL_MS = 500;
 
+const PARTIAL =
+  "A person can accept only part of a proposal: some of an update's changes (x/y, w/h and flips go together), or some edits of a change set. Then `taken` and `left` list the edits applied and the ones dropped, each with `edit`, its number in your proposal, and an update with only the changes concerned. What was left is dropped, not pending: if it still matters, read the deck again and propose it anew.";
+
 // A request as an agent needs it: what was asked, where, and what has been
 // proposed for it so far.
 function describeRequest(doc: Y.Doc, request: AgentRequest) {
@@ -687,7 +691,8 @@ function createMcpServer(
     "list_proposals",
     {
       description:
-        'List proposals on a deck and whether people accepted or rejected them. A rejection can carry a `note` saying why ("too wordy", "keep the brand blue"). Check for those with needsRevision, then read the deck again and send a revised proposal with `revises` set to the rejected one\'s id. `version` counts from 1 along each chain of revisions; `revisedBy` is the next version. A change set shows how many edits it holds.',
+        'List proposals on a deck and whether people accepted or rejected them. A rejection can carry a `note` saying why ("too wordy", "keep the brand blue"). Check for those with needsRevision, then read the deck again and send a revised proposal with `revises` set to the rejected one\'s id. `version` counts from 1 along each chain of revisions; `revisedBy` is the next version. A change set shows how many edits it holds. ' +
+        PARTIAL,
       inputSchema: {
         deck: deckId,
         needsRevision: z
@@ -724,6 +729,7 @@ function createMcpServer(
             revises: p.revises ?? null,
             revisedBy: revisedBy.get(p.id) ?? null,
             ...(p.op.kind === "changeSet" ? { edits: p.op.ops.length } : {}),
+            ...partialResult(p),
             stale: p.status === "pending" ? staleReason(doc, p.op) : null,
             // So an agent can see exactly what it proposed before revising.
             ...(needsRevision ? { op: p.op } : {}),
@@ -943,7 +949,7 @@ function createMcpServer(
     "propose_change_set",
     {
       description:
-        "Propose several related edits as one change set, like restructuring a section across slides. The person previews every edit together and accepts or rejects them all at once; nothing is applied until they accept, and then all of it is applied in order as one edit. If any box changed since you read it, the whole set is held. To put boxes on a slide the set adds, give that add_slide a `ref` and use the ref as `slideId` in later add_box edits. " +
+        "Propose several related edits as one change set, like restructuring a section across slides. The person previews every edit together and accepts or rejects the set, or takes only some of its edits; nothing is applied until they accept, and then what they took is applied in order as one edit. If any box changed since you read it, the set is held unless they leave that edit out. To put boxes on a slide the set adds, give that add_slide a `ref` and use the ref as `slideId` in later add_box edits. " +
         MEASURE_FIRST,
       inputSchema: {
         deck: deckId,
@@ -1091,7 +1097,8 @@ function createMcpServer(
     "wait_for_decision",
     {
       description:
-        "Wait until a person accepts or rejects one of your proposals, instead of calling list_proposals again and again. Returns the ones decided (with any note a rejection carries) and the ones still waiting; `decided` is empty if none was decided in time. Proposals already decided count, so nothing decided between your calls is missed when you name them.",
+        "Wait until a person accepts or rejects one of your proposals, instead of calling list_proposals again and again. Returns the ones decided (with any note a rejection carries) and the ones still waiting; `decided` is empty if none was decided in time. Proposals already decided count, so nothing decided between your calls is missed when you name them. " +
+        PARTIAL,
       inputSchema: {
         deck: deckId,
         proposalIds: z
@@ -1146,6 +1153,7 @@ function createMcpServer(
               status: p?.status ?? "gone",
               decidedBy: p?.decidedBy ?? null,
               note: p?.note ?? null,
+              ...(p ? partialResult(p) : {}),
               revisedBy: all.find((q) => q.revises === id)?.id ?? null,
             });
           }
