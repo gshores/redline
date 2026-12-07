@@ -156,12 +156,16 @@ describe("when steps play", () => {
   });
 
   it("brings text in a paragraph at a time, each on its own click", () => {
-    const { slide } = slideWith(([, text]) => [
+    const { slide } = slideWith(([box, text]) => [
       step(text, "appear", { byParagraph: true }),
+      step(box, "pulse"),
     ]);
     const clicks = timeline(slide);
-    expect(clicks).toHaveLength(3);
-    expect(clicks.map((c) => c.parts[0].paragraph)).toEqual([0, 1, 2]);
+    expect(clicks).toHaveLength(4);
+    expect(clicks.slice(0, 3).map((c) => c.parts[0].paragraph)).toEqual([
+      0, 1, 2,
+    ]);
+    expect(clickNumbers(slide)).toEqual([1, 4]);
   });
 });
 

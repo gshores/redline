@@ -408,11 +408,15 @@ export function timeline(slide: Slide): Click[] {
   return clicks;
 }
 
-// The number PowerPoint badges a step with: its click, counting from 1, or
-// 0 for steps before the first click.
+// The number PowerPoint badges a step with: the click it starts on,
+// counting from 1, or 0 for steps before the first click. A step that goes
+// a paragraph at a time on click takes a click per paragraph.
 export function clickNumbers(slide: Slide): number[] {
-  let click = 0;
-  return slide.animations.map((step) =>
-    step.trigger === "onClick" ? ++click : click,
-  );
+  const clicks = timeline(slide);
+  const first = clicks[0]?.onClick ? 1 : 0;
+  const numbers: number[] = [];
+  clicks.forEach((click, i) => {
+    for (const part of click.parts) numbers[part.step] ??= i + first;
+  });
+  return numbers;
 }

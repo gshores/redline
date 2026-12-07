@@ -58,25 +58,28 @@ describe("slide show clicks", () => {
   });
 
   it("plays each click before moving on, and finishes what's playing first", () => {
-    expect(showStep(2, at({ transitioning: true }))).toBe("arrive");
-    expect(showStep(2, at({}))).toBe("play");
-    expect(showStep(2, at({ playing: true, done: 1 }))).toBe("finish");
-    expect(showStep(2, at({ done: 3 }))).toBe("go");
-    expect(showStep(2, at({ clicks: 0 }))).toBe("go");
+    const on = (fields: Partial<OnSlide>) => showStep(2, false, at(fields));
+    expect(on({ transitioning: true })).toBe("arrive");
+    expect(on({})).toBe("play");
+    expect(on({ playing: true, done: 1 })).toBe("finish");
+    expect(on({ done: 3 })).toBe("go");
+    expect(on({ clicks: 0 })).toBe("go");
   });
 
   it("goes back a click at a time, but not past one that played by itself", () => {
-    expect(showStep(0, at({ done: 2 }))).toBe("undo");
-    expect(showStep(0, at({ done: 2, playing: true }))).toBe("unplay");
-    expect(showStep(0, at({ done: 0 }))).toBe("go");
-    expect(showStep(0, at({ done: 1, startsItself: true }))).toBe("go");
-    expect(
-      showStep(0, at({ done: 0, playing: true, startsItself: true })),
-    ).toBe("go");
-    expect(showStep(0, at({ done: 2, transitioning: true }))).toBe("go");
+    const back = (fields: Partial<OnSlide>) => showStep(0, true, at(fields));
+    expect(back({ done: 2 })).toBe("undo");
+    expect(back({ done: 2, playing: true })).toBe("unplay");
+    expect(back({ done: 0 })).toBe("go");
+    expect(back({ done: 1, startsItself: true })).toBe("go");
+    expect(back({ done: 0, playing: true, startsItself: true })).toBe("go");
+    expect(back({ done: 2, transitioning: true })).toBe("go");
+    // On the first slide, back undoes clicks, then has nowhere to go.
+    expect(showStep(0, true, at({ index: 0, done: 2 }))).toBe("undo");
+    expect(showStep(0, true, at({ index: 0, done: 0 }))).toBe("stay");
   });
 
   it("jumps to another slide whatever is playing", () => {
-    expect(showStep(3, at({ playing: true }))).toBe("go");
+    expect(showStep(3, false, at({ playing: true }))).toBe("go");
   });
 });

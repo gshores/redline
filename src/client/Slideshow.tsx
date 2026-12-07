@@ -4,7 +4,7 @@ import type { Slide } from "../shared/deck";
 import { slideAtStart, slideMotion } from "../shared/motion";
 import { renderSlideSvg } from "../shared/render";
 import { AnimationPlayer } from "./AnimationPlayer";
-import { nextIndex, showStep } from "./slideshowKeys";
+import { isBack, nextIndex, showStep } from "./slideshowKeys";
 import { TransitionPlayer } from "./TransitionPlayer";
 
 // The deck full screen, one slide at a time, as PowerPoint presents it.
@@ -60,10 +60,10 @@ export function Slideshow({
     if (done === 0 && startsItself(slide)) setPlaying(true);
   };
 
-  const go = (to: ReturnType<typeof nextIndex>) => {
+  const go = (to: ReturnType<typeof nextIndex>, back = false) => {
     if (to === "close") return onClose();
     if (to === null) return;
-    const step = showStep(to, {
+    const step = showStep(to, back, {
       index,
       transitioning: from !== undefined,
       playing,
@@ -71,6 +71,7 @@ export function Slideshow({
       clicks: clicks.length,
       startsItself: startsItself(slide),
     });
+    if (step === "stay") return;
     if (step === "arrive") return arrived();
     if (step === "play") return setPlaying(true);
     if (step === "unplay") return setPlaying(false);
@@ -80,7 +81,6 @@ export function Slideshow({
       setDone(done + 1);
       return;
     }
-    const back = to === index - 1;
     setFrom(to === index + 1 ? (slides[index] ?? null) : undefined);
     setIndex(to);
     setMove(move + 1);
@@ -93,7 +93,7 @@ export function Slideshow({
     const onKey = (e: KeyboardEvent) => {
       const to = nextIndex(e, index, slides.length);
       if (to !== null) e.preventDefault();
-      go(to);
+      go(to, isBack(e));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -108,7 +108,7 @@ export function Slideshow({
       onClick={() => go(nextIndex({ key: "ArrowRight" }, index, slides.length))}
       onContextMenu={(e) => {
         e.preventDefault();
-        go(nextIndex({ key: "ArrowLeft" }, index, slides.length));
+        go(nextIndex({ key: "ArrowLeft" }, index, slides.length), true);
       }}
     >
       {ended || !slide ? (

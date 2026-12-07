@@ -2755,6 +2755,12 @@ button.animation-mark:hover {
   padding: 6px 2px 10px 24px;
 }
 
+.animation-pane .step-detail .grid select,
+.animation-pane .step-detail .grid input {
+  width: 100%;
+  min-width: 0;
+}
+
 .animation-pane .step-detail .row {
   display: flex;
   gap: 6px;

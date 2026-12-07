@@ -146,7 +146,7 @@ export function AnimationPane({
     save([...steps, step]);
     setPicking(false);
     setOpenId(step.id);
-    onPlay(steps.length);
+    onPreview(step);
   };
 
   return (
