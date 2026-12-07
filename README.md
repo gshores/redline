@@ -50,7 +50,20 @@ $env:REDLINE_PASSCODE = "pick something long"; $env:PUBLIC_URL = "https://redlin
 ## Editing
 
 The editor is laid out like PowerPoint: a ribbon along the top, slides down
-the left, the slide in the middle, and the format panel on the right.
+the left, the slide in the middle, and a side panel on the right with five
+tabs:
+
+- **Format**: the selected box's settings and history, or the slide's
+  background when nothing is selected.
+- **Claude**: Ask Claude and the suggestions waiting for you.
+- **Checks**: what the linter found.
+- **Tables**: the source tables.
+- **Versions**: saved versions of the deck.
+
+Picking a box opens Format. A slide's suggestion count in the slide list opens
+Claude, and its red flag (or the checks count in the status bar) opens Checks.
+The Claude and Checks tabs show their counts, so new suggestions and failing
+checks are seen from any tab.
 
 - The ribbon has **Slides** (new slide from a layout, duplicate, delete),
   **Insert** (text box, a gallery of shapes, lines and arrows, picture),
@@ -65,9 +78,9 @@ the left, the slide in the middle, and the format panel on the right.
 - In a bulleted or numbered box, each line is a paragraph. Tab and
   Shift+Tab, while typing, move a paragraph a level in or out.
 - Select a box to set its position, size and rotation, fill, transparency,
-  border, rounded corners and linked numbers in the format panel. Drag the
+  border, rounded corners and linked numbers in the Format tab. Drag the
   circle above a box to rotate it (Shift snaps to 15°), and drag either end
-  of a line or arrow to move it. With nothing selected, the panel sets the
+  of a line or arrow to move it. With nothing selected, the tab sets the
   slide's background.
 - Speaker notes go in the box under the slide.
 - **Present**, or F5, shows the deck full screen from the first slide, and
@@ -112,12 +125,13 @@ claude mcp add --transport http redline http://localhost:4321/mcp --header "Auth
 
 A token is shown only when it's made: `data/tokens.json` keeps a hash of
 each, so the file alone can't sign an agent in. **Connect Claude** also lists
-every agent with a token, and **Revoke** stops one right away.
+every agent with a token, and **Revoke** stops one right away. Escape or a
+click outside closes it.
 
 Claude gets tools to read the deck (all of it or one slide) and source
 tables, render a slide, lint, and propose edits. None of them change the
-deck: proposals wait in the editor's Suggestions panel until a person accepts
-or rejects them. If someone
+deck: proposals wait under Suggestions in the editor's Claude tab until a person
+accepts or rejects them. If someone
 changed a box after Claude read it, Claude's edit to that box is held as stale.
 
 **Reject** can carry a short reason ("too wordy", "keep the brand blue"):
@@ -131,7 +145,7 @@ there's never more than one live version of the same edit to accept.
 
 For a bigger change, like restructuring a section across several slides,
 Claude can send related edits together with `propose_change_set`. The set is
-one card in the Suggestions panel: its summary, each edit numbered, and a
+one card in Suggestions: its summary, each edit numbered, and a
 button for every slide it touches, new slides included. Hover the card to
 preview all its edits on the canvas, and click a slide's button to step to it.
 Accept applies every edit in one transaction with one saved version, Reject
@@ -163,31 +177,32 @@ tools can change things, so check yours.
 
 ## Ask Claude from the editor
 
-Type a request in the **Ask Claude** panel, such as "make this slide
+Type a request in **Ask Claude**, in the Claude tab, such as "make this slide
 punchier", and pick what it's about: the whole deck, the current slide or the
 selected box. The request is saved with the deck, and a connected Claude
 picks it up over MCP: `wait_for_request` waits up to 55 seconds for a new
 one, `list_requests` lists them, `claim_request` tells people who's on it,
 and `finish_request` marks it done with a note. Claude answers with ordinary
 suggestions that carry the request's id, so they show under the request in
-the Ask Claude panel and say which request they're for in Suggestions. The
+Ask Claude and say which request they're for in Suggestions. The
 request itself never changes the deck; a person still accepts or rejects
 each suggestion, and can close a request no one picked up.
 
-Claude can't be woken by the server, so **Connect Claude** also shows a
-prompt that has it loop on `wait_for_request`. Claude Code keeps looping until
+Claude can't be woken by the server, so **Connect Claude** also has a prompt,
+under **Have it answer Ask Claude requests**, that has it loop on
+`wait_for_request`. Claude Code keeps looping until
 you stop it; in the Claude app or ChatGPT it answers while that chat runs.
 
 ## Source tables and the linter
 
-Edit cells in the **Source tables** panel. Select a box and use **Linked
+Edit cells in the **Tables** tab. Select a box and use **Linked
 numbers** in the inspector to tie a number to a cell. When a cell changes,
-every slide using it is flagged in **Checks**, with a button to put the new
+every slide using it is flagged in the **Checks** tab, with a button to put the new
 value in.
 
 ## Versions
 
-The **Versions** panel saves a named copy of the deck: its slides and source
+The **Versions** tab saves a named copy of the deck: its slides and source
 tables. Open a version to see its slides (the ones that differ from now are
 outlined) and restore it. Redline also saves a version before each accepted
 suggestion and before each restore, so both can be undone. It keeps the 20
@@ -196,7 +211,7 @@ versions.
 
 ## Box history
 
-Select a box and the **History** section under its format panel shows who
+Select a box and the **History** section in the Format tab shows who
 last changed each property (text, position, size, colors, font and so on),
 when, and how: a person's own edit, or an agent's suggestion with the agent
 and the person who accepted it. Click a change that came from a suggestion to

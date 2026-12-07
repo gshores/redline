@@ -189,9 +189,19 @@ header {
   display: flex;
   gap: 6px;
   align-items: center;
+  min-width: 0;
+  overflow: hidden;
 }
 
+/* A crowd of people and agents squeezes the chips, never the name field or
+   Connect Claude. */
 .person {
+  flex-shrink: 1;
+  min-width: 28px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: #fff;
   border-radius: 999px;
   padding: 2px 10px;
@@ -205,6 +215,7 @@ header {
 }
 
 input.me {
+  flex-shrink: 0;
   width: 140px;
   border: 2px solid;
   border-radius: 999px;
@@ -221,10 +232,10 @@ input.me {
   right: 0;
   top: 38px;
   z-index: 10;
-  width: 420px;
+  width: 400px;
   max-height: calc(100vh - 80px);
   overflow-y: auto;
-  padding: 14px;
+  padding: 4px 14px 14px;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -233,20 +244,64 @@ input.me {
     0 2px 6px rgb(17 24 39 / 0.06);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+}
+
+.popover section,
+.popover details {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.popover > :last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.popover h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .popover p {
   margin: 0;
 }
 
-.popover code {
-  display: block;
-  padding: 8px 10px;
+.popover .hint {
+  margin: 0;
+}
+
+.popover summary {
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.copy-line,
+.token-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.copy-line code {
+  flex: 1;
+  min-width: 0;
+  max-height: 110px;
+  overflow-y: auto;
+  padding: 6px 8px;
   background: #f3f4f6;
   border-radius: var(--radius);
   font-size: 12px;
   word-break: break-all;
+}
+
+.token-row input {
+  flex: 1;
+  min-width: 0;
 }
 
 .popover .token-error {
@@ -306,8 +361,9 @@ input.me {
 .ribbon {
   display: flex;
   flex-shrink: 0;
-  padding: 6px 8px 0;
+  padding: 6px 4px 0;
   overflow-x: auto;
+  scrollbar-width: thin;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
 }
@@ -315,7 +371,7 @@ input.me {
 .ribbon-group {
   display: flex;
   flex-direction: column;
-  padding: 0 10px;
+  padding: 0 6px;
   border-right: 1px solid var(--line);
 }
 
@@ -359,8 +415,8 @@ input.me {
   flex-direction: column;
   gap: 4px;
   height: 62px;
-  min-width: 58px;
-  padding: 6px 6px 4px;
+  min-width: 50px;
+  padding: 6px 4px 4px;
   border-color: transparent;
   background: transparent;
   font-size: 12px;
@@ -400,7 +456,7 @@ input.me {
 }
 
 .ribbon .font-name {
-  width: 140px;
+  width: 124px;
   height: 28px;
 }
 
@@ -564,6 +620,7 @@ input.me {
   border-radius: 999px;
   padding: 0 5px;
   box-shadow: 0 0 0 2px #fff;
+  cursor: pointer;
 }
 
 .thumb .here {
@@ -593,6 +650,7 @@ input.me {
   text-align: center;
   line-height: 16px;
   box-shadow: 0 0 0 2px #fff;
+  cursor: pointer;
 }
 
 button.slide-menu-button {
@@ -675,8 +733,19 @@ button.slide-menu-button {
   flex: 1;
 }
 
-.status-issues {
+button.status-issues {
+  height: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: inherit;
+  font-weight: inherit;
   color: #b91c1c;
+}
+
+button.status-issues:hover {
+  background: none;
+  text-decoration: underline;
 }
 
 .status-note {
@@ -790,11 +859,68 @@ button.slide-menu-button {
 .side {
   width: 320px;
   flex-shrink: 0;
-  overflow-y: auto;
   background: var(--panel);
   border-left: 1px solid var(--line);
   display: flex;
   flex-direction: column;
+}
+
+.side-tabs {
+  display: flex;
+  flex-shrink: 0;
+  padding: 0 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.side-tab {
+  flex: 1 1 auto;
+  gap: 3px;
+  height: 40px;
+  padding: 0 4px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.side-tab:hover,
+.side-tab:active {
+  background: transparent;
+  color: var(--text);
+}
+
+.side-tab .count {
+  min-width: 16px;
+  padding: 0 5px;
+}
+
+.side-tab.on {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--blue);
+}
+
+.side-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.side-body[hidden] {
+  display: none;
+}
+
+/* These tabs hold a single panel, and the tab already names it. */
+.side-body.checks > .panel > h3,
+.side-body.tables > .panel > h3,
+.side-body.versions > .panel > h3 {
+  display: none;
+}
+
+.side-body > .panel:last-child {
+  border-bottom: none;
 }
 
 .panel {
@@ -927,6 +1053,11 @@ button.swatch.on {
 .count.bad {
   background: #fee2e2;
   color: #b91c1c;
+}
+
+.count.waiting {
+  background: var(--blue);
+  color: #fff;
 }
 
 .proposal {
@@ -1606,4 +1737,19 @@ button.link:hover {
   font-size: 12px;
   color: var(--muted);
   cursor: pointer;
+}
+
+/* On a small laptop the slide gets the room the slide list can spare. */
+@media (max-width: 1150px) {
+  .slides {
+    width: 168px;
+  }
+
+  .slide-list {
+    padding-right: 12px;
+  }
+
+  .canvas-area {
+    padding: 20px 24px;
+  }
 }
