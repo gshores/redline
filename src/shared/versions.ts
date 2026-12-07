@@ -14,6 +14,7 @@ import {
   slideWithDefaults,
   tablesMap,
 } from "./deck";
+import type { Proposal } from "./proposals";
 
 // A copy of the slides and source tables at one moment. Proposals aren't
 // part of it: restoring a version shouldn't bring back decided suggestions.
@@ -58,6 +59,17 @@ function withDefaults(version: Version): Version {
   return found;
 }
 
+// Now, but always later than every version and decision before it, even
+// when several land in the same millisecond (two quick accepts), so a review
+// report can tell which side of a version each decision falls on.
+export function nextTime(doc: Y.Doc): number {
+  let last = 0;
+  for (const v of versionsMap(doc).values()) last = Math.max(last, v.createdAt);
+  for (const p of doc.getMap<Proposal>("proposals").values())
+    last = Math.max(last, p.decidedAt ?? 0);
+  return Math.max(Date.now(), last + 1);
+}
+
 // Newest first.
 export function listVersions(doc: Y.Doc): Version[] {
   return [...versionsMap(doc).values()]
@@ -78,7 +90,7 @@ export function saveVersion(
       id,
       name,
       savedBy,
-      createdAt: Date.now(),
+      createdAt: nextTime(doc),
       auto: options.auto ?? false,
       deck: readDeck(doc),
     });

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type * as Y from "yjs";
 import type { Deck } from "../shared/deck";
+import type { Proposal } from "../shared/proposals";
 import { renderSlideSvg } from "../shared/render";
 import {
   deleteVersion,
@@ -9,6 +10,7 @@ import {
   type Version,
   versionDifferences,
 } from "../shared/versions";
+import { CompareView, NOW } from "./CompareView";
 
 function when(time: number): string {
   return new Date(time).toLocaleString(undefined, {
@@ -21,17 +23,22 @@ function when(time: number): string {
 
 export function VersionsPanel({
   doc,
+  deckId,
   deck,
   versions,
+  proposals,
   me,
 }: {
   doc: Y.Doc;
+  deckId: string;
   deck: Deck;
   versions: Version[];
+  proposals: Proposal[];
   me: string;
 }) {
   const [name, setName] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
+  const [comparing, setComparing] = useState<string | null>(null);
 
   const save = () => {
     saveVersion(doc, name.trim() || "Saved version", me);
@@ -42,7 +49,28 @@ export function VersionsPanel({
     <section className="panel versions">
       <h3>
         Versions <span className="count">{versions.length}</span>
+        {versions.length > 0 && (
+          <button
+            className="compare-open"
+            onClick={() =>
+              setComparing((versions.find((v) => !v.auto) ?? versions[0]).id)
+            }
+          >
+            Compare
+          </button>
+        )}
       </h3>
+      {comparing && (
+        <CompareView
+          deckId={deckId}
+          deck={deck}
+          versions={versions}
+          proposals={proposals}
+          initialFrom={comparing}
+          initialTo={NOW}
+          onClose={() => setComparing(null)}
+        />
+      )}
       <form
         className="save-version"
         onSubmit={(e) => {
@@ -104,6 +132,9 @@ export function VersionsPanel({
                       }}
                     >
                       Restore
+                    </button>
+                    <button onClick={() => setComparing(v.id)}>
+                      Compare with now
                     </button>
                     <button
                       className="danger"

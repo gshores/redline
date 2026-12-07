@@ -802,8 +802,10 @@ function Editor({
               content: (
                 <VersionsPanel
                   doc={doc}
+                  deckId={deckId}
                   deck={deck}
                   versions={versions}
+                  proposals={proposals}
                   me={me.name}
                 />
               ),
