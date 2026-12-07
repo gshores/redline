@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createServer as createVite } from "vite";
 import { createApp } from "./app";
-import { mcpAddCommand, publicOrigin } from "./hosting";
+import { mcpAddCommand, publicOrigin, SHORT_PASSCODE } from "./hosting";
 import { addToken, readTokens } from "./tokens";
 
 const PORT = Number(process.env.PORT ?? 4321);
@@ -17,7 +17,7 @@ if (PRODUCTION && !existsSync(join(DIST, "index.html")))
     "There's no built editor in dist/. Run `npm start`, which builds it first.",
   );
 
-const { app, httpServer, tokensFile, gated, signIn } = createApp({
+const { app, httpServer, sync, tokensFile, gated, signIn } = createApp({
   dataDir: DATA_DIR,
   origin,
   passcode: process.env.REDLINE_PASSCODE,
@@ -50,6 +50,12 @@ if (PRODUCTION) {
   app.use(vite.middlewares);
 }
 
+for (const signal of ["SIGINT", "SIGTERM"] as const)
+  process.on(signal, () => {
+    sync.saveAll();
+    process.exit(0);
+  });
+
 httpServer.listen(PORT, () => {
   console.log(`Redline is running at ${origin}`);
   // Tokens are only shown when they're made, so only a first run prints one.
@@ -67,5 +73,9 @@ httpServer.listen(PORT, () => {
   if (!gated)
     console.log(
       "No REDLINE_PASSCODE is set, so anyone who can reach this server can edit.",
+    );
+  else if ((process.env.REDLINE_PASSCODE ?? "").length < SHORT_PASSCODE)
+    console.log(
+      `REDLINE_PASSCODE is shorter than ${SHORT_PASSCODE} characters, so it could be guessed. Use a longer one.`,
     );
 });

@@ -34,9 +34,9 @@ export function requestsMap(doc: Y.Doc): Y.Map<AgentRequest> {
 }
 
 export function listRequests(doc: Y.Doc): AgentRequest[] {
-  return [...requestsMap(doc).values()].sort(
-    (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id),
-  );
+  return [...requestsMap(doc).values()]
+    .filter(wellFormed)
+    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
 }
 
 export function askAgent(
@@ -113,7 +113,7 @@ function updateRequest(
 ): RequestResult {
   let result: RequestResult = { ok: false, reason: "No such request." };
   doc.transact(() => {
-    const request = requestsMap(doc).get(requestId);
+    const request = getRequest(doc, requestId);
     const reason = cantWorkOn(request, agent);
     if (reason) result = { ok: false, reason };
     else {
@@ -131,7 +131,7 @@ export function closeRequest(
   closedBy: string,
 ): void {
   doc.transact(() => {
-    const request = requestsMap(doc).get(requestId);
+    const request = getRequest(doc, requestId);
     if (request && request.status !== "done")
       requestsMap(doc).set(requestId, {
         ...request,
@@ -139,4 +139,25 @@ export function closeRequest(
         note: `Closed by ${closedBy}.`,
       });
   });
+}
+
+// Any client can write anything into the map. One entry that isn't shaped
+// like the rest is left out, rather than breaking every agent's calls.
+function wellFormed(entry: unknown): entry is AgentRequest {
+  const e = entry as Partial<AgentRequest> | null;
+  return (
+    typeof e === "object" &&
+    e !== null &&
+    typeof e.id === "string" &&
+    typeof e.createdAt === "number" &&
+    typeof e.status === "string" &&
+    typeof e.text === "string" &&
+    typeof e.scope === "object" &&
+    e.scope !== null
+  );
+}
+
+export function getRequest(doc: Y.Doc, id: string): AgentRequest | undefined {
+  const entry = requestsMap(doc).get(id);
+  return wellFormed(entry) ? entry : undefined;
 }

@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import express from "express";
-import type * as Y from "yjs";
+import * as Y from "yjs";
 import { z } from "zod";
 import {
   type Deck,
@@ -31,7 +31,8 @@ import {
   opsOf,
   proposalChain,
   type ProposalOp,
-  proposalsMap,
+  getProposal,
+  type Proposal,
   reviseProposal,
   staleReason,
 } from "../shared/proposals";
@@ -51,7 +52,7 @@ import {
   finishRequest,
   isFor,
   listRequests,
-  requestsMap,
+  getRequest,
 } from "../shared/requests";
 import {
   FALLBACK_TYPES,
@@ -365,6 +366,14 @@ const REVOKED = "This token was revoked.";
 // Waiting suggestions an agent may have in one deck. More than anyone could
 // review at once, and each stays in the deck file for good.
 export const MAX_PENDING = 100;
+// Every version of a proposal stays in the deck file so people can compare
+// them, so revising must stop somewhere or one agent could grow the file
+// without limit.
+export const MAX_VERSIONS = 30;
+// What one agent's undecided proposals, with every earlier version of each,
+// may take up in a deck file. Ample for real work; it stops the caps above
+// multiplying into gigabytes.
+export const MAX_WAITING_BYTES = 50_000_000;
 // Each wait reads the deck twice a second for up to 55 s. An agent needs one
 // or two at a time; without a cap one token could start thousands.
 export const MAX_WAITS = 4;
@@ -516,16 +525,15 @@ function editToOp(edit: Edit): ProposalOp | string {
   }
 }
 
-// Edits as one proposal holds them: one edit alone, or a change set.
-function editsToChange(edits: Edit[], asSet: boolean): ProposedChange | string {
+// Edits as a change set holds them.
+function editsToChange(edits: Edit[]): ProposedChange | string {
   const ops: ProposalOp[] = [];
   for (const [i, edit] of edits.entries()) {
     const op = editToOp(edit);
-    if (typeof op === "string")
-      return asSet || edits.length > 1 ? `Edit ${i + 1}: ${op}` : op;
+    if (typeof op === "string") return `Edit ${i + 1}: ${op}`;
     ops.push(op);
   }
-  return asSet || ops.length > 1 ? { kind: "changeSet", ops } : ops[0];
+  return { kind: "changeSet", ops };
 }
 
 // Agents can only use pictures that are already in the deck. The image store
@@ -601,7 +609,7 @@ function lintChange(deck: Deck, change: ProposedChange) {
   };
 }
 
-// How often wait_for_request looks for a new request.
+// How often wait_for_request and wait_for_decision look for news.
 const WAIT_POLL_MS = 500;
 
 const PARTIAL =
@@ -663,12 +671,31 @@ function lookAt(doc: Y.Doc, change: ProposedChange): AgentLook {
 
 // The request an agent is on: the one it names, or else the last one it
 // claimed and hasn't finished.
+// The size of every version along each of this agent's waiting proposals.
+export function waitingBytes(proposals: Proposal[], agentName: string): number {
+  const byId = new Map(proposals.map((p) => [p.id, p]));
+  let bytes = 0;
+  for (const last of proposals) {
+    if (last.agent.name !== agentName || last.status !== "pending") continue;
+    const seen = new Set<string>();
+    for (
+      let p: Proposal | undefined = last;
+      p && !seen.has(p.id);
+      p = p.revises ? byId.get(p.revises) : undefined
+    ) {
+      seen.add(p.id);
+      bytes += JSON.stringify(p.op).length;
+    }
+  }
+  return bytes;
+}
+
 function onRequest(
   doc: Y.Doc,
   agent: Agent,
   requestId?: string,
 ): OnRequest | undefined {
-  const named = requestId ? requestsMap(doc).get(requestId) : undefined;
+  const named = requestId ? getRequest(doc, requestId) : undefined;
   const request =
     named && !cantWorkOn(named, agent)
       ? named
@@ -702,8 +729,6 @@ function createMcpServer(
 ): McpServer {
   const server = new McpServer({ name: "redline", version: "0.1.0" });
 
-  // Shows people where the agent is looking and, unless it is only
-  // listening, the request it's on.
   // Runs a wait, unless this token already has too many going.
   const counted = async <T>(wait: () => Promise<T>) => {
     const done = startWait();
@@ -715,6 +740,8 @@ function createMcpServer(
     }
   };
 
+  // Shows people where the agent is looking and, unless it is only
+  // listening, the request it's on.
   const show = (
     doc: Y.Doc,
     deck: string,
@@ -751,8 +778,23 @@ function createMcpServer(
         return error(
           `You have ${MAX_PENDING} proposals waiting in this deck already. wait_for_decision until people decide some, then propose more.`,
         );
+      if (
+        revises &&
+        proposalChain(listProposals(doc), revises).length >= MAX_VERSIONS
+      )
+        return error(
+          `Revising ${revises} would make more than ${MAX_VERSIONS} versions of one proposal, the most it can have. Propose a new edit instead of revising it again.`,
+        );
+      const size = JSON.stringify(op).length;
+      if (
+        waitingBytes(listProposals(doc), agent.name) + size >
+        MAX_WAITING_BYTES
+      )
+        return error(
+          `Your waiting proposals in this deck, with their earlier versions, are near the ${MAX_WAITING_BYTES / 1_000_000} MB they may take up. wait_for_decision until people decide some, then propose more.`,
+        );
       if (requestId) {
-        const cant = cantWorkOn(requestsMap(doc).get(requestId), agent);
+        const cant = cantWorkOn(getRequest(doc, requestId), agent);
         if (cant) return error(cant);
       }
       const lint = lintChange(readDeck(doc), op).added;
@@ -1171,7 +1213,7 @@ function createMcpServer(
       decks.withDeck(deck, (doc) => {
         const result = claimRequest(doc, requestId, agent);
         if (!result.ok) return error(result.reason);
-        const request = requestsMap(doc).get(requestId)!;
+        const request = getRequest(doc, requestId)!;
         const { slideId, boxIds } = request.scope;
         show(
           doc,
@@ -1206,7 +1248,7 @@ function createMcpServer(
       decks.withDeck(deck, (doc) => {
         const result = finishRequest(doc, requestId, agent, note);
         if (!result.ok) return error(result.reason);
-        return json(describeRequest(doc, requestsMap(doc).get(requestId)!));
+        return json(describeRequest(doc, getRequest(doc, requestId)!));
       }),
   );
 
@@ -1231,7 +1273,7 @@ function createMcpServer(
       },
     },
     ({ deck, summary, edits, revises, requestId }) => {
-      const change = editsToChange(edits, true);
+      const change = editsToChange(edits);
       return typeof change === "string"
         ? error(change)
         : propose(deck, summary, change, revises, requestId);
@@ -1384,11 +1426,11 @@ function createMcpServer(
         if (proposalId !== undefined || edits !== undefined) {
           let change: ProposedChange | string;
           if (proposalId !== undefined) {
-            const proposal = proposalsMap(doc).get(proposalId);
+            const proposal = getProposal(doc, proposalId);
             if (!proposal) return error("No such proposal.");
             change = proposal.op;
           } else {
-            change = editsToChange(edits!, true);
+            change = editsToChange(edits!);
             if (typeof change === "string") return error(change);
             const problem = proposalProblem(doc, change);
             if (problem) return error(problem);
@@ -1455,7 +1497,7 @@ function createMcpServer(
         let change: ProposedChange | string;
         let stale: string | null = null;
         if (proposalId !== undefined) {
-          const proposal = proposalsMap(doc).get(proposalId);
+          const proposal = getProposal(doc, proposalId);
           if (!proposal) return error("No such proposal.");
           if (proposal.status !== "pending")
             return error(
@@ -1464,7 +1506,7 @@ function createMcpServer(
           change = proposal.op;
           stale = staleReason(doc, change);
         } else {
-          change = editsToChange(edits!, true);
+          change = editsToChange(edits!);
           if (typeof change === "string") return error(change);
           const problem = proposalProblem(doc, change);
           if (problem) return error(problem);
@@ -1529,14 +1571,14 @@ function createMcpServer(
     "wait_for_decision",
     {
       description:
-        "Wait until a person accepts or rejects one of your proposals, instead of calling list_proposals again and again. Returns the ones decided (with any note a rejection carries) and the ones still waiting; `decided` is empty if none was decided in time. Proposals already decided count, so nothing decided between your calls is missed when you name them. " +
+        "Wait until a person accepts or rejects one of your proposals, instead of calling list_proposals again and again. Returns the ones decided (with any note a rejection carries) and the ones still waiting; `decided` is empty if none was decided in time. Proposals already decided count, so nothing decided between your calls is missed when you name them. `stale` lists waiting ones that no longer fit the deck because someone edited what they change, with why; it also returns when one goes stale, so you can revise it with `revises`. " +
         PARTIAL,
       inputSchema: {
         deck: deckId,
         proposalIds: z
           .array(z.string())
           .min(1)
-          .max(MAX_EDITS)
+          .max(MAX_PENDING)
           .optional()
           .describe(
             "Your proposals to wait on. Leave out to wait on all of yours that are pending now.",
@@ -1560,25 +1602,41 @@ function createMcpServer(
               )
               .map((p) => p.id);
           for (const id of proposalIds) {
-            const p = proposalsMap(doc).get(id);
+            const p = getProposal(doc, id);
             if (!p) return `There is no proposal ${id}.`;
             if (p.agent.name !== agent.name)
               return `${id} is ${p.agent.name}'s proposal, not yours.`;
           }
-          return proposalIds;
+          return [...new Set(proposalIds)];
         });
         if (typeof ids === "string") return error(ids);
         const deadline = Date.now() + seconds * 1000;
+        // Only going stale during this wait ends it; ones stale already are
+        // listed, but waiting on them would otherwise return at once forever.
+        let staleBefore: Set<string> | null = null;
+        // Checking a big change set is slow, so it's done again only when
+        // the deck has changed, not on every poll.
+        let checkedAt = "";
+        const staleNow = new Map<string, string | null>();
         for (;;) {
           if (revoked()) return error(REVOKED);
           const found = await decks.withDeck(deck, (doc) => {
             const all = listProposals(doc);
+            const state = Buffer.from(Y.encodeStateVector(doc)).toString(
+              "base64",
+            );
+            if (state !== checkedAt) staleNow.clear();
+            checkedAt = state;
             const decided = [];
             const pending = [];
+            const stale = [];
             for (const id of ids) {
-              const p = proposalsMap(doc).get(id);
+              const p = getProposal(doc, id);
               if (p?.status === "pending") {
                 pending.push(id);
+                if (!staleNow.has(id)) staleNow.set(id, staleReason(doc, p.op));
+                const reason = staleNow.get(id);
+                if (reason) stale.push({ id, reason });
                 continue;
               }
               decided.push({
@@ -1591,10 +1649,15 @@ function createMcpServer(
                 revisedBy: all.find((q) => q.revises === id)?.id ?? null,
               });
             }
-            return { decided, pending };
+            return { decided, pending, stale };
           });
+          const wentStale = staleBefore
+            ? found.stale.some((x) => !staleBefore?.has(x.id))
+            : false;
+          staleBefore ??= new Set(found.stale.map((x) => x.id));
           if (
             found.decided.length > 0 ||
+            wentStale ||
             found.pending.length === 0 ||
             Date.now() >= deadline ||
             signal.aborted

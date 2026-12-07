@@ -175,7 +175,7 @@ export async function exportPptx(
         objectName: objectName[i],
       };
       if (isLine(el.type)) {
-        if (stroke && el.strokeWidth > 0)
+        if (stroke && el.strokeWidth > 0) {
           out.addShape(pptx.ShapeType.line, {
             ...position,
             line: {
@@ -184,7 +184,8 @@ export async function exportPptx(
               endArrowType: el.type === "arrow" ? "triangle" : undefined,
             },
           });
-        if (stroke && el.strokeWidth > 0) added(el.id, false);
+          added(el.id, false);
+        }
         continue;
       }
       const line =

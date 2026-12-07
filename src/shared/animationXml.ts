@@ -5,6 +5,7 @@ import {
   EFFECTS,
   ENTRANCE_OF,
   type EffectType,
+  PULSE_COLOR,
   timeline,
   type Trigger,
 } from "./animations";
@@ -82,9 +83,7 @@ function asEntrance(step: Pick<AnimationStep, "effect" | "option">) {
   return { effect, option, exit };
 }
 
-export function presetOf(
-  step: Pick<AnimationStep, "effect" | "option">,
-): Preset {
+function presetOf(step: Pick<AnimationStep, "effect" | "option">): Preset {
   const cls = EFFECTS[step.effect].class;
   if (cls === "emphasis")
     return { class: "emph", id: EMPHASIS_IDS[step.effect]!, subtype: 0 };
@@ -315,7 +314,7 @@ function colorPulse(color: string): string {
 
 // A custom path in PowerPoint's form: slide widths and heights from where
 // the box is.
-export function customPathString(points: [number, number][]): string {
+function customPathString(points: [number, number][]): string {
   const f = (n: number) => String(Math.round(n * 10000) / 10000);
   return `M ${points.map(([x, y]) => `${f(x / SLIDE_WIDTH)} ${f(y / SLIDE_HEIGHT)}`).join(" L ")} E`;
 }
@@ -335,7 +334,7 @@ function behaviors(w: Writer, step: AnimationStep, target: string): string {
       case "pulse":
         return w.raw(PULSE, 500, dur, target);
       case "colorPulse":
-        return w.raw(colorPulse(step.color ?? "#ed7d31"), 500, dur, target);
+        return w.raw(colorPulse(step.color ?? PULSE_COLOR), 500, dur, target);
       case "teeter":
         return w.raw(TEETER, 1000, dur, target);
       case "spin":

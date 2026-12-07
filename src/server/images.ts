@@ -10,9 +10,9 @@ import { join } from "node:path";
 import express from "express";
 import { writeFileAtomically } from "./files";
 
-export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 // All pictures together, so uploads can't fill the disk.
-export const MAX_IMAGE_STORAGE = 2 * 1024 * 1024 * 1024;
+const MAX_IMAGE_STORAGE = 2 * 1024 * 1024 * 1024;
 
 const TYPES = {
   png: "image/png",

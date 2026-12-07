@@ -115,21 +115,15 @@ export function TransitionPicker({
   onPlay: (transition: Transition) => void;
 }) {
   const t = slide.transition;
-  const change = (next: Partial<Transition>) => {
+  const change = (next: Partial<Transition>, play = true) => {
     const updated = transitionWithDefaults({ ...t, ...next });
-    setTransition(doc, slide.id, updated);
-    onPlay(updated);
-  };
-  const setCustom = (next: Partial<Custom3d>) =>
-    change({ custom: { ...(t.custom ?? DEFAULT_CUSTOM), ...next } });
-  const setCode = (next: Partial<CodeTransition>, play = true) => {
-    const updated = transitionWithDefaults({
-      ...t,
-      code: { ...(t.code ?? DEFAULT_CODE), ...next },
-    });
     setTransition(doc, slide.id, updated);
     if (play) onPlay(updated);
   };
+  const setCustom = (next: Partial<Custom3d>) =>
+    change({ custom: { ...(t.custom ?? DEFAULT_CUSTOM), ...next } });
+  const setCode = (next: Partial<CodeTransition>, play = true) =>
+    change({ code: { ...(t.code ?? DEFAULT_CODE), ...next } }, play);
   const { options } = TRANSITIONS[t.type];
   const hover = useRef<ReturnType<typeof setTimeout>>(undefined);
   const stopHover = () => clearTimeout(hover.current);

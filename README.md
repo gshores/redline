@@ -147,6 +147,25 @@ plays its own. Agents propose transitions with `propose_slide_transition`, or
 `set_transition` in a change set, and `list_transitions` lists them; a person
 can play a proposed one from its card before accepting it.
 
+## Animations
+
+The **Animations** list in the Format tab holds the slide's steps, played in
+order. Select a box and click **Add animation** to pick one of PowerPoint's
+entrance, emphasis, exit or motion path effects; resting the pointer on an
+effect plays it. Each step starts on a click, with the step before or after
+it, and has its own options, delay and length; a box with several
+paragraphs can bring them in one at a time. **Play all** and **Play from
+here** play the steps on the slide, and the slide show plays them on each
+click. The Checks tab flags steps for boxes that are gone, boxes brought in
+or taken out twice, and text that plays over other text at the same moment.
+
+Agents propose a slide's steps with `propose_slide_animations`, or a
+`set_animations` edit in a change set, and `list_animations` lists the
+effects. `render_motion_frames` draws a slide at moments through its
+animations or its transition, so an agent can check its work first. The
+export writes the steps as PowerPoint does, and an import reads them back and
+says how many effects it skipped.
+
 ## Import .pptx
 
 Click **Import** or drop a .pptx file on the slide. Its slides are added after
@@ -154,7 +173,7 @@ the current one in a single step, so one Undo takes them all back. Redline
 reads text boxes, placeholders with the look they inherit from the layout and
 master, bullets and numbering with their levels, shapes, lines and arrows,
 groups, pictures, rotation, flips, transparency, theme colors, backgrounds,
-speaker notes, slide transitions and Morph's "!!" box names, and scales the slides to fit. It leaves out tables and
+speaker notes, slide transitions and animations, and Morph's "!!" box names, and scales the slides to fit. It leaves out tables and
 charts and says how many it skipped.
 
 ## Connect Claude Code
@@ -183,31 +202,6 @@ tells Claude where each line breaks, how wide each line is and how tall the
 box must be. The tool descriptions spell out the layout rules (padding, line
 height, bullet indent, baselines, wrapping), taken from the renderer's own
 numbers.
-
-## Text measuring
-
-Lines wrap using each font's real character widths, not a guess. The widths
-come from open fonts with the same widths as the fonts decks use: Liberation
-Sans for Arial and Helvetica, Liberation Serif for Times New Roman, Liberation
-Mono for Courier New, Carlito for Calibri and Caladea for Cambria (to within
-1/1000 em a letter), each in
-regular, bold, italic and bold italic. Liberation and Carlito are under the
-SIL Open Font License, Caladea under Apache 2.0. Only their widths are kept,
-in `src/shared/fontWidths.ts`, made by `scripts/font-widths.ts` (which says
-how to run it again and how it was checked against Microsoft's fonts).
-
-Fonts with no open twin are measured with a stand-in scaled to their average
-width, so their lines can be a few percent off: Verdana (DejaVu Sans), Tahoma,
-Segoe UI, Trebuchet MS and Impact (Liberation Sans), Georgia and Garamond
-(Liberation Serif), Consolas (Liberation Mono) and Arial Narrow (exactly 0.82
-of Arial). Fonts Redline doesn't know are measured as Arial, which browsers
-draw them with when they don't have them.
-
-Lines break at spaces and after a hyphen inside a word, and a word too long
-for a line breaks between letters, as browsers and PowerPoint do. Kerning and
-ligatures are left out of the widths, and the editor turns them off too, so
-what you see on the slide and while typing breaks where Redline says. The
-export keeps those breaks and turns PowerPoint's own wrapping off.
 
 **Reject** can carry a short reason ("too wordy", "keep the brand blue"):
 type it and press Enter, or just press Enter to reject without one. Claude
@@ -325,6 +319,31 @@ One answers asks from Ask Claude, one suggests on slide 2, one measures,
 previews and proposes a change set on slide 3, and one suggests on the same
 box as the slide 2 agent and stops early, to show an agent going idle. The
 script makes a token for each and revokes them when it ends.
+
+## Text measuring
+
+Lines wrap using each font's real character widths, not a guess. The widths
+come from open fonts with the same widths as the fonts decks use: Liberation
+Sans for Arial and Helvetica, Liberation Serif for Times New Roman, Liberation
+Mono for Courier New, Carlito for Calibri and Caladea for Cambria (to within
+1/1000 em a letter), each in
+regular, bold, italic and bold italic. Liberation and Carlito are under the
+SIL Open Font License, Caladea under Apache 2.0. Only their widths are kept,
+in `src/shared/fontWidths.ts`, made by `scripts/font-widths.ts` (which says
+how to run it again and how it was checked against Microsoft's fonts).
+
+Fonts with no open twin are measured with a stand-in scaled to their average
+width, so their lines can be a few percent off: Verdana (DejaVu Sans), Tahoma,
+Segoe UI, Trebuchet MS and Impact (Liberation Sans), Georgia and Garamond
+(Liberation Serif), Consolas (Liberation Mono) and Arial Narrow (exactly 0.82
+of Arial). Fonts Redline doesn't know are measured as Arial, which browsers
+draw them with when they don't have them.
+
+Lines break at spaces and after a hyphen inside a word, and a word too long
+for a line breaks between letters, as browsers and PowerPoint do. Kerning and
+ligatures are left out of the widths, and the editor turns them off too, so
+what you see on the slide and while typing breaks where Redline says. The
+export keeps those breaks and turns PowerPoint's own wrapping off.
 
 ## Connect the Claude app or ChatGPT
 
@@ -470,7 +489,8 @@ don't see it when they read the deck.
 **Export** downloads the deck as a PowerPoint file, with fonts and text
 styles, PowerPoint's own bullets and numbering, alignment and spacing,
 shapes, lines and arrows, borders, rounded corners, rotation, flips,
-transparency, pictures, backgrounds, speaker notes and slide transitions.
+transparency, pictures, backgrounds, speaker notes, slide transitions and
+animations.
 Each transition is written as PowerPoint writes it, with a fade (or the same
 older transition) for versions of PowerPoint before it. Boxes Morph pairs get
 the same "!!" name, so PowerPoint pairs the boxes Redline does.
@@ -542,6 +562,7 @@ the same "!!" name, so PowerPoint pairs the boxes Redline does.
   minutes on 16 cores). To run a slice, set `FUZZ_FIRST` and `FUZZ_SEEDS`,
   e.g. `FUZZ_FIRST=101 FUZZ_SEEDS=100` for seeds 101 to 200.
 - `npm run lint` checks formatting, lint rules and types.
-- `npm run bench` times the core parts on a large deck, and
-  `npm run bench:compare -- <git ref>` checks that the code at that ref and
-  the working copy behave the same. See `PERFORMANCE.md`.
+- `npm run bench` times the core parts on large decks,
+  `npm run bench:diff -- <git ref>` times that ref against the working copy,
+  and `npm run bench:compare -- <git ref>` checks that the two behave the
+  same. See `bench/README.md` and `PERFORMANCE.md`.

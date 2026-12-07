@@ -76,6 +76,7 @@ import {
   type SuggestionFilter,
 } from "./suggestionFilter";
 import { TablesPanel } from "./TablesPanel";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { type Connection, type Person, useDeck } from "./useDeck";
 import { VersionsPanel } from "./VersionsPanel";
 
@@ -94,7 +95,7 @@ function loadMe(): Person {
 
 export function App() {
   const deckId = new URLSearchParams(location.search).get("deck") ?? "demo";
-  const { connection, peers, revision } = useDeck(deckId);
+  const { connection, peers, revision, online } = useDeck(deckId);
   const [me, setMe] = useState(loadMe);
   const [mine, setMine] = useState(() => readMine(localStorage));
   // Opens on Claude, where suggestions wait; picking a box brings up Format.
@@ -121,6 +122,11 @@ export function App() {
 
   return (
     <div className="app">
+      {connection && !online && (
+        <div className="offline" role="status">
+          Offline, reconnecting. Your changes are kept in this tab.
+        </div>
+      )}
       <header>
         <div className="brand">
           <img src="/logo.svg" alt="" width={26} height={26} />
@@ -160,16 +166,18 @@ export function App() {
         />
       </header>
       {connection ? (
-        <Editor
-          deckId={deckId}
-          connection={connection}
-          revision={revision}
-          peers={peers}
-          me={me}
-          mine={mine}
-          tab={tab}
-          setTab={setTab}
-        />
+        <ErrorBoundary>
+          <Editor
+            deckId={deckId}
+            connection={connection}
+            revision={revision}
+            peers={peers}
+            me={me}
+            mine={mine}
+            tab={tab}
+            setTab={setTab}
+          />
+        </ErrorBoundary>
       ) : (
         <p className="loading">Connecting…</p>
       )}
@@ -538,7 +546,6 @@ function Editor({
       <Ribbon
         doc={doc}
         slide={slide}
-        slideIndex={slideIndex}
         slideCount={deck.slides.length}
         selected={selected}
         undo={undo}
@@ -800,7 +807,6 @@ function Editor({
                   />
                 ) : (
                   tab === "format" &&
-                  shown === slide &&
                   !preview && <AnimationBadges slide={shown} />
                 )
               }

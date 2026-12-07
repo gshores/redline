@@ -245,11 +245,10 @@ export function transitionXml(transition: Transition): string {
   const ext = own ? redlineExt(own) : "";
   const inner = `${write(element)}${ext}`;
   const p14 = `xmlns:p14="${NAMESPACES.p14}"`;
-  const requires = ns === "p" ? "p14" : ns;
   const choice =
     ns === "p" || ns === "p14"
       ? `<mc:Choice ${p14} Requires="p14"><p:transition${spd} p14:dur="${t.duration}">${inner}</p:transition></mc:Choice>`
-      : `<mc:Choice xmlns:${ns}="${NAMESPACES[ns]}" Requires="${requires}"><p:transition${spd} ${p14} p14:dur="${t.duration}">${inner}</p:transition></mc:Choice>`;
+      : `<mc:Choice xmlns:${ns}="${NAMESPACES[ns]}" Requires="${ns}"><p:transition${spd} ${p14} p14:dur="${t.duration}">${inner}</p:transition></mc:Choice>`;
   const fallback = ns === "p" ? write(element) : "<p:fade/>";
   return `<mc:AlternateContent xmlns:mc="${MC}">${choice}<mc:Fallback><p:transition${spd}>${fallback}</p:transition></mc:Fallback></mc:AlternateContent>`;
 }

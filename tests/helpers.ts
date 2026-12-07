@@ -66,9 +66,12 @@ export function memoryDecks(): DeckSource & {
 }
 
 // Just the MCP endpoint on a random port, with no sync server or editor.
-export async function startMcpOnly(decks: DeckSource) {
+export async function startMcpOnly(
+  decks: DeckSource,
+  tokens = () => saved(CLAUDE, SAM),
+) {
   const app = express();
-  app.use(mcpRouter(() => saved(CLAUDE, SAM), decks));
+  app.use(mcpRouter(tokens, decks));
   const server = app.listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;

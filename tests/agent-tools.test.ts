@@ -11,6 +11,7 @@ import {
   elementVersion,
   readDeck,
   setBackground,
+  updateElement,
 } from "../src/shared/deck";
 import {
   acceptProposal,
@@ -435,7 +436,7 @@ describe("agent tools", () => {
     const first = await propose("First");
     const second = await propose("Second");
     const none = await wait({ seconds: 0 });
-    expect(none).toEqual({ decided: [], pending: [first, second] });
+    expect(none).toEqual({ decided: [], pending: [first, second], stale: [] });
 
     let started = Date.now();
     setTimeout(() => acceptProposal(doc, first, "Jordan"), 300);
@@ -450,6 +451,7 @@ describe("agent tools", () => {
         }),
       ],
       pending: [second],
+      stale: [],
     });
 
     started = Date.now();
@@ -471,7 +473,11 @@ describe("agent tools", () => {
     );
     // With nothing of its own waiting, it doesn't wait.
     started = Date.now();
-    expect(await wait({ seconds: 10 })).toEqual({ decided: [], pending: [] });
+    expect(await wait({ seconds: 10 })).toEqual({
+      decided: [],
+      pending: [],
+      stale: [],
+    });
     expect(Date.now() - started).toBeLessThan(2000);
 
     const sam = await connectAgent(mcp.url, SAM.token);
@@ -487,6 +493,54 @@ describe("agent tools", () => {
     await expect(wait({ proposalIds: ["nope"], seconds: 0 })).rejects.toThrow(
       /no proposal/,
     );
+  });
+
+  it("tells a waiting agent when its proposal goes stale", async () => {
+    const deck = "goes-stale";
+    const doc = await openDeck(deck);
+    const box = readDeck(doc).slides[0].elements[0];
+    const { proposalId } = await callJson<{ proposalId: string }>(
+      client,
+      "propose_update_box",
+      {
+        deck,
+        summary: "Shorter",
+        boxId: box.id,
+        baseVersion: elementVersion(box),
+        changes: { text: "Short" },
+      },
+    );
+    const started = Date.now();
+    setTimeout(() => updateElement(doc, box.id, { text: "Mine now" }), 300);
+    const found = await callJson<Decisions & { stale: unknown[] }>(
+      client,
+      "wait_for_decision",
+      { deck, seconds: 10 },
+    );
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(found).toEqual({
+      decided: [],
+      pending: [proposalId],
+      stale: [{ id: proposalId, reason: expect.any(String) }],
+    });
+    // Naming it many times checks it once.
+    expect(
+      (
+        await callJson<Decisions>(client, "wait_for_decision", {
+          deck,
+          proposalIds: Array(50).fill(proposalId),
+          seconds: 0,
+        })
+      ).pending,
+    ).toEqual([proposalId]);
+    // Already stale, so the next wait lists it but waits for a decision.
+    const again = await callJson<Decisions & { stale: unknown[] }>(
+      client,
+      "wait_for_decision",
+      { deck, seconds: 1 },
+    );
+    expect(again.stale).toHaveLength(1);
+    expect(Date.now() - started).toBeGreaterThan(1000);
   });
 
   it("uses only pictures already in the deck", async () => {

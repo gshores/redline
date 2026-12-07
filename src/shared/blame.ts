@@ -92,7 +92,7 @@ function sameBurst(earlier: Change | undefined, later: Change): boolean {
 
 function addToHistory(doc: Y.Doc, elementId: string, entry: HistoryEntry) {
   const blame = blameMap(doc);
-  const history = (blame.get(`history:${elementId}`) ?? []) as HistoryEntry[];
+  const history = historyOf(blame, elementId);
   const last = history.at(-1);
   const next =
     last && sameBurst(last, entry)
@@ -117,7 +117,7 @@ export function recordChange(
 ) {
   const blame = blameMap(doc);
   const fresh = keys.filter(
-    (key) => !sameBurst(blame.get(`${elementId}:${key}`) as Change, change),
+    (key) => !sameBurst(changeAt(blame, `${elementId}:${key}`), change),
   );
   if (fresh.length === 0) return;
   for (const key of fresh) blame.set(`${elementId}:${key}`, change);
@@ -162,10 +162,47 @@ export function blameOf(
   keys: readonly string[],
 ): BoxBlame {
   const blame = blameMap(doc);
-  const made = blame.get(elementId) as Change | undefined;
+  const made = changeAt(blame, elementId);
   const last: Record<string, Change | undefined> = {};
   for (const key of keys)
-    last[key] = (blame.get(`${elementId}:${key}`) as Change) ?? made;
-  const history = (blame.get(`history:${elementId}`) ?? []) as HistoryEntry[];
+    last[key] = changeAt(blame, `${elementId}:${key}`) ?? made;
+  const history = historyOf(blame, elementId);
   return { made, last, history: [...history].reverse() };
+}
+
+// Blame is written by any client, so what's read back may not be a change,
+// and showing one that isn't would break the box's history for everyone.
+function isChange(value: unknown): value is Change {
+  const c = value as Partial<Change> | null;
+  return (
+    typeof c === "object" &&
+    c !== null &&
+    typeof c.by === "string" &&
+    typeof c.color === "string" &&
+    typeof c.at === "number" &&
+    (c.agent === undefined ||
+      (typeof c.agent?.name === "string" &&
+        typeof c.agent?.color === "string")) &&
+    (c.note === undefined || typeof c.note === "string")
+  );
+}
+
+function changeAt(blame: ReturnType<typeof blameMap>, key: string) {
+  const value = blame.get(key);
+  return isChange(value) ? value : undefined;
+}
+
+function historyOf(
+  blame: ReturnType<typeof blameMap>,
+  elementId: string,
+): HistoryEntry[] {
+  const history = blame.get(`history:${elementId}`);
+  return Array.isArray(history)
+    ? history.filter(
+        (e) =>
+          isChange(e) &&
+          Array.isArray(e.keys) &&
+          e.keys.every((k) => typeof k === "string"),
+      )
+    : [];
 }

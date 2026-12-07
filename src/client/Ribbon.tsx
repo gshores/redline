@@ -177,7 +177,6 @@ const VALIGNS: [VAlign, IconName, string][] = [
 export function Ribbon(props: {
   doc: Y.Doc;
   slide: Slide | null;
-  slideIndex: number;
   slideCount: number;
   selected: SlideElement | null;
   undo: Y.UndoManager | null;

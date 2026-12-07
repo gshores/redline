@@ -85,8 +85,6 @@ function newTokenId() {
   return randomBytes(6).toString("hex");
 }
 
-// Returns the token itself alongside what's saved, or null when there are
-// already MAX_TOKENS.
 // The name an agent's suggestions show under, from whatever a person typed.
 export function agentName(typed: unknown, fallback: string) {
   return (
@@ -96,6 +94,8 @@ export function agentName(typed: unknown, fallback: string) {
   );
 }
 
+// Returns the token itself alongside what's saved, or null when there are
+// already MAX_TOKENS.
 export function addToken(
   file: string,
   name: string,

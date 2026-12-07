@@ -6,9 +6,9 @@ import { type Touched, touchedSlides } from "../shared/preview";
 import { type Presence, presenceLabel } from "./useDeck";
 
 // How long a new suggestion's note and its slide's flash stay up.
-export const ARRIVAL_MS = 6_000;
+const ARRIVAL_MS = 6_000;
 // As many notes as fit above the slide, so they don't cover it.
-export const MAX_ARRIVAL_NOTES = 2;
+const MAX_ARRIVAL_NOTES = 2;
 
 // A suggestion that came in while the deck was open, and where it landed.
 export interface Arrival {

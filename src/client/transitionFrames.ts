@@ -1177,8 +1177,8 @@ export function transitionPlan(
   }
 }
 
-// A repeatable seed from a slide's id, so Random and Dissolve play the same
-// way each time for the same slide.
+// A repeatable seed from a slide's id, so transitions with a random pattern
+// play the same way each time for the same slide.
 export function seedOf(id: string): number {
   let hash = 0x811c9dc5;
   for (let i = 0; i < id.length; i++)

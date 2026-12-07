@@ -282,13 +282,13 @@ export function proposalsMap(doc: Y.Doc): Y.Map<Proposal> {
 }
 
 export function listProposals(doc: Y.Doc): Proposal[] {
-  return [...proposalsMap(doc).values()].sort(
-    (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id),
-  );
+  return [...proposalsMap(doc).values()]
+    .filter(wellFormed)
+    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
 }
 
-// The only write an agent can make. It touches the proposal queue and
-// nothing else in the document.
+// How an agent suggests a change. It touches the proposal queue and nothing
+// else in the document.
 export function addProposal(
   doc: Y.Doc,
   agent: Agent,
@@ -336,7 +336,7 @@ export function reviseProposal(
   let result: RevisionResult = { ok: false, reason: "No such proposal." };
   doc.transact(() => {
     const map = proposalsMap(doc);
-    const old = map.get(revises);
+    const old = getProposal(doc, revises);
     if (!old) return;
     if (old.agent.name !== agent.name) {
       result = {
@@ -345,7 +345,7 @@ export function reviseProposal(
       };
       return;
     }
-    const newer = [...map.values()].find((p) => p.revises === revises);
+    const newer = listProposals(doc).find((p) => p.revises === revises);
     if (newer) {
       result = {
         ok: false,
@@ -493,7 +493,7 @@ function decide(
 ): DecisionResult {
   let result: DecisionResult = { ok: false, reason: "No such proposal." };
   doc.transact(() => {
-    const proposal = proposalsMap(doc).get(proposalId);
+    const proposal = getProposal(doc, proposalId);
     if (!proposal) return;
     result =
       proposal.status === "pending"
@@ -675,4 +675,27 @@ export function rejectProposal(
     });
     return { ok: true };
   });
+}
+
+// Any client can write anything into the map. One entry that isn't shaped
+// like the rest is left out, rather than breaking every agent's calls.
+function wellFormed(entry: unknown): entry is Proposal {
+  const e = entry as Partial<Proposal> | null;
+  return (
+    typeof e === "object" &&
+    e !== null &&
+    typeof e.id === "string" &&
+    typeof e.createdAt === "number" &&
+    typeof e.status === "string" &&
+    typeof e.agent?.name === "string" &&
+    typeof e.op?.kind === "string" &&
+    (e.op.kind !== "changeSet" ||
+      (Array.isArray(e.op.ops) &&
+        e.op.ops.every((op) => typeof op?.kind === "string")))
+  );
+}
+
+export function getProposal(doc: Y.Doc, id: string): Proposal | undefined {
+  const entry = proposalsMap(doc).get(id);
+  return wellFormed(entry) ? entry : undefined;
 }

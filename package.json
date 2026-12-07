@@ -7,8 +7,9 @@
     "start": "vite build && tsx src/server/index.ts --production",
     "test": "vitest run",
     "test:fuzz": "vitest run --mode fuzz --silent=false tests/convergence.test.ts",
-    "bench": "tsx bench/bench.ts",
+    "bench": "node --expose-gc --import tsx bench/bench.ts",
     "bench:compare": "tsx bench/compare.ts",
+    "bench:diff": "tsx bench/diff.ts",
     "lint": "prettier --check . && eslint . && tsc"
   },
   "license": "MIT",

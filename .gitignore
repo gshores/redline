@@ -3,3 +3,5 @@ dist
 data
 *.pptx
 bench/.old
+# Bench output. The runs PERFORMANCE.md quotes are tracked already.
+bench/results/

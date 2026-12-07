@@ -3,6 +3,7 @@ import {
   EFFECTS,
   ENTRANCE_OF,
   type Part,
+  PULSE_COLOR,
   timeline,
 } from "./animations";
 import { SLIDE_HEIGHT as H, SLIDE_WIDTH as W, type Slide } from "./deck";
@@ -191,7 +192,7 @@ export const PRESET_PATHS: Record<string, Record<string, string>> = {
 };
 
 // The points a path step moves its box through, in px from where it is.
-export function stepPath(step: AnimationStep): [number, number][] {
+function stepPath(step: AnimationStep): [number, number][] {
   if (step.effect === "customPath") return step.path ?? [[0, 0]];
   return pathPoints(PRESET_PATHS[step.effect]?.[step.option] ?? "M 0 0");
 }
@@ -392,7 +393,7 @@ function emphasisLook(step: AnimationStep, p: number): Look {
           0.5;
       break;
     case "colorPulse":
-      look.tint = { color: step.color ?? "#ed7d31", amount: p };
+      look.tint = { color: step.color ?? PULSE_COLOR, amount: p };
       break;
     case "teeter":
       look.rotate = through(
@@ -442,7 +443,7 @@ function combine(a: Look, b: Look): Look {
 
 // Where each part is: how far through it is (0 to 1), or null if it
 // hasn't started.
-type Progress = { part: Part; p: number | null };
+export type Progress = { part: Part; p: number | null };
 
 function lookOf(
   step: AnimationStep,
@@ -476,7 +477,7 @@ function lookOf(
 
 // A part's motion from everything played on it so far. It starts hidden
 // if the first thing to bring it in or take it out brings it in.
-function partMotion(
+export function partMotion(
   slide: Slide,
   played: Progress[],
   r: Rect,
@@ -525,7 +526,7 @@ const NOTHING: PartMotion = { hidden: false, opacity: 1, transform: "" };
 
 // The box's room each paragraph of its text takes, as renderSlideSvg lays
 // it out.
-function paragraphRects(slide: Slide, id: string): Rect[] {
+export function paragraphRects(slide: Slide, id: string): Rect[] {
   const el = slide.elements.find((e) => e.id === id)!;
   const { lines, lineHeight, height, valign } = layoutText(el);
   const top =
@@ -542,6 +543,18 @@ function paragraphRects(slide: Slide, id: string): Rect[] {
   });
   // Descenders sit below the line's box.
   return rects.map((r) => ({ ...r, h: r.h + el.fontSize * (1 - BASELINE) }));
+}
+
+// Items with the same key, in the order they came.
+function groupBy<T, K>(items: T[], key: (item: T) => K): Map<K, T[]> {
+  const groups = new Map<K, T[]>();
+  for (const item of items) {
+    const k = key(item);
+    const group = groups.get(k);
+    if (group) group.push(item);
+    else groups.set(k, [item]);
+  }
+  return groups;
 }
 
 // How every animated box looks `t` ms into click `click` (counting from
@@ -568,9 +581,12 @@ export function slideMotion(slide: Slide, click: number, t: number): Motion {
                 : 1,
       })),
   );
+  // Grouped once, as a box can have thousands of parts when its steps go
+  // by paragraph.
+  const byElement = groupBy(progress, (x) => x.part.elementId);
   const motion: Motion = {};
   for (const el of slide.elements) {
-    const mine = progress.filter((x) => x.part.elementId === el.id);
+    const mine = byElement.get(el.id) ?? [];
     if (mine.length === 0) continue;
     const rect = { x: el.x, y: el.y, w: el.w, h: el.h };
     const box =
@@ -586,7 +602,8 @@ export function slideMotion(slide: Slide, click: number, t: number): Motion {
       continue;
     }
     const rects = paragraphRects(slide, el.id);
-    const of = (k: number) => byParagraph.filter((x) => x.part.paragraph === k);
+    const paragraphs = groupBy(byParagraph, (x) => x.part.paragraph);
+    const of = (k: number) => paragraphs.get(k) ?? [];
     motion[el.id] = {
       box,
       shape: partMotion(slide, of(0), rect, el.id) ?? NOTHING,

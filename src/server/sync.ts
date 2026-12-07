@@ -14,7 +14,7 @@ export const DECK_ID = /^[a-z0-9-]{1,64}$/;
 
 // Opening any ?deck= makes a deck, so without a cap one person could fill the
 // disk with them.
-export const MAX_DECKS = 500;
+const MAX_DECKS = 500;
 // Far bigger than any edit, even pasting in a whole imported deck, and small
 // enough that one message can't run the server out of memory.
 export const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
@@ -57,16 +57,23 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
       return document;
     },
     async onStoreDocument({ document, documentName }) {
-      if (!changed.has(document)) return;
-      changed.delete(document);
-      // A deck file cut short can't be loaded at all, so the deck would be
-      // lost rather than missing its last edits.
-      writeFileAtomically(
-        fileFor(documentName),
-        Y.encodeStateAsUpdate(document),
-      );
+      save(documentName, document);
     },
   });
+
+  function save(name: string, document: Y.Doc) {
+    if (!changed.has(document)) return;
+    changed.delete(document);
+    // A deck file cut short can't be loaded at all, so the deck would be
+    // lost rather than missing its last edits.
+    writeFileAtomically(fileFor(name), Y.encodeStateAsUpdate(document));
+  }
+
+  // Edits wait up to maxDebounce to be stored, so stopping the server
+  // without this loses them, along with suggestions agents were told went in.
+  function saveAll() {
+    for (const [name, document] of hocuspocus.documents) save(name, document);
+  }
 
   const showAgent = createAgentPresence();
 
@@ -152,5 +159,5 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
       );
     });
 
-  return { hocuspocus, decks, attach };
+  return { hocuspocus, decks, attach, saveAll };
 }

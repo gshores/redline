@@ -18,10 +18,20 @@ import {
   MAX_PENDING,
   MAX_SUMMARY,
   MAX_TEXT,
+  MAX_VERSIONS,
   MAX_WAITS,
+  waitingBytes,
 } from "../src/server/mcp";
 import { createSync, MAX_MESSAGE_BYTES } from "../src/server/sync";
-import { readDeck } from "../src/shared/deck";
+import * as Y from "yjs";
+import { readDeck, setBackground } from "../src/shared/deck";
+import {
+  acceptProposal,
+  addProposal,
+  listProposals,
+  reviseProposal,
+} from "../src/shared/proposals";
+import { seedDemoDeck } from "../src/shared/seed";
 import {
   callJson,
   connectAgent,
@@ -203,6 +213,52 @@ describe("agent limits", () => {
     });
   });
 
+  it("stops revising a proposal after its last version", async () => {
+    const { claude, slideId } = await startAgent();
+    const background = { slideId, color: "#ffffff" };
+    type Sent = { proposalId: string; version?: number };
+    let last = await callJson<Sent>(claude, "propose_slide_background", {
+      ...background,
+      summary: "Version 1",
+    });
+    for (let i = 2; i <= MAX_VERSIONS; i++)
+      last = await callJson<Sent>(claude, "propose_slide_background", {
+        ...background,
+        summary: `Version ${i}`,
+        revises: last.proposalId,
+      });
+    expect(last.version).toBe(MAX_VERSIONS);
+    await expect(
+      callJson(claude, "propose_slide_background", {
+        ...background,
+        summary: "One more",
+        revises: last.proposalId,
+      }),
+    ).rejects.toThrow(/more than \d+ versions/);
+    // A new proposal is still fine.
+    await callJson(claude, "propose_slide_background", {
+      ...background,
+      summary: "Fresh",
+    });
+  });
+
+  it("counts every version of an agent's waiting proposals toward its space", () => {
+    const doc = new Y.Doc();
+    seedDemoDeck(doc);
+    const slideId = readDeck(doc).slides[0].id;
+    const claude = { name: "Claude", color: "#f97316" };
+    const op = { kind: "setBackground" as const, slideId, color: "#ffffff" };
+    const size = JSON.stringify(op).length;
+    const first = addProposal(doc, claude, "1", op);
+    const revised = reviseProposal(doc, claude, first.id, "2", op);
+    expect(revised.ok).toBe(true);
+    addProposal(doc, { name: "Sam", color: "#000000" }, "Sam's", op);
+    expect(waitingBytes(listProposals(doc), "Claude")).toBe(2 * size);
+    // Once a person decides, it no longer counts.
+    if (revised.ok) acceptProposal(doc, revised.proposal.id, "Riley");
+    expect(waitingBytes(listProposals(doc), "Claude")).toBe(0);
+  });
+
   it("lets a token wait only a few times at once", async () => {
     const { claude, sam } = await startAgent();
     const waits = Array.from({ length: MAX_WAITS }, () =>
@@ -223,6 +279,26 @@ describe("agent limits", () => {
 });
 
 describe("saving files", () => {
+  it("saves every changed deck at once when the server stops", async () => {
+    const dir = tempDir();
+    const sync = createSync(dir);
+    cleanups.push(() => sync.hocuspocus.closeConnections());
+    const open = await sync.hocuspocus.openDirectConnection("kept");
+    cleanups.push(() => open.disconnect());
+    const slideId = await sync.decks.withDeck("kept", (doc) => {
+      const id = readDeck(doc).slides[0].id;
+      setBackground(doc, id, "#123456");
+      return id;
+    });
+    // Well before the store debounce would write it.
+    sync.saveAll();
+    const saved = new Y.Doc();
+    Y.applyUpdate(saved, readFileSync(join(dir, "decks", "kept.ydoc")));
+    expect(
+      readDeck(saved).slides.find((s) => s.id === slideId)?.background,
+    ).toBe("#123456");
+  });
+
   it("leaves the old file whole when writing the new one fails", () => {
     const dir = tempDir();
     const file = join(dir, "deck.ydoc");

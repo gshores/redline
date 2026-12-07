@@ -16,7 +16,13 @@ import {
   TRIGGERS,
   type Trigger,
 } from "../shared/animations";
-import { newId, setAnimations, type Slide } from "../shared/deck";
+import {
+  newId,
+  setAnimations,
+  SLIDE_HEIGHT,
+  SLIDE_WIDTH,
+  type Slide,
+} from "../shared/deck";
 import { NAMES } from "./Inspector";
 
 const CLASSES: { cls: EffectClass; label: string }[] = [
@@ -28,7 +34,7 @@ const CLASSES: { cls: EffectClass; label: string }[] = [
 
 // What the pane calls a box: its name, else its first line of text, else
 // its kind.
-export function boxName(slide: Slide, id: string): string {
+function boxName(slide: Slide, id: string): string {
   const el = slide.elements.find((e) => e.id === id);
   if (!el) return "A deleted box";
   const text = el.text.split("\n")[0].trim();
@@ -427,8 +433,8 @@ export function AnimationBadges({ slide }: { slide: Slide }) {
           <span
             key={el.id}
             style={{
-              left: `${(el.x / 960) * 100}%`,
-              top: `${(el.y / 540) * 100}%`,
+              left: `${(el.x / SLIDE_WIDTH) * 100}%`,
+              top: `${(el.y / SLIDE_HEIGHT) * 100}%`,
             }}
           >
             {list.join(", ")}

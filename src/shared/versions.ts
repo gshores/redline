@@ -7,6 +7,7 @@ import {
   dropCopies,
   ELEMENT_KEYS,
   hasAllFields,
+  isFiniteNumber,
   newId,
   readDeck,
   sameValue,
@@ -36,10 +37,6 @@ export const AUTO_VERSIONS_KEPT = 20;
 
 export function versionsMap(doc: Y.Doc): Y.Map<Version> {
   return doc.getMap<Version>("versions");
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

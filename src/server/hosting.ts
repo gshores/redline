@@ -59,17 +59,44 @@ const COOKIE = "redline_passcode";
 const THIRTY_DAYS = 30 * 24 * 60 * 60;
 const WRONG_PASSCODE_DELAY_MS = 1000;
 // The delay alone slows one guess at a time, not hundreds sent at once. Past
-// these, wrong passcodes are turned away unchecked until the window ends:
-// from one address, and from everyone together, for guessers with many.
+// GUESSES_PER_ADDRESS, wrong passcodes from one address are turned away
+// unchecked until the window ends. Past GUESSES_IN_ALL, for guessers with
+// many addresses, everyone shares one check at a time, and the wait between
+// them doubles with every GUESSES_IN_ALL more. That holds a crowd to a few
+// hundred guesses a window, where a hard stop would also lock out the owner
+// for the whole window; a flood can still crowd them out, but not for good.
 export const GUESS_WINDOW_MS = 15 * 60 * 1000;
 export const GUESSES_PER_ADDRESS = 10;
 export const GUESSES_IN_ALL = 100;
+export const GUESS_SPACING_MS = 1000;
+// Short enough to guess even at the rates above within days.
+export const SHORT_PASSCODE = 12;
 
-// Wrong guesses this window, counted from its start. A count that only
-// resets keeps the map no bigger than GUESSES_IN_ALL addresses.
+// One person usually has a whole IPv6 /64, so it counts as one address.
+export function guesser(address: string) {
+  const ip = address.replace(/^::ffff:(?=\d+\.)/i, "");
+  if (!ip.includes(":")) return ip;
+  const [head, tail = ""] = ip.toLowerCase().split("::");
+  const front = head ? head.split(":") : [];
+  const back = tail ? tail.split(":") : [];
+  const groups = ip.includes("::")
+    ? [
+        ...front,
+        ...Array(Math.max(0, 8 - front.length - back.length)).fill("0"),
+        ...back,
+      ]
+    : front;
+  return `${groups
+    .slice(0, 4)
+    .map((g) => g.replace(/^0+(?=.)/, ""))
+    .join(":")}::/64`;
+}
+
+// Wrong guesses this window, counted from its start.
 export function createGuessLimit(now = Date.now) {
   let windowStart = now();
   let total = 0;
+  let lastShared = -Infinity;
   const byAddress = new Map<string, number>();
   const roll = () => {
     if (now() - windowStart < GUESS_WINDOW_MS) return;
@@ -80,15 +107,20 @@ export function createGuessLimit(now = Date.now) {
   return {
     blocked(address: string) {
       roll();
-      return (
-        total >= GUESSES_IN_ALL ||
-        (byAddress.get(address) ?? 0) >= GUESSES_PER_ADDRESS
-      );
+      if ((byAddress.get(guesser(address)) ?? 0) >= GUESSES_PER_ADDRESS)
+        return true;
+      if (total < GUESSES_IN_ALL) return false;
+      const spacing =
+        GUESS_SPACING_MS * 2 ** Math.floor(total / GUESSES_IN_ALL - 1);
+      if (now() - lastShared < spacing) return true;
+      lastShared = now();
+      return false;
     },
     wrong(address: string) {
       roll();
       total++;
-      byAddress.set(address, (byAddress.get(address) ?? 0) + 1);
+      const key = guesser(address);
+      byAddress.set(key, (byAddress.get(key) ?? 0) + 1);
     },
   };
 }

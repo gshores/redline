@@ -723,7 +723,8 @@ async function notesOf(slide: Part, zip: JSZip): Promise<string> {
 }
 
 // Reads the slides of a .pptx file into Redline slides. Text, shapes, lines,
-// pictures, colors, fonts and notes come across; tables and charts don't.
+// pictures, colors, fonts, notes, transitions and animations come across;
+// tables and charts don't.
 export async function readPptx(
   data: ArrayBuffer | Uint8Array,
   saveImage: SaveImage,

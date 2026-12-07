@@ -1,4 +1,4 @@
-import { EFFECTS, timeline } from "./animations";
+import { EFFECTS, type Part, timeline } from "./animations";
 import type { Slide, SlideElement } from "./deck";
 import type { LintIssue } from "./lint";
 
@@ -11,8 +11,11 @@ const overlap = (a: SlideElement, b: SlideElement) =>
 // read.
 export function lintAnimations(slide: Slide, number: number): LintIssue[] {
   const issues: LintIssue[] = [];
-  const at = (elementId: string, message: string) =>
-    issues.some((i) => i.elementId === elementId && i.message === message) ||
+  const seen = new Set<string>();
+  const at = (elementId: string, message: string) => {
+    const key = JSON.stringify([elementId, message]);
+    if (seen.has(key)) return;
+    seen.add(key);
     issues.push({
       kind: "animation",
       slideId: slide.id,
@@ -20,6 +23,7 @@ export function lintAnimations(slide: Slide, number: number): LintIssue[] {
       elementId,
       message,
     });
+  };
   const boxes = new Map(slide.elements.map((el) => [el.id, el]));
   const name = (n: number) => `Animation ${n + 1}`;
 
@@ -52,22 +56,66 @@ export function lintAnimations(slide: Slide, number: number): LintIssue[] {
   });
 
   // Text coming, going or moving over another box that's doing the same.
+  // A step that goes by paragraph has a part per paragraph, so comparing
+  // every pair of parts took seconds on long text. Instead, each part is
+  // only checked against the steps before it in its click, and only when
+  // it starts before something earlier ends. Each step's parts in a click
+  // share its duration and start one after another (see timeline), so the
+  // first that overlaps it is found by binary search. Issues come out in
+  // the order comparing every pair would find them: by the earlier part,
+  // then the later one.
   const moving = (step: number) =>
     EFFECTS[slide.animations[step].effect].class !== "emphasis";
   for (const click of timeline(slide)) {
     const parts = click.parts.filter((p) => moving(p.step));
-    parts.forEach((a, i) => {
-      for (const b of parts.slice(i + 1)) {
-        if (a.elementId === b.elementId) continue;
-        const [ea, eb] = [boxes.get(a.elementId), boxes.get(b.elementId)];
-        if (!ea || !eb || !(ea.text || eb.text) || !overlap(ea, eb)) continue;
-        if (a.start < b.end && b.start < a.end)
-          at(
-            b.elementId,
-            `${name(b.step)} plays over the same spot as ${name(a.step).toLowerCase()} at the same moment, so the text is hard to read. Start one after the other.`,
-          );
-      }
+    // Each step's parts are side by side in the click.
+    const runs: { from: number; to: number }[] = [];
+    parts.forEach((p, i) => {
+      if (i > 0 && parts[i - 1].step === p.step) runs[runs.length - 1].to++;
+      else runs.push({ from: i, to: i + 1 });
     });
+    const found: { a: Part; b: Part; i: number; j: number }[] = [];
+    let latestEnd = -Infinity;
+    for (const run of runs) {
+      for (let j = run.from; j < run.to; j++) {
+        const b = parts[j];
+        if (b.start < latestEnd) {
+          for (const earlier of runs) {
+            if (earlier === run) break;
+            const i = firstEndingAfter(parts, earlier, b.start);
+            if (i === earlier.to) continue;
+            const a = parts[i];
+            if (a.elementId === b.elementId || !(a.start < b.end)) continue;
+            const [ea, eb] = [boxes.get(a.elementId), boxes.get(b.elementId)];
+            if (!ea || !eb || !(ea.text || eb.text) || !overlap(ea, eb))
+              continue;
+            found.push({ a, b, i, j });
+          }
+        }
+        latestEnd = Math.max(latestEnd, b.end);
+      }
+    }
+    found.sort((x, y) => x.i - y.i || x.j - y.j);
+    for (const { a, b } of found)
+      at(
+        b.elementId,
+        `${name(b.step)} plays over the same spot as ${name(a.step).toLowerCase()} at the same moment, so the text is hard to read. Start one after the other.`,
+      );
   }
   return issues;
+}
+
+// The first part in the run that ends after `time`, or `run.to` if none.
+function firstEndingAfter(
+  parts: Part[],
+  run: { from: number; to: number },
+  time: number,
+): number {
+  let [lo, hi] = [run.from, run.to];
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (parts[mid].end > time) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
 }

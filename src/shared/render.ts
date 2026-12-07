@@ -189,7 +189,8 @@ function measurer(
 }
 
 export interface RenderOptions {
-  // Outline these boxes in the given color (used for agent proposals).
+  // Outline these boxes in the given color (for agent proposals and changes
+  // between versions).
   highlights?: Record<string, string>;
   // How animated boxes look at one moment of the slide's animations.
   motion?: Motion;

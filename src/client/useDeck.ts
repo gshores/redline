@@ -1,4 +1,4 @@
-import { HocuspocusProvider } from "@hocuspocus/provider";
+import { HocuspocusProvider, WebSocketStatus } from "@hocuspocus/provider";
 import { useEffect, useReducer, useState } from "react";
 import * as Y from "yjs";
 import { type AgentPresence, agentDoing } from "../shared/presence";
@@ -36,6 +36,7 @@ export interface Connection {
 export function useDeck(deckId: string) {
   const [connection, setConnection] = useState<Connection | null>(null);
   const [synced, setSynced] = useState(false);
+  const [online, setOnline] = useState(true);
   // Counted apart, so the editor can skip re-reading the deck when only
   // someone's presence changed, such as their pointer moving.
   const [revision, onDocChange] = useReducer((n: number) => n + 1, 0);
@@ -43,17 +44,32 @@ export function useDeck(deckId: string) {
 
   useEffect(() => {
     const doc = new Y.Doc();
+    // The provider counts its first sync as an unsent change, so before it
+    // finishes there is nothing of the person's to lose.
+    let ready = false;
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const provider = new HocuspocusProvider({
       url: `${protocol}//${location.host}/collab`,
       name: deckId,
       document: doc,
-      onSynced: () => setSynced(true),
+      onSynced: () => {
+        ready = true;
+        setSynced(true);
+      },
     });
     doc.on("update", onDocChange);
     provider.on("awarenessChange", onPresenceChange);
+    provider.on("status", ({ status }: { status: WebSocketStatus }) =>
+      setOnline(status === WebSocketStatus.Connected),
+    );
+    // Edits made while offline live only in this tab until it reconnects.
+    const onLeave = (e: BeforeUnloadEvent) => {
+      if (ready && provider.hasUnsyncedChanges) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", onLeave);
     setConnection({ doc, provider });
     return () => {
+      window.removeEventListener("beforeunload", onLeave);
       setSynced(false);
       provider.destroy();
       doc.destroy();
@@ -67,5 +83,10 @@ export function useDeck(deckId: string) {
         peers.push({ clientId, ...state });
     }
   }
-  return { connection: synced ? connection : null, peers, revision };
+  return {
+    connection: synced ? connection : null,
+    peers,
+    revision,
+    online,
+  };
 }

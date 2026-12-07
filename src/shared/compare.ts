@@ -1,9 +1,10 @@
-import type {
-  Deck,
-  NumberLink,
-  Slide,
-  SlideElement,
-  SourceTable,
+import {
+  type Deck,
+  type NumberLink,
+  sameValue,
+  type Slide,
+  type SlideElement,
+  type SourceTable,
 } from "./deck";
 import { opsOf, type Proposal } from "./proposals";
 import type { Version } from "./versions";
@@ -36,7 +37,8 @@ export interface SlideDiff {
   // 0-based positions in each deck, or null where the slide isn't there.
   beforeIndex: number | null;
   afterIndex: number | null;
-  // Background and notes.
+  // Every slide field but its boxes: background, notes, transition and
+  // animations.
   changes: PropertyChange[];
   elements: ElementDiff[];
 }
@@ -60,9 +62,6 @@ export interface DeckDiff {
   slides: SlideDiff[];
   tables: TableDiff[];
 }
-
-const same = (a: unknown, b: unknown) =>
-  JSON.stringify(a) === JSON.stringify(b);
 
 // The ids that kept their order from one list to the other: the longest
 // common subsequence. Everything else that's in both lists was moved.
@@ -106,7 +105,7 @@ function changedFields<T extends object>(
       before: (before as Record<string, unknown>)[key],
       after: (after as Record<string, unknown>)[key],
     }))
-    .filter((change) => !same(change.before, change.after));
+    .filter((change) => !sameValue(change.before, change.after));
 }
 
 function diffElements(
@@ -438,7 +437,7 @@ export function slideHistory(
       ? "first"
       : !previous.slide
         ? "added"
-        : same(previous.slide, slide)
+        : sameValue(previous.slide, slide)
           ? "same"
           : "changed";
     if (slide && (kind !== "same" || version === now)) {

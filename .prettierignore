@@ -5,3 +5,4 @@ package-lock.json
 mvp_spec.md
 CLAUDE.md
 .claude
+bench/results

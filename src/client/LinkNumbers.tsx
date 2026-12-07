@@ -60,9 +60,8 @@ export function LinkNumbers(props: {
 
   const preview = (() => {
     const [tableId, row, col] = cell.split(":");
-    const t = tables.find((x) => x.id === tableId);
-    const value = t?.cells[Number(row)]?.[Number(col)];
-    return value === undefined ? null : formatNumber(value, format);
+    const value = getCell({ tables }, tableId, Number(row), Number(col));
+    return value === null ? null : formatNumber(value, format);
   })();
 
   return (

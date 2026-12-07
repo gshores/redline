@@ -1,5 +1,4 @@
 import { HocuspocusProvider } from "@hocuspocus/provider";
-import express from "express";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -8,7 +7,6 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
-import { mcpRouter } from "../src/server/mcp";
 import { createAgentPresence } from "../src/server/presence";
 import { createSync } from "../src/server/sync";
 import { elementVersion, readDeck } from "../src/shared/deck";
@@ -204,17 +202,11 @@ describe("an agent waiting for asks and working on one", () => {
   it("doesn't show an agent on the ask of another with the same name", async () => {
     const decks = memoryDecks();
     const twin = { token: "rl_test_twin", name: CLAUDE.name, color: "#123456" };
-    const app = express();
-    app.use(
-      mcpRouter(
-        () => [...saved(CLAUDE), { ...saved(twin)[0], id: "twin" }],
-        decks,
-      ),
-    );
-    const server = app.listen(0);
-    cleanups.push(() => new Promise<void>((r) => server.close(() => r())));
-    await new Promise((resolve) => server.once("listening", resolve));
-    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+    const { url, close } = await startMcpOnly(decks, () => [
+      ...saved(CLAUDE),
+      { ...saved(twin)[0], id: "twin" },
+    ]);
+    cleanups.push(close);
     const doc = await decks.withDeck("demo", (d) => d);
     const asked = askAgent(doc, "Add a closing slide", {}, "Sam");
 
@@ -337,22 +329,16 @@ describe("agent presence in a deck's awareness", () => {
     cleanups.push(() => editor.destroy());
     await new Promise<void>((resolve) => editor.on("synced", () => resolve()));
 
-    const app = express();
-    app.use(mcpRouter(() => saved(CLAUDE), sync.decks));
-    const mcpServer = app.listen(0);
-    cleanups.push(() => new Promise<void>((r) => mcpServer.close(() => r())));
-    await new Promise((resolve) => mcpServer.once("listening", resolve));
-    const agent = await connectAgent(
-      `http://127.0.0.1:${(mcpServer.address() as AddressInfo).port}/mcp`,
-    );
+    const mcp = await startMcpOnly(sync.decks);
+    cleanups.push(mcp.close);
+    const agent = await connectAgent(mcp.url);
     cleanups.push(() => agent.close());
 
     const before = Y.encodeStateVector(doc);
     await agent.callTool({ name: "render_slide", arguments: { slide: 2 } });
 
     const awareness = editor.awareness!;
-    for (let i = 0; i < 200 && othersIn(awareness).length === 0; i++)
-      await new Promise((resolve) => setTimeout(resolve, 10));
+    await until(() => othersIn(awareness).length > 0);
     expect(othersIn(awareness)).toEqual([
       expect.objectContaining({
         user: { name: "Claude", color: CLAUDE.color },

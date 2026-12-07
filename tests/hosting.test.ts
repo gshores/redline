@@ -10,8 +10,10 @@ import { WebSocket } from "ws";
 import {
   createGuessLimit,
   GUESS_WINDOW_MS,
+  GUESS_SPACING_MS,
   GUESSES_IN_ALL,
   GUESSES_PER_ADDRESS,
+  guesser,
   knownHost,
   mcpAddCommand,
   passcodeGate,
@@ -200,7 +202,7 @@ describe("passcode gate", () => {
 });
 
 describe("guessing the passcode", () => {
-  it("turns away an address after a few wrong guesses, and everyone after many", () => {
+  it("turns away an address after a few wrong guesses, and slows everyone after many", () => {
     let now = 0;
     const guesses = createGuessLimit(() => now);
     for (let i = 0; i < GUESSES_PER_ADDRESS; i++) {
@@ -211,10 +213,34 @@ describe("guessing the passcode", () => {
     expect(guesses.blocked("b")).toBe(false);
     for (let i = GUESSES_PER_ADDRESS; i < GUESSES_IN_ALL; i++)
       guesses.wrong(`address ${i}`);
-    expect(guesses.blocked("b")).toBe(true);
+    // Past the budget for everyone, one check a second gets through, so
+    // the owner can still get in.
+    expect(guesses.blocked("b")).toBe(false);
+    expect(guesses.blocked("c")).toBe(true);
+    now += GUESS_SPACING_MS;
+    expect(guesses.blocked("c")).toBe(false);
+    // The wait doubles with every hundred more wrong guesses.
+    for (let i = 0; i < GUESSES_IN_ALL; i++) guesses.wrong(`more ${i}`);
+    now += GUESS_SPACING_MS;
+    expect(guesses.blocked("d")).toBe(true);
+    now += GUESS_SPACING_MS;
+    expect(guesses.blocked("d")).toBe(false);
     now += GUESS_WINDOW_MS;
     expect(guesses.blocked("a")).toBe(false);
     expect(guesses.blocked("b")).toBe(false);
+    expect(guesses.blocked("c")).toBe(false);
+  });
+
+  it("counts an IPv6 /64 as one address", () => {
+    const guesses = createGuessLimit(() => 0);
+    for (let i = 0; i < GUESSES_PER_ADDRESS; i++)
+      guesses.wrong(`2001:db8:1:2::${i.toString(16)}`);
+    expect(guesses.blocked("2001:db8:1:2:aaaa:bbbb:cccc:dddd")).toBe(true);
+    expect(guesses.blocked("2001:0db8:0001:0002::ffff")).toBe(true);
+    expect(guesses.blocked("2001:db8:1:3::1")).toBe(false);
+    expect(guesser("::ffff:10.0.0.1")).toBe("10.0.0.1");
+    expect(guesser("10.0.0.1")).toBe("10.0.0.1");
+    expect(guesser("::1")).toBe("0:0:0:0::/64");
   });
 
   it("answers 429 without checking once an address has guessed too often", async () => {

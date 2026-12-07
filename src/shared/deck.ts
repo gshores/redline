@@ -226,7 +226,7 @@ function defaultsFor(type: ElementType) {
   return DEFAULTS.get(type)!;
 }
 
-function isFiniteNumber(value: unknown): value is number {
+export function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
@@ -326,8 +326,18 @@ export function tablesMap(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
   return doc.getMap<Y.Map<unknown>>("tables");
 }
 
-function elementsOf(slide: Y.Map<unknown>): Y.Array<Y.Map<unknown>> {
-  return slide.get("elements") as Y.Array<Y.Map<unknown>>;
+// Any client can write anything into the document. A slide whose boxes
+// aren't a list reads as having none, so one bad value can't stop edits and
+// accepts everywhere else in the deck, as it can't stop readDeck.
+function elementsOf(slide: Y.Map<unknown>): Y.Array<Y.Map<unknown>> | null {
+  const elements = slide.get("elements");
+  return elements instanceof Y.Array ? elements : null;
+}
+
+function boxesOf(slide: Y.Map<unknown>): Y.Map<unknown>[] {
+  return (elementsOf(slide)?.toArray() ?? []).filter(
+    (el) => el instanceof Y.Map,
+  );
 }
 
 // Fields in a fixed order, so every client reads the same JSON no matter the
@@ -452,18 +462,40 @@ export function dropCopies(doc: Y.Doc): void {
   });
 }
 
+// Positions people and agents see skip entries that aren't slides or boxes,
+// which any client can write. These turn one into the list's own and back.
+function rawIndex<T>(list: Y.Array<T>, shown: number): number {
+  let seen = 0;
+  for (let i = 0; i < list.length; i++) {
+    if (!(list.get(i) instanceof Y.Map)) continue;
+    if (seen === shown) return i;
+    seen++;
+  }
+  return list.length;
+}
+
+function shownIndex<T>(list: Y.Array<T>, raw: number): number {
+  return list.slice(0, raw).filter((item) => item instanceof Y.Map).length;
+}
+
 export function findSlide(doc: Y.Doc, slideId: string) {
   const slides = slidesArray(doc).toArray();
-  const index = slides.findIndex((slide) => slide.get("id") === slideId);
+  const index = slides.findIndex(
+    (slide) => slide instanceof Y.Map && slide.get("id") === slideId,
+  );
   return index >= 0 ? { slide: slides[index], index } : null;
 }
 
 export function findElement(doc: Y.Doc, elementId: string) {
   for (const slide of shownSlides(doc)) {
+    const elements = elementsOf(slide);
+    if (!elements) continue;
     // One toArray is about twice as fast as calling get(i) for each box.
-    const elements = elementsOf(slide).toArray();
-    const index = elements.findIndex((el) => el.get("id") === elementId);
-    if (index >= 0) return { slide, element: elements[index], index };
+    const boxes = elements.toArray();
+    const index = boxes.findIndex(
+      (el) => el instanceof Y.Map && el.get("id") === elementId,
+    );
+    if (index >= 0) return { slide, elements, element: boxes[index], index };
   }
   return null;
 }
@@ -513,8 +545,11 @@ export function addSlide(
     const elements = new Y.Array<Y.Map<unknown>>();
     elements.push((options.elements ?? []).map(elementToYMap));
     slide.set("elements", elements);
-    const index = Math.min(options.index ?? slides.length, slides.length);
-    slides.insert(Math.max(0, index), [slide]);
+    const index =
+      options.index === undefined
+        ? slides.length
+        : rawIndex(slides, Math.max(0, options.index));
+    slides.insert(index, [slide]);
     const made = options.note ? editorChange(doc, options.note) : null;
     if (made)
       for (const el of options.elements ?? []) recordMade(doc, el.id, made);
@@ -625,7 +660,7 @@ export function duplicateSlide(doc: Y.Doc, slideId: string): string | null {
     dropCopies(doc);
     const found = findSlide(doc, slideId);
     if (!found) return;
-    const originals = elementsOf(found.slide).map(elementToJSON);
+    const originals = boxesOf(found.slide).map(elementToJSON);
     const copies = originals.map((el) => copyElement(el, newId()));
     id = addSlide(doc, {
       index: found.index + 1,
@@ -663,9 +698,10 @@ export function moveSlide(
     const found = findSlide(doc, slideId);
     if (!found) return;
     const slides = slidesArray(doc);
-    const index = Math.max(0, Math.min(toIndex, slides.length - 1));
-    if (index === found.index) return;
-    const elements = elementsOf(found.slide).map(elementToJSON);
+    const count = shownIndex(slides, slides.length);
+    const index = Math.max(0, Math.min(toIndex, count - 1));
+    if (index === shownIndex(slides, found.index)) return;
+    const elements = boxesOf(found.slide).map(elementToJSON);
     const background = found.slide.get("background") as string | undefined;
     const notes = found.slide.get("notes") as string | undefined;
     const transition = transitionOf(found.slide);
@@ -712,8 +748,15 @@ export function addElement(
   doc.transact(() => {
     const found = findSlide(doc, slideId);
     if (!found) return;
+    let elements = elementsOf(found.slide);
+    // A slide whose list of boxes some client broke shows none, so starting
+    // a new list loses nothing, and the box people accepted does appear.
+    if (!elements) {
+      elements = new Y.Array<Y.Map<unknown>>();
+      found.slide.set("elements", elements);
+    }
     const el = { ...defaultElement(fields.type), ...fields, id };
-    elementsOf(found.slide).push([elementToYMap(el)]);
+    elements.push([elementToYMap(el)]);
     if (made) recordMade(doc, id, made);
     added = true;
   });
@@ -752,7 +795,7 @@ export function duplicateElement(doc: Y.Doc, elementId: string): string | null {
     if (!found) return;
     const el = elementToJSON(found.element);
     id = newId();
-    elementsOf(found.slide).push([
+    found.elements.push([
       elementToYMap({ ...copyElement(el, id), x: el.x + 20, y: el.y + 20 }),
     ]);
     const made = editorChange(doc, "Duplicated");
@@ -773,12 +816,13 @@ export function moveElement(
     dropCopies(doc);
     const found = findElement(doc, elementId);
     if (!found) return;
-    const elements = elementsOf(found.slide);
-    const index = Math.max(0, Math.min(toIndex, elements.length - 1));
-    if (index === found.index) return;
+    const { elements } = found;
+    const count = shownIndex(elements, elements.length);
+    const index = Math.max(0, Math.min(toIndex, count - 1));
+    if (index === shownIndex(elements, found.index)) return;
     const el = elementToJSON(found.element);
     elements.delete(found.index, 1);
-    elements.insert(index, [elementToYMap(el)]);
+    elements.insert(rawIndex(elements, index), [elementToYMap(el)]);
     moved = true;
   });
   return moved;
@@ -788,7 +832,7 @@ export function deleteElement(doc: Y.Doc, elementId: string): void {
   doc.transact(() => {
     dropCopies(doc);
     const found = findElement(doc, elementId);
-    if (found) elementsOf(found.slide).delete(found.index, 1);
+    if (found) found.elements.delete(found.index, 1);
   });
 }
 
@@ -823,8 +867,10 @@ export function setCell(
 ): void {
   doc.transact(() => {
     const table = tablesMap(doc).get(tableId);
-    if (!table) return;
-    (table.get("cells") as Y.Map<string>).set(`${row}:${col}`, value);
+    if (!(table instanceof Y.Map)) return;
+    const cells = table.get("cells");
+    if (!(cells instanceof Y.Map)) return;
+    cells.set(`${row}:${col}`, value);
     if (row >= (table.get("rows") as number)) table.set("rows", row + 1);
     if (col >= (table.get("cols") as number)) table.set("cols", col + 1);
   });

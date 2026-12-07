@@ -155,7 +155,7 @@ export type EffectType = keyof typeof EFFECTS;
 export const EFFECT_TYPES = Object.keys(EFFECTS) as EffectType[];
 
 // The entrance each exit plays backward, and back.
-export const MIRRORS: Partial<Record<EffectType, EffectType>> = {
+const MIRRORS: Partial<Record<EffectType, EffectType>> = {
   appear: "disappear",
   fade: "fadeOut",
   flyIn: "flyOut",
@@ -240,10 +240,7 @@ function pathWithDefaults(value: unknown): [number, number][] {
 // A step as the deck holds it. Anyone can write anything into the shared
 // document, so a step that isn't one is dropped, and a bad option or time
 // reads as the effect's default.
-export function stepWithDefaults(
-  value: unknown,
-  i: number,
-): AnimationStep | null {
+function stepWithDefaults(value: unknown, i: number): AnimationStep | null {
   const s = (
     typeof value === "object" && value !== null ? value : {}
   ) as Partial<Record<keyof AnimationStep, unknown>>;

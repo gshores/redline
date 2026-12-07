@@ -63,15 +63,6 @@ export function whoHears(peers: Presence[]): Hearing {
   };
 }
 
-// Agents answering an ask right now. They stopped listening only for that,
-// so an ask made meanwhile is heard once they're done.
-export function answeringAgents(peers: Presence[]): string[] {
-  const names = peers
-    .filter((p) => p.agent && p.request && p.activity !== "listening")
-    .map((p) => p.user?.name ?? "An agent");
-  return [...new Set(names)];
-}
-
 // An open ask says whether anyone will hear it, so nobody waits on an agent
 // that isn't listening.
 export function requestStatus(
