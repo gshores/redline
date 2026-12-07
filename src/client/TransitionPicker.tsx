@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type * as Y from "yjs";
 import {
   setTransition,
@@ -6,16 +6,17 @@ import {
   type Slide,
 } from "../shared/deck";
 import {
+  type CodeTransition,
   type Custom3d,
+  DEFAULT_CODE,
   DEFAULT_CUSTOM,
-  DEFAULT_LETTERS,
   defaultTransition,
   describeTransition,
   type Fallback,
   FALLBACK_TYPES,
-  type Letters,
+  MAX_CODE_NAME,
   MAX_DURATION,
-  MAX_LETTERS,
+  MAX_SOURCE,
   type Transition,
   TRANSITION_TYPES,
   TRANSITIONS,
@@ -31,12 +32,6 @@ const ANGLES: { key: "rotateX" | "rotateY" | "rotateZ"; label: string }[] = [
   { key: "rotateZ", label: "Spin" },
 ];
 
-const PHASES: { key: "crumple" | "hold" | "expand"; label: string }[] = [
-  { key: "crumple", label: "Crumple" },
-  { key: "hold", label: "Hold" },
-  { key: "expand", label: "Unfold" },
-];
-
 // How long the pointer rests on an effect before it plays, so passing over
 // the gallery doesn't start a dozen previews.
 const HOVER_MS = 250;
@@ -44,7 +39,7 @@ const HOVER_MS = 250;
 // What PowerPoint will play, said plainly, since only some of it is exact.
 function exportNote(t: Transition): string {
   if (t.type === "none") return "";
-  const fallback = t.custom?.fallback ?? t.letters?.fallback;
+  const fallback = t.custom?.fallback ?? t.code?.fallback;
   if (fallback)
     return `Redline only. PowerPoint can't play it, so the exported file plays ${TRANSITIONS[fallback].label} instead. Redline reads it back as it was.`;
   if (t.type === "morph")
@@ -76,6 +71,37 @@ function FallbackSelect({
   );
 }
 
+// A code transition's source, edited as a draft and saved with a button,
+// since half-typed code can't play.
+function CodeEditor({
+  source,
+  onSave,
+}: {
+  source: string;
+  onSave: (source: string) => void;
+}) {
+  const [draft, setDraft] = useState(source);
+  return (
+    <label>
+      Code
+      <textarea
+        className="code-source"
+        rows={12}
+        spellCheck={false}
+        maxLength={MAX_SOURCE}
+        value={draft}
+        placeholder={`function frame(t, scene) {
+  // Draw on scene.canvas, from scene.from to scene.to.
+}`}
+        onChange={(e) => setDraft(e.target.value)}
+      />
+      <button disabled={draft === source} onClick={() => onSave(draft)}>
+        Save and play
+      </button>
+    </label>
+  );
+}
+
 // The slide's transition: PowerPoint's gallery, where resting on an effect
 // plays it on the slide and clicking picks it, then its effect options and
 // length, played on the slide as they change.
@@ -96,8 +122,14 @@ export function TransitionPicker({
   };
   const setCustom = (next: Partial<Custom3d>) =>
     change({ custom: { ...(t.custom ?? DEFAULT_CUSTOM), ...next } });
-  const setLetters = (next: Partial<Letters>) =>
-    change({ letters: { ...(t.letters ?? DEFAULT_LETTERS), ...next } });
+  const setCode = (next: Partial<CodeTransition>, play = true) => {
+    const updated = transitionWithDefaults({
+      ...t,
+      code: { ...(t.code ?? DEFAULT_CODE), ...next },
+    });
+    setTransition(doc, slide.id, updated);
+    if (play) onPlay(updated);
+  };
   const { options } = TRANSITIONS[t.type];
   const hover = useRef<ReturnType<typeof setTimeout>>(undefined);
   const stopHover = () => clearTimeout(hover.current);
@@ -140,23 +172,21 @@ export function TransitionPicker({
               </select>
             </label>
           )}
-          {t.type !== "letters" && (
-            <label>
-              Seconds
-              <input
-                type="number"
-                min={0}
-                max={MAX_DURATION / 1000}
-                step={0.25}
-                value={t.duration / 1000}
-                onChange={(e) => {
-                  const seconds = Number(e.target.value);
-                  if (Number.isFinite(seconds) && seconds >= 0)
-                    change({ duration: Math.round(seconds * 1000) });
-                }}
-              />
-            </label>
-          )}
+          <label>
+            Seconds
+            <input
+              type="number"
+              min={0}
+              max={MAX_DURATION / 1000}
+              step={0.25}
+              value={t.duration / 1000}
+              onChange={(e) => {
+                const seconds = Number(e.target.value);
+                if (Number.isFinite(seconds) && seconds >= 0)
+                  change({ duration: Math.round(seconds * 1000) });
+              }}
+            />
+          </label>
         </div>
       )}
       {t.type === "custom3d" && t.custom && (
@@ -191,88 +221,28 @@ export function TransitionPicker({
           />
         </div>
       )}
-      {t.type === "letters" && t.letters && (
+      {t.type === "code" && t.code && (
         <div className="custom-3d">
+          <p className="hint">
+            Written from scratch, usually by an agent: ask one for any effect
+            you can describe. It runs walled off from the page and the network.
+          </p>
           <label>
-            Word
+            Name
             <input
-              value={t.letters.text}
-              maxLength={MAX_LETTERS}
-              placeholder="The first word of the deck's title"
-              onChange={(e) => setLetters({ text: e.target.value })}
+              value={t.code.name}
+              maxLength={MAX_CODE_NAME}
+              onChange={(e) => setCode({ name: e.target.value }, false)}
             />
           </label>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={t.letters.colors.length === 0}
-              onChange={(e) =>
-                setLetters({
-                  colors: e.target.checked
-                    ? []
-                    : ["#fb7185", "#fbbf24", "#34d399", "#60a5fa"],
-                })
-              }
-            />
-            Colors from the slides
-          </label>
-          {t.letters.colors.length > 0 && (
-            <div className="letter-colors">
-              {t.letters.colors.map((color, i) => (
-                <input
-                  key={i}
-                  type="color"
-                  aria-label={`Letter color ${i + 1}`}
-                  value={color}
-                  onChange={(e) =>
-                    setLetters({
-                      colors: t.letters!.colors.map((c, j) =>
-                        j === i ? e.target.value : c,
-                      ),
-                    })
-                  }
-                />
-              ))}
-            </div>
-          )}
-          <label>
-            Depth {t.letters.depth} px
-            <input
-              type="range"
-              min={0}
-              max={200}
-              step={10}
-              value={t.letters.depth}
-              onChange={(e) => setLetters({ depth: Number(e.target.value) })}
-            />
-          </label>
-          <label>
-            Tile size {t.letters.tile} px
-            <input
-              type="range"
-              min={12}
-              max={80}
-              step={2}
-              value={t.letters.tile}
-              onChange={(e) => setLetters({ tile: Number(e.target.value) })}
-            />
-          </label>
-          {PHASES.map(({ key, label }) => (
-            <label key={key}>
-              {label} {+(t.letters![key] / 1000).toFixed(2)} s
-              <input
-                type="range"
-                min={0}
-                max={5000}
-                step={100}
-                value={t.letters![key]}
-                onChange={(e) => setLetters({ [key]: Number(e.target.value) })}
-              />
-            </label>
-          ))}
+          <CodeEditor
+            key={slide.id}
+            source={t.code.source}
+            onSave={(source) => setCode({ source })}
+          />
           <FallbackSelect
-            value={t.letters.fallback}
-            onChange={(fallback) => setLetters({ fallback })}
+            value={t.code.fallback}
+            onChange={(fallback) => setCode({ fallback })}
           />
         </div>
       )}
@@ -294,7 +264,8 @@ export function TransitionPicker({
                   onClick={() => pick(type)}
                   onMouseEnter={() => {
                     stopHover();
-                    if (type !== "none")
+                    // Code has nothing to play until someone writes it.
+                    if (type !== "none" && (type !== "code" || t.code?.source))
                       hover.current = setTimeout(
                         () =>
                           onPlay(type === t.type ? t : defaultTransition(type)),

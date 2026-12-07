@@ -464,7 +464,7 @@ export function transitionPlan(
   switch (type) {
     case "none":
     case "morph":
-    case "letters":
+    case "code":
       return build([still("to")]);
     case "cut":
       return option === "black"

@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import type { Slide } from "../shared/deck";
 import { renderSlideSvg } from "../shared/render";
 import type { Transition } from "../shared/transitions";
-import { playLetters } from "./playLetters";
+import { playCode } from "./playCode";
 import { morphFrame, seedOf, transitionPlan } from "./transitionFrames";
 
 // Keyframes per layer; enough that curves and clips look smooth.
@@ -17,18 +17,15 @@ function layerDiv(svg: string): HTMLDivElement {
 
 // Plays one transition from `from` (null before the first slide, which
 // comes in from black) to `to`, filling its parent, then calls onDone.
-// `word` is what a letters transition spells when it names no word.
 export function TransitionPlayer({
   from,
   to,
   transition,
-  word,
   onDone,
 }: {
   from: Slide | null;
   to: Slide;
   transition: Transition;
-  word: string;
   onDone: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -46,13 +43,13 @@ export function TransitionPlayer({
       return;
     }
 
-    if (transition.letters) {
-      const stop = playLetters(
+    if (transition.code) {
+      const stop = playCode(
         stage,
         from,
         to,
-        transition.letters,
-        word,
+        transition.code.source,
+        transition.duration,
         seedOf(to.id),
         finish,
       );

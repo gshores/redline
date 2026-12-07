@@ -54,11 +54,10 @@ import {
   requestsMap,
 } from "../shared/requests";
 import {
-  DEFAULT_LETTERS,
   FALLBACK_TYPES,
+  MAX_CODE_NAME,
   MAX_DURATION,
-  MAX_LETTERS,
-  MAX_PHASE,
+  MAX_SOURCE,
   TRANSITION_TYPES,
   TRANSITIONS,
   type TransitionType,
@@ -198,7 +197,29 @@ const colorField = z
   .regex(/^#[0-9a-fA-F]{6}$/)
   .describe('Hex color like "#0f172a".');
 
-const LETTERS = `letters is Redline's own: the old slide crumples into tiles of itself that tumble together into solid 3D block letters spelling \`letters.text\` (up to ${MAX_LETTERS} characters; leave it out for the first word of the deck's title), the word turns in 3D, then it bursts and the tiles fly out and unfold into the new slide. In \`letters\`: colors (hex colors the letters take in turn; leave out to take them from the slides), depth (how deep the letters are, 0 to 200 px), tile (each tile's edge, 12 to 80 px; smaller is finer and busier), crumple, hold and expand (each phase in ms; the transition's length is their sum, so \`duration\` is ignored). Defaults: depth ${DEFAULT_LETTERS.depth}, tile ${DEFAULT_LETTERS.tile}, crumple ${DEFAULT_LETTERS.crumple}, hold ${DEFAULT_LETTERS.hold}, expand ${DEFAULT_LETTERS.expand}. PowerPoint can't play it, so the exported file plays \`letters.fallback\` (crush unless you say) instead; Redline's own import reads the settings back.`;
+const CODE = `code is a transition you write from scratch, in JavaScript, when no ready-made one does what you want: tiles that crumple into 3D letters, a slide that burns away, anything you can draw. \`code.source\` must define \`function frame(t, scene)\`, called once per display frame as t goes from 0 to 1 over \`duration\` ms (the last call has t = 1), and may define \`function setup(scene)\`, called once before. \`scene\` has canvas (an OffscreenCanvas the size of the slide on screen: call getContext("2d") or getContext("webgl2") once, in setup or on the first frame, and keep it on scene), width and height (its size in pixels), from and to (ImageBitmaps of the old and new slides at that size; from is null before the first slide), duration (ms) and seed (a number to seed your own random numbers so it plays the same way each time). Draw the whole canvas every frame, starting from black. When it ends, the new slide shows as it is, so end with \`to\` drawn whole. It runs in a worker inside a sandbox: no DOM, no network, no access to the deck; system fonts work with fillText, so you can draw a word offscreen and sample its letters. At most ${MAX_SOURCE} characters, and keep each frame quick (a few thousand drawImage calls is fine at 60 fps). A person plays it before accepting; if it throws or stops drawing, the slide says so and the new slide comes on. Name it in \`code.name\`, like "Crumple into letters". PowerPoint can't play code, so the exported file plays \`code.fallback\` (fade unless you say) instead; Redline's own import reads the code back.`;
+
+// A small whole example of a code transition, for agents to start from.
+const CODE_EXAMPLE = `function frame(t, scene) {
+  const g = (scene.g ??= scene.canvas.getContext("2d"));
+  const { width: w, height: h, from, to } = scene;
+  g.fillStyle = "#000";
+  g.fillRect(0, 0, w, h);
+  // Twelve strips turn over one after another, the new slide on their backs.
+  const strips = 12;
+  const sw = w / strips;
+  for (let i = 0; i < strips; i++) {
+    const k = Math.min(1, Math.max(0, t * 1.6 - i * 0.05));
+    const turn = Math.cos(Math.PI * k);
+    const image = turn > 0 ? from : to;
+    if (!image) continue;
+    g.save();
+    g.translate((i + 0.5) * sw, 0);
+    g.scale(Math.max(Math.abs(turn), 0.001), 1);
+    g.drawImage(image, i * sw, 0, sw, h, -sw / 2, 0, sw, h);
+    g.restore();
+  }
+}`;
 
 // Worked examples of propose_slide_transition's arguments, past the deck,
 // summary and slide id every call has.
@@ -208,19 +229,16 @@ const TRANSITION_EXAMPLES = [
     args: { type: "push", option: "l", duration: 1000 },
   },
   {
-    does: 'Crumple the old slide into 3D letters spelling "Q3" in rose and blue, turn them, then unfold into this slide. PowerPoint plays Vortex instead.',
+    does: "A transition written from scratch: strips of the old slide turn over one by one to show the new one. PowerPoint plays Blinds instead.",
     args: {
-      type: "letters",
-      letters: {
-        text: "Q3",
-        colors: ["#fb7185", "#60a5fa"],
-        fallback: "vortex",
+      type: "code",
+      duration: 1600,
+      code: {
+        name: "Turning strips",
+        source: CODE_EXAMPLE,
+        fallback: "blinds",
       },
     },
-  },
-  {
-    does: "The same in the deck title's first word and the slides' own colors, with a longer hold; PowerPoint plays Crush.",
-    args: { type: "letters", letters: { hold: 1800 } },
   },
   {
     does: "Swing the new slide in like a page turning on Y; PowerPoint plays Cube.",
@@ -239,7 +257,7 @@ const transitionExamples = () =>
 const transitionType = z
   .enum(TRANSITION_TYPES as [TransitionType, ...TransitionType[]])
   .describe(
-    "A PowerPoint transition, or none, or Redline's own custom3d or letters. list_transitions has each type's effect options and default length.",
+    "A PowerPoint transition, or none, or Redline's own custom3d, or code: one you write from scratch. list_transitions has each type's effect options and default length.",
   );
 
 const fallbackType = z.enum(
@@ -270,21 +288,30 @@ const transitionFields = {
     })
     .optional()
     .describe("Only for custom3d. " + CUSTOM_3D),
-  letters: z
+  code: z
     .object({
-      text: z.string().max(100).optional(),
-      colors: z.array(colorField).max(MAX_LETTERS).optional(),
-      depth: z.number().min(0).max(200).optional(),
-      tile: z.number().min(12).max(80).optional(),
-      crumple: z.number().min(0).max(MAX_PHASE).optional(),
-      hold: z.number().min(0).max(MAX_PHASE).optional(),
-      expand: z.number().min(0).max(MAX_PHASE).optional(),
+      name: z.string().min(1).max(MAX_CODE_NAME),
+      source: z.string().min(1).max(MAX_SOURCE),
       fallback: fallbackType.optional(),
     })
     .optional()
-    .describe("Only for letters. " + LETTERS),
+    .describe("Only for code, and needed for it. " + CODE),
 };
 type TransitionInput = z.infer<z.ZodObject<typeof transitionFields>>;
+
+// What's wrong with a code transition's source that can be told without
+// running it, which only a person's browser does, in a sandbox.
+function codeProblem(source: string): string | null {
+  try {
+    // Compiles it to find syntax errors; nothing in it runs.
+    new Function(source);
+  } catch (error) {
+    return `code.source doesn't parse: ${(error as Error).message}`;
+  }
+  return /\bfunction\s+frame\s*\(|\b(?:const|let|var)\s+frame\s*=/.test(source)
+    ? null
+    : "code.source must define function frame(t, scene).";
+}
 
 // The transition an agent asked for, or why it can't be one.
 function transitionFrom(input: TransitionInput) {
@@ -295,11 +322,12 @@ function transitionFrom(input: TransitionInput) {
       : `${input.type} has no options.`;
   if (input.custom && input.type !== "custom3d")
     return "Only custom3d takes `custom`.";
-  if (input.letters && input.type !== "letters")
-    return "Only letters takes `letters`.";
-  const text = input.letters?.text;
-  if (text !== undefined && [...text.replace(/\s/g, "")].length > MAX_LETTERS)
-    return `letters.text can be up to ${MAX_LETTERS} characters, not counting spaces.`;
+  if (input.code && input.type !== "code") return "Only code takes `code`.";
+  if (input.type === "code") {
+    if (!input.code) return "code needs `code`: its name and source.";
+    const problem = codeProblem(input.code.source);
+    if (problem) return problem;
+  }
   return transitionWithDefaults(input);
 }
 
@@ -1164,7 +1192,7 @@ function createMcpServer(
     "propose_slide_transition",
     {
       description:
-        "Propose the transition that plays as a slide comes on: any of PowerPoint's, with its effect option and length, or Morph, or Redline's own custom3d or letters (a slide that crumples into 3D letters of a word, then unfolds into the next; PowerPoint plays its fallback instead). A person must accept it before it reaches the deck, and they can play it first. In a change set, use a set_transition edit. Examples: " +
+        "Propose the transition that plays as a slide comes on: any of PowerPoint's, with its effect option and length, or Morph, or Redline's own custom3d, or code: a transition you write from scratch in JavaScript, drawing every frame yourself (PowerPoint plays a fallback instead). A person must accept it before it reaches the deck, and they can play it first. In a change set, use a set_transition edit. Examples: " +
         transitionExamples() +
         " " +
         MORPH,
@@ -1191,7 +1219,7 @@ function createMcpServer(
     "list_transitions",
     {
       description:
-        "List the slide transitions you can propose: each type with its PowerPoint group, effect options (the first is the default) and default length in ms, and how Morph, custom3d and letters work.",
+        "List the slide transitions you can propose: each type with its PowerPoint group, effect options (the first is the default) and default length in ms, and how Morph, custom3d and code work, with worked examples.",
       annotations: { readOnlyHint: true },
     },
     () =>
@@ -1209,9 +1237,9 @@ function createMcpServer(
         morph: MORPH,
         examples: TRANSITION_EXAMPLES,
         custom3d: CUSTOM_3D,
-        letters: LETTERS,
+        code: CODE,
         powerpoint:
-          "Every type but custom3d and letters exports as itself, wrapped so PowerPoint 2007 plays a fade (or the same classic transition) instead of a newer one.",
+          "Every type but custom3d and code exports as itself, wrapped so PowerPoint 2007 plays a fade (or the same classic transition) instead of a newer one.",
       }),
   );
 

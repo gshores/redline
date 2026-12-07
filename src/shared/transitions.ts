@@ -1,6 +1,6 @@
 import type { Slide, SlideElement } from "./deck";
 
-// What plays as a slide comes on. Every type but "custom3d" and "letters" is
+// What plays as a slide comes on. Every type but "custom3d" and "code" is
 // one of PowerPoint's, with the effect options PowerPoint offers, and
 // exports as itself (see transitionXml.ts). Those two are Redline's own:
 // PowerPoint can't play them, so each exports as the PowerPoint transition
@@ -244,17 +244,17 @@ export const TRANSITIONS = {
     1000,
   ),
   custom3d: info("Custom 3D", "Redline only", NONE, 1500),
-  letters: info("3D letters", "Redline only", NONE, 3700),
+  code: info("From code", "Redline only", NONE, 2000),
 } satisfies Record<string, Info>;
 
 export type TransitionType = keyof typeof TRANSITIONS;
 export const TRANSITION_TYPES = Object.keys(TRANSITIONS) as TransitionType[];
 
 // What PowerPoint plays in place of one of Redline's own transitions.
-export type Fallback = Exclude<TransitionType, "custom3d" | "letters" | "none">;
+export type Fallback = Exclude<TransitionType, "custom3d" | "code" | "none">;
 export const FALLBACK_TYPES = TRANSITION_TYPES.filter(
   (type): type is Fallback =>
-    type !== "custom3d" && type !== "letters" && type !== "none",
+    type !== "custom3d" && type !== "code" && type !== "none",
 );
 
 // The pose a custom 3D transition brings the new slide in from; the old
@@ -270,22 +270,14 @@ export interface Custom3d {
   fallback: Fallback;
 }
 
-// The old slide crumples into tiles that tumble together into solid 3D
-// letters spelling a word, the word turns, then it bursts and the tiles
-// unfold into the new slide.
-export interface Letters {
-  // Up to 12 characters; "" spells the first word of the deck's title.
-  text: string;
-  // Hex colors the letters take in turn; none takes them from the slides.
-  colors: string[];
-  // How deep the letters are, in px of the 960 px slide.
-  depth: number;
-  // Each tile's edge, in px of the 960 px slide.
-  tile: number;
-  // Each phase's length, in ms.
-  crumple: number;
-  hold: number;
-  expand: number;
+// A transition written from scratch, usually by an agent: JavaScript that
+// draws every frame on a canvas, given pictures of both slides. Redline runs
+// it walled off from the page and the network (see playCode.ts).
+export interface CodeTransition {
+  // What the editor calls it, like "Crumple into letters".
+  name: string;
+  // Defines frame(t, scene), and may define setup(scene).
+  source: string;
   // What PowerPoint plays instead, with its default option.
   fallback: Fallback;
 }
@@ -297,7 +289,7 @@ export interface Transition {
   // Ms. PowerPoint allows up to 59.99 s.
   duration: number;
   custom?: Custom3d;
-  letters?: Letters;
+  code?: CodeTransition;
 }
 
 export const MAX_DURATION = 59_990;
@@ -309,19 +301,14 @@ export const DEFAULT_CUSTOM: Custom3d = {
   depth: -200,
   fallback: "flip",
 };
-export const DEFAULT_LETTERS: Letters = {
-  text: "",
-  colors: [],
-  depth: 60,
-  tile: 24,
-  crumple: 1400,
-  hold: 900,
-  expand: 1400,
-  fallback: "crush",
+export const DEFAULT_CODE: CodeTransition = {
+  name: "",
+  source: "",
+  fallback: "fade",
 };
-export const MAX_LETTERS = 12;
-// Each phase, so the three together stay under PowerPoint's limit.
-export const MAX_PHASE = 19_990;
+// Enough for an elaborate effect; the code travels in the deck and the file.
+export const MAX_SOURCE = 20_000;
+export const MAX_CODE_NAME = 60;
 export const NO_TRANSITION: Transition = {
   type: "none",
   option: "",
@@ -360,37 +347,15 @@ function customWithDefaults(custom: unknown): Custom3d {
   };
 }
 
-// Control characters can't go in the exported XML, and spaces would only
-// leave gaps in the word.
-function letterText(text: unknown): string {
-  if (typeof text !== "string") return DEFAULT_LETTERS.text;
-  return [...text.replace(/[\p{C}\s]/gu, "")].slice(0, MAX_LETTERS).join("");
-}
-
-function lettersWithDefaults(letters: unknown): Letters {
-  const l = fields<Letters>(letters);
-  const number = (key: keyof Letters, min: number, max: number) => {
-    const value = l[key];
-    return isNumber(value)
-      ? Math.round(clamp(value, min, max))
-      : (DEFAULT_LETTERS[key] as number);
-  };
+function codeWithDefaults(code: unknown): CodeTransition {
+  const c = fields<CodeTransition>(code);
+  const text = (value: unknown, max: number) =>
+    typeof value === "string" ? value.slice(0, max) : "";
   return {
-    text: letterText(l.text),
-    colors: Array.isArray(l.colors)
-      ? l.colors
-          .filter(
-            (c): c is string =>
-              typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c),
-          )
-          .slice(0, MAX_LETTERS)
-      : DEFAULT_LETTERS.colors,
-    depth: number("depth", 0, 200),
-    tile: number("tile", 12, 80),
-    crumple: number("crumple", 0, MAX_PHASE),
-    hold: number("hold", 0, MAX_PHASE),
-    expand: number("expand", 0, MAX_PHASE),
-    fallback: fallbackOr(l.fallback, DEFAULT_LETTERS.fallback),
+    // Control characters can't go in the exported XML.
+    name: text(c.name, MAX_CODE_NAME).replace(/\p{Cc}/gu, ""),
+    source: text(c.source, MAX_SOURCE).replace(/(?![\n\t])\p{Cc}/gu, ""),
+    fallback: fallbackOr(c.fallback, DEFAULT_CODE.fallback),
   };
 }
 
@@ -403,12 +368,6 @@ export function transitionWithDefaults(value: unknown): Transition {
   if (!(TRANSITION_TYPES as unknown[]).includes(t.type)) return NO_TRANSITION;
   const type = t.type as TransitionType;
   if (type === "none") return NO_TRANSITION;
-  if (type === "letters") {
-    // Its length is its phases'.
-    const letters = lettersWithDefaults(t.letters);
-    const duration = letters.crumple + letters.hold + letters.expand;
-    return { type, option: "", duration, letters };
-  }
   const { options, duration } = TRANSITIONS[type];
   const option = options.some(([token]) => token === t.option)
     ? (t.option as string)
@@ -420,6 +379,7 @@ export function transitionWithDefaults(value: unknown): Transition {
       ? Math.round(clamp(t.duration, 0, MAX_DURATION))
       : duration,
     ...(type === "custom3d" ? { custom: customWithDefaults(t.custom) } : {}),
+    ...(type === "code" ? { code: codeWithDefaults(t.code) } : {}),
   };
 }
 
@@ -437,26 +397,13 @@ export function describeTransition(t: Transition): string {
   if (t.type === "none") return "None";
   const { label, options } = TRANSITIONS[t.type];
   const option = options.find(([token]) => token === t.option)?.[1];
-  const word = t.letters?.text ? ` "${t.letters.text}"` : "";
-  const parts = [label + word, ...(option ? [option.toLowerCase()] : [])];
+  const name = t.code?.name ? ` "${t.code.name}"` : "";
+  const parts = [label + name, ...(option ? [option.toLowerCase()] : [])];
   parts.push(`${+(t.duration / 1000).toFixed(2)} s`);
-  const fallback = t.custom?.fallback ?? t.letters?.fallback;
+  const fallback = t.custom?.fallback ?? t.code?.fallback;
   if (fallback)
     parts.push(`plays as ${TRANSITIONS[fallback].label} in PowerPoint`);
   return parts.join(", ");
-}
-
-// The word a letters transition spells when it names none: the first word
-// of the deck's title, the first text on the first slide.
-export function deckWord(slides: Slide[]): string {
-  const title = slides[0]?.elements.find(
-    (el) => el.type === "text" && el.text.trim(),
-  );
-  const word = (title?.text.trim().split(/\s+/)[0] ?? "").replace(
-    /^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,
-    "",
-  );
-  return letterText(word) || "REDLINE";
 }
 
 // Morph pairs a box on one slide with one on the next: two with the same

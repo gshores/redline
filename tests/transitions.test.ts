@@ -542,39 +542,3 @@ describe("agents and transitions", () => {
     expect(slidesArray(decks.docs.get(deck)!).length).toBe(slides.length);
   });
 });
-
-describe("letters", () => {
-  it("defaults, clamps and sums its phases", () => {
-    const t = transitionWithDefaults({
-      type: "letters",
-      letters: { text: "G A\u0000BE", depth: 999, colors: ["#ff0000", "red"] },
-    });
-    expect(t.letters).toMatchObject({
-      text: "GABE",
-      depth: 200,
-      colors: ["#ff0000"],
-      fallback: "crush",
-    });
-    expect(t.duration).toBe(1400 + 900 + 1400);
-  });
-
-  it("exports its fallback and reads its settings back", () => {
-    const t = transitionWithDefaults({
-      type: "letters",
-      letters: {
-        text: "GABE",
-        colors: ["#fb7185", "#60a5fa"],
-        fallback: "vortex",
-      },
-    });
-    const xml = transitionXml(t);
-    expect(xml).toContain("<p14:vortex/>");
-    expect(xml).toContain(
-      '<rl:letters xmlns:rl="urn:redline:transitions" text="GABE" colors="#fb7185 #60a5fa"',
-    );
-    const root = parseXml(`<p:sld>${xml}</p:sld>`).children.find(
-      (c) => c.name === "p:sld",
-    );
-    expect(slideTransition(root)).toEqual(t);
-  });
-});

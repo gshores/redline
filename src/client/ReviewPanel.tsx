@@ -164,18 +164,28 @@ function PlayTransitions({
         const id = slideOfOp(deck, op, i);
         const k = after.slides.findIndex((s) => s.id === id);
         if (k < 0) return null;
+        const t = after.slides[k].transition;
         return (
-          <button
-            key={i}
-            title={describeTransition(after.slides[k].transition)}
-            onClick={(e) => {
-              e.stopPropagation();
-              onPlay(id!, after.slides[k - 1] ?? null, after.slides[k]);
-            }}
-          >
-            ▶ Play {TRANSITIONS[after.slides[k].transition.type].label} on slide{" "}
-            {k + 1}
-          </button>
+          <div key={i}>
+            <button
+              title={describeTransition(t)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onPlay(id!, after.slides[k - 1] ?? null, after.slides[k]);
+              }}
+            >
+              ▶ Play{" "}
+              {t.code?.name ? `"${t.code.name}"` : TRANSITIONS[t.type].label} on
+              slide {k + 1}
+            </button>
+            {t.code && (
+              // Code runs sandboxed, but a person can still read what it does.
+              <details onClick={(e) => e.stopPropagation()}>
+                <summary>Show the code</summary>
+                <pre className="code-source">{t.code.source}</pre>
+              </details>
+            )}
+          </div>
         );
       })}
     </div>

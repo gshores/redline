@@ -1,6 +1,6 @@
 import {
+  type CodeTransition,
   type Custom3d,
-  type Letters,
   TRANSITIONS,
   TRANSITION_TYPES,
   type Transition,
@@ -109,7 +109,7 @@ function elementFor(type: TransitionType, option: string): Element | null {
   switch (type) {
     case "none":
     case "custom3d":
-    case "letters":
+    case "code":
       return null;
     case "fade":
     case "cut":
@@ -211,15 +211,22 @@ function speed(duration: number): string {
   return duration <= 750 ? ' spd="med"' : ' spd="slow"';
 }
 
-// Redline's settings, as `<rl:custom3d .../>` or `<rl:letters .../>`.
-function redlineExt(tag: string, settings: Custom3d | Letters): string {
-  const attrs = Object.entries(settings)
-    .map(
-      ([key, value]) =>
-        ` ${key}="${escapeAttr(Array.isArray(value) ? value.join(" ") : String(value))}"`,
-    )
+const escapeText = (value: string) =>
+  value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// Redline's settings, as `<rl:custom3d .../>`, or `<rl:code ...>` with the
+// code as its text.
+function redlineExt(settings: Custom3d | CodeTransition): string {
+  const { source, ...rest } = { source: undefined, ...settings };
+  const tag = source === undefined ? "custom3d" : "code";
+  const attrs = Object.entries(rest)
+    .map(([key, value]) => ` ${key}="${escapeAttr(String(value))}"`)
     .join("");
-  return `<p:extLst><p:ext uri="${REDLINE_EXT}"><rl:${tag} xmlns:rl="${REDLINE}"${attrs}/></p:ext></p:extLst>`;
+  const element =
+    source === undefined
+      ? `<rl:${tag} xmlns:rl="${REDLINE}"${attrs}/>`
+      : `<rl:${tag} xmlns:rl="${REDLINE}"${attrs}>${escapeText(source)}</rl:${tag}>`;
+  return `<p:extLst><p:ext uri="${REDLINE_EXT}">${element}</p:ext></p:extLst>`;
 }
 
 // The slide XML for a transition, to go after <p:clrMapOvr>, or "" for
@@ -228,14 +235,14 @@ function redlineExt(tag: string, settings: Custom3d | Letters): string {
 // exact length, or a fade.
 export function transitionXml(transition: Transition): string {
   const t = transitionWithDefaults(transition);
-  const own = t.custom ?? t.letters;
+  const own = t.custom ?? t.code;
   const type = own ? own.fallback : t.type;
   const option = own ? (TRANSITIONS[type].options[0]?.[0] ?? "") : t.option;
   const element = elementFor(type, option);
   if (!element) return "";
   const ns = element.tag.split(":")[0] as "p" | keyof typeof NAMESPACES;
   const spd = speed(t.duration);
-  const ext = own ? redlineExt(t.type, own) : "";
+  const ext = own ? redlineExt(own) : "";
   const inner = `${write(element)}${ext}`;
   const p14 = `xmlns:p14="${NAMESPACES.p14}"`;
   const requires = ns === "p" ? "p14" : ns;
@@ -282,20 +289,25 @@ function readRedline(node: XmlNode): Transition | null {
     .find((c) => c.name === "p:extLst")
     ?.children.find((c) => c.attrs.uri === REDLINE_EXT)?.children[0];
   const type = settings?.name.split(":").pop();
-  if (!settings || (type !== "custom3d" && type !== "letters")) return null;
-  const read = Object.fromEntries(
-    Object.entries(settings.attrs).map(([key, value]) => [
-      key,
-      key === "colors"
-        ? value.split(" ").filter(Boolean)
-        : key === "text" || key === "fallback" || value === ""
-          ? value
-          : Number(value),
-    ]),
-  );
-  return type === "custom3d"
-    ? transitionWithDefaults({ type, duration: durationOf(node), custom: read })
-    : transitionWithDefaults({ type, letters: read });
+  if (!settings || (type !== "custom3d" && type !== "code")) return null;
+  const { attrs } = settings;
+  const duration = durationOf(node);
+  return type === "code"
+    ? transitionWithDefaults({
+        type,
+        duration,
+        code: { ...attrs, source: settings.text },
+      })
+    : transitionWithDefaults({
+        type,
+        duration,
+        custom: Object.fromEntries(
+          Object.entries(attrs).map(([key, value]) => [
+            key,
+            key === "fallback" ? value : Number(value),
+          ]),
+        ),
+      });
 }
 
 // What one <p:transition> is, or null if it's one Redline doesn't know.

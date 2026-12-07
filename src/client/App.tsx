@@ -33,11 +33,7 @@ import { lintDeck } from "../shared/lint";
 import { markMine, NAME_KEY, MINE_KEY, readMine } from "../shared/mine";
 import { listProposals, type Proposal } from "../shared/proposals";
 import { renderSlideSvg } from "../shared/render";
-import {
-  deckWord,
-  describeTransition,
-  type Transition,
-} from "../shared/transitions";
+import { describeTransition, type Transition } from "../shared/transitions";
 import { listRequests } from "../shared/requests";
 import { createUndoManager } from "../shared/undo";
 import { listVersions } from "../shared/versions";
@@ -744,7 +740,6 @@ function Editor({
                     from={playing.from}
                     to={playing.to}
                     transition={playing.transition}
-                    word={deckWord(deck.slides)}
                     onDone={() => setPlaying(null)}
                   />
                 )
