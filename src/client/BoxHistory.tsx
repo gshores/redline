@@ -94,6 +94,8 @@ function opLines(op: ProposalOp): string[] {
       return ["Delete the box"];
     case "addSlide":
       return ["Add a slide"];
+    case "setBackground":
+      return [`Slide background → ${JSON.stringify(op.color)}`];
   }
 }
 

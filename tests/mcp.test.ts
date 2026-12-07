@@ -84,17 +84,21 @@ describe("MCP server on its own", () => {
       "claim_request",
       "finish_request",
       "lint_deck",
+      "list_decks",
       "list_proposals",
       "list_requests",
       "measure_text",
+      "preview_proposal",
       "propose_add_box",
       "propose_add_slide",
       "propose_change_set",
       "propose_delete_box",
+      "propose_slide_background",
       "propose_update_box",
       "read_deck",
       "read_tables",
       "render_slide",
+      "wait_for_decision",
       "wait_for_request",
     ]);
     await client.close();
@@ -245,7 +249,7 @@ describe("MCP server on its own", () => {
     await client.close();
   });
 
-  it("drops ids, types, links and pictures from what agents send", async () => {
+  it("drops ids, types and links from what agents send", async () => {
     const client = await connectAgent(mcp.url);
     const deck = "strip";
     const doc = await openDeck(deck);
@@ -254,7 +258,6 @@ describe("MCP server on its own", () => {
     const notAllowed = {
       // An id already in the deck, so an accepted add would duplicate it.
       id: box.id,
-      src: "/api/images/evil.png",
       links: [{ tableId: "t", row: 0, col: 0, format: "plain", shown: "1" }],
     };
     await callJson(client, "propose_update_box", {

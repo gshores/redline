@@ -13,7 +13,7 @@ import type { ProposalOp } from "../src/shared/proposals";
 import { renderSlideSvg } from "../src/shared/render";
 import { seedDemoDeck } from "../src/shared/seed";
 import { listVersions, saveVersion, versionsMap } from "../src/shared/versions";
-import { previewSlide } from "../src/client/preview";
+import { previewSlide } from "../src/shared/preview";
 
 // Anyone in the editor can write anything into the shared document, not just
 // what the editor writes. None of it may put script in the slides everyone

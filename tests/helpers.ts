@@ -47,6 +47,9 @@ export function memoryDecks(): DeckSource & {
   return {
     docs,
     shown,
+    deckIds() {
+      return [...docs.keys()].sort();
+    },
     showAgent(deckId, agent, look) {
       shown.push({ deckId, agent: agent.name, look });
     },

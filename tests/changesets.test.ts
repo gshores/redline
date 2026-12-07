@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { baseSlide, previewSlide, touchedSlides } from "../src/client/preview";
+import { baseSlide, previewSlide, touchedSlides } from "../src/shared/preview";
 import {
   deleteElement,
   elementVersion,
@@ -145,7 +145,7 @@ describe("change sets", () => {
         { kind: "addElement", slideId: "later", element: box },
         { kind: "addSlide", ref: "later" },
       ]),
-    ).toMatch(/^Edit 1 puts a box on "later" before/);
+    ).toMatch(/^Edit 1 uses the slide "later" before/);
     expect(
       changeSetProblem(doc, [
         { kind: "addSlide", ref: "x" },

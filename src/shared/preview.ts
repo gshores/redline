@@ -3,18 +3,14 @@ import {
   withDefaults,
   type Deck,
   type Slide,
-} from "../shared/deck";
-import {
-  type ProposedChange,
-  opsOf,
-  type ProposalOp,
-} from "../shared/proposals";
+} from "./deck";
+import { type ProposedChange, opsOf, type ProposalOp } from "./proposals";
 
 const PREVIEW_ID = "__preview";
 
 // Boxes and slides a proposal adds have no ids until it's accepted, so the
 // preview names them by the edit that adds them.
-const newBoxId = (i: number) => `${PREVIEW_ID}${i}`;
+export const newBoxId = (i: number) => `${PREVIEW_ID}${i}`;
 const newSlideId = (op: { ref?: string }, i: number) =>
   op.ref ?? `${PREVIEW_ID}slide${i}`;
 
@@ -25,7 +21,8 @@ export function slideOfOp(
   i: number,
 ): string | null {
   if (op.kind === "addSlide") return newSlideId(op, i);
-  if (op.kind === "addElement") return op.slideId;
+  if (op.kind === "addElement" || op.kind === "setBackground")
+    return op.slideId;
   const id = op.elementId;
   return (
     deck.slides.find((s) => s.elements.some((el) => el.id === id))?.id ?? null
@@ -39,17 +36,25 @@ export interface Touched {
   isNew: boolean;
 }
 
+// Every slide's id in the order they'd be in once the proposal is accepted,
+// new slides included.
+function slideOrder(deck: Deck, change: ProposedChange): string[] {
+  const ids = deck.slides.map((s) => s.id);
+  opsOf(change).forEach((op, i) => {
+    if (op.kind !== "addSlide") return;
+    const at = Math.min(op.index ?? ids.length, ids.length);
+    ids.splice(Math.max(0, at), 0, newSlideId(op, i));
+  });
+  return ids;
+}
+
 // The slides a proposal changes or adds, in the order they'd be in once
 // it's accepted.
 export function touchedSlides(deck: Deck, change: ProposedChange): Touched[] {
-  const ids = deck.slides.map((s) => s.id);
-  const numbers = new Map(ids.map((id, i) => [id, i + 1]));
+  const ids = slideOrder(deck, change);
+  const numbers = new Map(deck.slides.map((s, i) => [s.id, i + 1]));
   const touched = new Set<string>();
   opsOf(change).forEach((op, i) => {
-    if (op.kind === "addSlide") {
-      const at = Math.min(op.index ?? ids.length, ids.length);
-      ids.splice(Math.max(0, at), 0, newSlideId(op, i));
-    }
     const id = slideOfOp(deck, op, i);
     if (id) touched.add(id);
   });
@@ -110,13 +115,36 @@ function previewOp(slide: Slide, op: ProposalOp, i: number): Slide | null {
       };
     case "addSlide":
       return newSlideId(op, i) === slide.id ? slide : null;
+    case "setBackground":
+      if (op.slideId !== slide.id || typeof op.color !== "string") return null;
+      return { ...slide, background: op.color };
   }
+}
+
+// The whole deck as it would be once the proposal is accepted: boxes it
+// deletes are gone, where the editor's preview still shows them marked. It
+// only reads `deck`, so working out a dry run can never change the real one.
+export function proposedDeck(deck: Deck, change: ProposedChange): Deck {
+  const deleted = new Set(
+    opsOf(change).flatMap((op) =>
+      op.kind === "deleteElement" ? [op.elementId] : [],
+    ),
+  );
+  const slides = slideOrder(deck, change).map((id) => {
+    const slide = baseSlide(deck, id);
+    const after = previewSlide(slide, change) ?? slide;
+    return {
+      ...after,
+      elements: after.elements.filter((el) => !deleted.has(el.id)),
+    };
+  });
+  return { ...deck, slides };
 }
 
 // The boxes a proposal changes, deletes or adds.
 export function targetIds(change: ProposedChange): string[] {
   return opsOf(change).flatMap((op, i) => {
-    if (op.kind === "addSlide") return [];
+    if (op.kind === "addSlide" || op.kind === "setBackground") return [];
     if (op.kind === "addElement") return [newBoxId(i)];
     return [op.elementId];
   });

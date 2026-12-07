@@ -36,6 +36,8 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
     if (!DECK_ID.test(name)) throw new Error(`Bad deck id: ${name}`);
     return join(deckDir, `${name}.ydoc`);
   };
+  const reachable = (name: string) =>
+    existsSync(fileFor(name)) || hocuspocus.documents.has(name);
 
   const hocuspocus = new Hocuspocus({
     quiet: true,
@@ -61,7 +63,7 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
   // Opening a new ?deck= in the editor is how a deck gets made.
   const decks: DeckSource = {
     async withDeck(deckId, fn) {
-      if (!existsSync(fileFor(deckId)) && !hocuspocus.documents.has(deckId))
+      if (!reachable(deckId))
         throw new Error(`There is no deck called "${deckId}".`);
       const connection = await hocuspocus.openDirectConnection(deckId);
       try {
@@ -73,6 +75,9 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
       } finally {
         await connection.disconnect();
       }
+    },
+    deckIds() {
+      return [...known].filter(reachable).sort();
     },
     showAgent(deckId, agent, look) {
       const document = hocuspocus.documents.get(deckId);

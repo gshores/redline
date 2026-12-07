@@ -168,7 +168,34 @@ preview all its edits on the canvas, and click a slide's button to step to it.
 Accept applies every edit in one transaction with one saved version, Reject
 discards them all, and one Undo takes the whole set back. If any edit is stale,
 the whole set is held and the card says which edit. A slide the set adds can be
-named with a `ref`, so later edits in the set can put boxes on it.
+named with a `ref`, so later edits in the set can put boxes on it or set its
+background. A set holds up to 500 edits: room to restyle several slides at
+once (one slide redesign took an agent 76), while a set still fits in one
+1 MB request and a person can read its card. A bigger restyle goes in one set
+per section.
+
+Claude can check its work before anyone decides. `preview_proposal` takes one
+of its pending proposals, or edits it hasn't sent yet (a dry run), and returns
+the SVG of every slide it touches as they'd look once accepted, plus the lint
+warnings it would add and clear. Every propose tool also returns the warnings
+its proposal would add, so text running past its box is caught and fixed with
+a revision before a person says yes. The preview is worked out on a copy of
+the deck read from the document (`proposedDeck` in `src/shared/preview.ts`,
+the same code as the editor's hover preview), so it never changes the deck.
+
+Claude can also:
+
+- see every deck it can reach with `list_decks`, and how many requests and
+  proposals wait on each;
+- wait for a decision with `wait_for_decision`, which returns as soon as a
+  person accepts or rejects one of its proposals (up to 55 seconds), with any
+  note, instead of calling `list_proposals` over and over;
+- set a slide's background color (`propose_slide_background`, or a
+  `set_background` edit in a change set) instead of drawing a box over the
+  whole slide;
+- add picture boxes and swap a picture box's picture, but only with pictures
+  already in the deck (an image `src` from `read_deck`). Any other address is
+  refused, so nothing from outside the image store reaches a slide.
 
 While Claude works you can see where it's looking, the way you see another
 person's cursor: its name and what it's doing ("Claude · reading") in the

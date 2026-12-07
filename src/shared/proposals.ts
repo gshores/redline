@@ -10,6 +10,7 @@ import {
   findSlide,
   getElement,
   newId,
+  setBackground,
   updateElement,
 } from "./deck";
 import { saveVersion } from "./versions";
@@ -33,7 +34,9 @@ export type ProposalOp =
       element: Partial<ElementFields> & { type: ElementType };
     }
   | { kind: "deleteElement"; elementId: string; baseVersion: string }
-  | { kind: "addSlide"; index?: number; ref?: string };
+  | { kind: "addSlide"; index?: number; ref?: string }
+  // slideId, like addElement's, can be a ref in a change set.
+  | { kind: "setBackground"; slideId: string; color: string };
 
 // Related edits an agent sends together. They're one proposal, so they're
 // previewed, accepted, rejected and undone together, and never half applied.
@@ -220,6 +223,7 @@ function opStaleReason(
       return null;
     }
     case "addElement":
+    case "setBackground":
       return refs.has(op.slideId) || findSlide(doc, op.slideId)
         ? null
         : "The slide was deleted after the agent read it.";
@@ -239,11 +243,11 @@ export function changeSetProblem(doc: Y.Doc, ops: ProposalOp[]): string | null {
       refs.add(op.ref);
     }
     if (
-      op.kind === "addElement" &&
+      (op.kind === "addElement" || op.kind === "setBackground") &&
       !refs.has(op.slideId) &&
       ops.some((later) => later.kind === "addSlide" && later.ref === op.slideId)
     )
-      return `Edit ${i + 1} puts a box on "${op.slideId}" before the edit that adds that slide.`;
+      return `Edit ${i + 1} uses the slide "${op.slideId}" before the edit that adds that slide.`;
   }
   return null;
 }
@@ -312,7 +316,7 @@ export function canOverride(doc: Y.Doc, op: ProposedChange): boolean {
     if (one.kind === "addSlide" && one.ref) refs.add(one.ref);
     if (one.kind === "updateElement" || one.kind === "deleteElement")
       return getElement(doc, one.elementId) !== null;
-    if (one.kind === "addElement")
+    if (one.kind === "addElement" || one.kind === "setBackground")
       return refs.has(one.slideId) || findSlide(doc, one.slideId) !== null;
     return true;
   });
@@ -324,7 +328,7 @@ function applyOps(doc: Y.Doc, ops: ProposalOp[], change: Change) {
   for (const op of ops) {
     const id = applyOp(
       doc,
-      op.kind === "addElement"
+      op.kind === "addElement" || op.kind === "setBackground"
         ? { ...op, slideId: refs.get(op.slideId) ?? op.slideId }
         : op,
       change,
@@ -348,6 +352,9 @@ function applyOp(doc: Y.Doc, op: ProposalOp, change: Change): string | null {
       });
     case "addSlide":
       return addSlide(doc, { index: op.index });
+    case "setBackground":
+      setBackground(doc, op.slideId, op.color);
+      return null;
   }
 }
 

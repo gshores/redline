@@ -1,6 +1,10 @@
 import { useState } from "react";
 import type * as Y from "yjs";
-import type { Deck, SlideElement } from "../shared/deck";
+import {
+  DEFAULT_BACKGROUND,
+  type Deck,
+  type SlideElement,
+} from "../shared/deck";
 import {
   acceptProposal,
   canOverride,
@@ -13,7 +17,7 @@ import {
   staleReason,
 } from "../shared/proposals";
 import type { AgentRequest } from "../shared/requests";
-import { slideOfOp, type Touched, touchedSlides } from "./preview";
+import { slideOfOp, type Touched, touchedSlides } from "../shared/preview";
 
 interface Props {
   doc: Y.Doc;
@@ -85,6 +89,13 @@ function describeOp(
     case "addSlide": {
       const where = touched.find((t) => t.id === slideOfOp(deck, op, i));
       return [`Add a slide at position ${where?.number ?? "?"}`];
+    }
+    case "setBackground": {
+      const where = touched.find((t) => t.id === op.slideId);
+      const before = deck.slides.find((s) => s.id === op.slideId)?.background;
+      return [
+        `${slideName(where)} background: ${JSON.stringify(before ?? DEFAULT_BACKGROUND)} → ${JSON.stringify(op.color)}`,
+      ];
     }
   }
 }
