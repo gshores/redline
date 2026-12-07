@@ -200,6 +200,42 @@ const colorField = z
 
 const LETTERS = `letters is Redline's own: the old slide crumples into tiles of itself that tumble together into solid 3D block letters spelling \`letters.text\` (up to ${MAX_LETTERS} characters; leave it out for the first word of the deck's title), the word turns in 3D, then it bursts and the tiles fly out and unfold into the new slide. In \`letters\`: colors (hex colors the letters take in turn; leave out to take them from the slides), depth (how deep the letters are, 0 to 200 px), tile (each tile's edge, 12 to 80 px; smaller is finer and busier), crumple, hold and expand (each phase in ms; the transition's length is their sum, so \`duration\` is ignored). Defaults: depth ${DEFAULT_LETTERS.depth}, tile ${DEFAULT_LETTERS.tile}, crumple ${DEFAULT_LETTERS.crumple}, hold ${DEFAULT_LETTERS.hold}, expand ${DEFAULT_LETTERS.expand}. PowerPoint can't play it, so the exported file plays \`letters.fallback\` (crush unless you say) instead; Redline's own import reads the settings back.`;
 
+// Worked examples of propose_slide_transition's arguments, past the deck,
+// summary and slide id every call has.
+const TRANSITION_EXAMPLES = [
+  {
+    does: "Push the new slide in from the right over 1 s.",
+    args: { type: "push", option: "l", duration: 1000 },
+  },
+  {
+    does: 'Crumple the old slide into 3D letters spelling "Q3" in rose and blue, turn them, then unfold into this slide. PowerPoint plays Vortex instead.',
+    args: {
+      type: "letters",
+      letters: {
+        text: "Q3",
+        colors: ["#fb7185", "#60a5fa"],
+        fallback: "vortex",
+      },
+    },
+  },
+  {
+    does: "The same in the deck title's first word and the slides' own colors, with a longer hold; PowerPoint plays Crush.",
+    args: { type: "letters", letters: { hold: 1800 } },
+  },
+  {
+    does: "Swing the new slide in like a page turning on Y; PowerPoint plays Cube.",
+    args: {
+      type: "custom3d",
+      custom: { rotateY: -90, depth: -200, fallback: "cube" },
+    },
+  },
+];
+
+const transitionExamples = () =>
+  TRANSITION_EXAMPLES.map(
+    ({ does, args }) => `${does} ${JSON.stringify(args)}`,
+  ).join(" ");
+
 const transitionType = z
   .enum(TRANSITION_TYPES as [TransitionType, ...TransitionType[]])
   .describe(
@@ -1128,7 +1164,9 @@ function createMcpServer(
     "propose_slide_transition",
     {
       description:
-        "Propose the transition that plays as a slide comes on: any of PowerPoint's, with its effect option and length, or Morph, or Redline's own custom3d or letters (a slide that crumples into 3D letters of a word, then unfolds into the next; PowerPoint plays its fallback instead). A person must accept it before it reaches the deck, and they can play it first. In a change set, use a set_transition edit. " +
+        "Propose the transition that plays as a slide comes on: any of PowerPoint's, with its effect option and length, or Morph, or Redline's own custom3d or letters (a slide that crumples into 3D letters of a word, then unfolds into the next; PowerPoint plays its fallback instead). A person must accept it before it reaches the deck, and they can play it first. In a change set, use a set_transition edit. Examples: " +
+        transitionExamples() +
+        " " +
         MORPH,
       inputSchema: {
         deck: deckId,
@@ -1169,6 +1207,7 @@ function createMcpServer(
           defaultDuration: TRANSITIONS[type].duration,
         })),
         morph: MORPH,
+        examples: TRANSITION_EXAMPLES,
         custom3d: CUSTOM_3D,
         letters: LETTERS,
         powerpoint:
