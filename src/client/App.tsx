@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import type * as Y from "yjs";
 import { setEditor } from "../shared/blame";
 import {
@@ -34,7 +35,7 @@ import { renderSlideSvg } from "../shared/render";
 import { listRequests } from "../shared/requests";
 import { createUndoManager } from "../shared/undo";
 import { listVersions } from "../shared/versions";
-import { AgentsPanel } from "./AgentsPanel";
+import { AgentsPanel, showAgentsPanel } from "./AgentsPanel";
 import { ConnectClaude } from "./ConnectClaude";
 import { BoxHistory } from "./BoxHistory";
 import { addImage, uploadImage } from "./images";
@@ -53,7 +54,12 @@ import { RequestsPanel } from "./RequestsPanel";
 import { ReviewPanel } from "./ReviewPanel";
 import { nextSize, Ribbon } from "./Ribbon";
 import { SidePanel } from "./SidePanel";
-import { claudeTabLive, type SideTab, tabAfterSelect } from "./sideTabs";
+import {
+  claudeTabLive,
+  type SideTab,
+  tabAfterSelect,
+  workingAgents,
+} from "./sideTabs";
 import { SlideCanvas } from "./SlideCanvas";
 import { Slideshow } from "./Slideshow";
 import {
@@ -84,6 +90,14 @@ export function App() {
   const { connection, peers, revision } = useDeck(deckId);
   const [me, setMe] = useState(loadMe);
   const [mine, setMine] = useState(() => readMine(localStorage));
+  // Opens on Claude, where suggestions wait; picking a box brings up Format.
+  // Kept here so the header's agent chips can bring the Agents panel up from
+  // any tab.
+  const [tab, setTab] = useState<SideTab>("claude");
+  const showAgents = () => {
+    flushSync(() => setTab("claude"));
+    showAgentsPanel();
+  };
 
   useEffect(
     () => sessionStorage.setItem("redline-me", JSON.stringify(me)),
@@ -110,6 +124,7 @@ export function App() {
         </span>
         <div className="people">
           <LiveStrip
+            onShowAgents={showAgents}
             peers={peers}
             slideIds={
               connection
@@ -145,6 +160,8 @@ export function App() {
           peers={peers}
           me={me}
           mine={mine}
+          tab={tab}
+          setTab={setTab}
         />
       ) : (
         <p className="loading">Connecting…</p>
@@ -160,6 +177,8 @@ function Editor({
   peers,
   me,
   mine,
+  tab,
+  setTab,
 }: {
   deckId: string;
   connection: Connection;
@@ -167,6 +186,8 @@ function Editor({
   peers: ReturnType<typeof useDeck>["peers"];
   me: Person;
   mine: string[];
+  tab: SideTab;
+  setTab: (tab: SideTab) => void;
 }) {
   const { doc, provider } = connection;
   // Only worked out again when the document changes, not on every pointer
@@ -185,8 +206,6 @@ function Editor({
   const requests = useMemo(() => listRequests(doc), [doc, revision]);
   const [slideId, setSlideId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  // Opens on Claude, where suggestions wait; picking a box brings up Format.
-  const [tab, setTab] = useState<SideTab>("claude");
   // For a box a person picks or adds. Boxes picked for them, like the one a
   // check points at, use setSelectedId so their tab stays put.
   const selectBox = (id: string | null) => {
@@ -248,7 +267,9 @@ function Editor({
         return;
       }
       if (e.key === "Escape") setSelectedId(null);
-      const box = selectedId ? getElement(doc, selectedId) : null;
+      // Only a box on the open slide: after going to another slide, Delete
+      // mustn't remove a box nobody can see.
+      const box = selected ? getElement(doc, selected.id) : null;
       if (!box) return;
       if ((e.ctrlKey || e.metaKey) && key === "d") {
         e.preventDefault();
@@ -291,7 +312,7 @@ function Editor({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [doc, undo, selectedId, presenting, slideIndex, tab]);
+  }, [doc, undo, selected?.id, presenting, slideIndex, tab]);
 
   const pending = proposals.filter((p) => p.status === "pending");
   // Pending suggestions someone has had the Claude tab open for.
@@ -302,7 +323,7 @@ function Editor({
     tab,
     pending.map((p) => p.id),
     seenIds,
-    peers.filter((p) => p.agent).map((p) => p.user?.name ?? "An agent"),
+    workingAgents(peers),
   );
   // Once decided, a proposal's card goes away without a mouseleave, so only
   // preview it while it's still pending.
@@ -352,6 +373,9 @@ function Editor({
   for (const p of badged)
     for (const t of touchedSlides(deck, p.op))
       waitingBySlide.set(t.id, [...(waitingBySlide.get(t.id) ?? []), p]);
+  // The filter is remembered between visits, so say what it hides wherever
+  // the Claude tab isn't open, not only inside it.
+  const hiddenByFilter = pending.length - badged.length;
 
   const add = (type: ElementType) => {
     if (!slide) return;
@@ -670,7 +694,11 @@ function Editor({
           ) : (
             <p className="hint">This deck has no slides yet.</p>
           )}
-          <ArrivalNotes arrivals={arrivals} onShow={setSlideId} />
+          <ArrivalNotes
+            arrivals={arrivals}
+            onShow={setSlideId}
+            onMore={() => setTab("claude")}
+          />
           {previewing && (
             <p
               className="preview-note"
@@ -821,6 +849,12 @@ function Editor({
         {issues.length > 0 && (
           <button className="status-issues" onClick={() => setTab("checks")}>
             {issues.length} check{issues.length === 1 ? "" : "s"} to look at
+          </button>
+        )}
+        {hiddenByFilter > 0 && (
+          <button className="status-issues" onClick={() => setTab("claude")}>
+            {hiddenByFilter} suggestion{hiddenByFilter === 1 ? "" : "s"} hidden
+            by your filter
           </button>
         )}
         {importNote && <span className="status-note">{importNote}</span>}

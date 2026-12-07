@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Deck } from "../shared/deck";
 import type { Proposal } from "../shared/proposals";
-import { agentsSummary, showAgentsPanel } from "./AgentsPanel";
+import { agentsSummary } from "./AgentsPanel";
 import { type Touched, touchedSlides } from "../shared/preview";
 import { type Presence, presenceLabel } from "./useDeck";
 
 // How long a new suggestion's note and its slide's flash stay up.
 export const ARRIVAL_MS = 6_000;
+// Enough to see a few agents at once without covering the slide.
+export const MAX_ARRIVAL_NOTES = 3;
 
 // A suggestion that came in while the deck was open, and where it landed.
 export interface Arrival {
@@ -31,10 +33,12 @@ function Strip({
   peers,
   slideIds,
   collapsed,
+  onShowAgents,
 }: {
   peers: Presence[];
   slideIds: string[];
   collapsed: boolean;
+  onShowAgents: () => void;
 }) {
   const people = peers.filter((p) => !p.agent);
   const agents = peers.filter((p) => p.agent);
@@ -71,8 +75,8 @@ function Strip({
             key={peerKey(p)}
             className={`person agent ${p.activity}`}
             style={{ background: p.user?.color }}
-            title="See what each agent is doing"
-            onClick={showAgentsPanel}
+            title={`${presenceLabel(p, slideNumber(p, slideIds))}. See what each agent is doing.`}
+            onClick={onShowAgents}
           >
             {presenceLabel(p, slideNumber(p, slideIds))}
           </button>
@@ -83,7 +87,7 @@ function Strip({
           title={agents
             .map((p) => presenceLabel(p, slideNumber(p, slideIds)))
             .join("\n")}
-          onClick={showAgentsPanel}
+          onClick={onShowAgents}
         >
           {agents.map((p) => (
             <span
@@ -105,9 +109,11 @@ function Strip({
 export function LiveStrip({
   peers,
   slideIds,
+  onShowAgents,
 }: {
   peers: Presence[];
   slideIds: string[];
+  onShowAgents: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const full = useRef<HTMLDivElement>(null);
@@ -126,9 +132,19 @@ export function LiveStrip({
     <div className="live-strip" ref={box}>
       {/* Laid out but never seen, to tell whether the full strip fits. */}
       <div className="live-strip-measure" ref={full} aria-hidden inert>
-        <Strip peers={peers} slideIds={slideIds} collapsed={false} />
+        <Strip
+          peers={peers}
+          slideIds={slideIds}
+          collapsed={false}
+          onShowAgents={onShowAgents}
+        />
       </div>
-      <Strip peers={peers} slideIds={slideIds} collapsed={collapsed} />
+      <Strip
+        peers={peers}
+        slideIds={slideIds}
+        collapsed={collapsed}
+        onShowAgents={onShowAgents}
+      />
     </div>
   );
 }
@@ -193,17 +209,22 @@ export function useArrivals(proposals: Proposal[], deck: Deck): Arrival[] {
 }
 
 // "Sam's Claude suggested on slide 5: Shorter title", over the canvas.
+// A burst shows the latest few and how many more came, which the Claude tab
+// lists.
 export function ArrivalNotes({
   arrivals,
   onShow,
+  onMore,
 }: {
   arrivals: Arrival[];
   onShow: (slideId: string) => void;
+  onMore: () => void;
 }) {
   if (arrivals.length === 0) return null;
+  const more = arrivals.length - MAX_ARRIVAL_NOTES;
   return (
     <div className="arrivals" aria-live="polite">
-      {arrivals.map((a) => {
+      {arrivals.slice(-MAX_ARRIVAL_NOTES).map((a) => {
         const go = a.slides.find((s) => !s.isNew);
         const where = a.slides
           .map((s) => `${s.isNew ? "new " : ""}slide ${s.number}`)
@@ -220,6 +241,11 @@ export function ArrivalNotes({
           </button>
         );
       })}
+      {more > 0 && (
+        <button className="arrival" onClick={onMore}>
+          and {more} more suggestion{more === 1 ? "" : "s"}
+        </button>
+      )}
     </div>
   );
 }

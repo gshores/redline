@@ -6,7 +6,7 @@ import {
   lastActive,
 } from "../src/client/AgentsPanel";
 import { initial, newArrivals } from "../src/client/LiveActivity";
-import { listeningAgents, requestStatus } from "../src/client/RequestsPanel";
+import { requestStatus, whoHears } from "../src/client/RequestsPanel";
 import { type Presence, presenceLabel } from "../src/client/useDeck";
 import { elementVersion, readDeck } from "../src/shared/deck";
 import type { AgentRequest } from "../src/shared/requests";
@@ -141,6 +141,28 @@ describe("the Agents panel's rows", () => {
     expect(rows[1]).toMatchObject({ slideId: "s2", ask: "Shorter title" });
   });
 
+  it("tells apart two agents with the same name by their color", () => {
+    const red = { ...token("Claude", NOW), id: "red", color: "#dc2626" };
+    const blue = {
+      ...token("Claude", NOW - 5 * MIN),
+      id: "b",
+      color: "#2563eb",
+    };
+    const here = agentHere("Claude", { activity: "reading" });
+    const rows = agentRows(
+      [red, blue],
+      [{ ...here, user: { name: "Claude", color: blue.color } }],
+      "demo",
+      slideIds,
+      [],
+      NOW,
+    );
+    expect(rows.map((r) => [r.color, r.state])).toEqual([
+      [blue.color, "working"],
+      [red.color, "idle"],
+    ]);
+  });
+
   it("shows an agent busy in another deck until it goes quiet", () => {
     const elsewhere = {
       deckId: "sales",
@@ -183,8 +205,14 @@ describe("the Agents panel's rows", () => {
     add(CLAUDE);
     add(SAM);
     rejectProposal(doc, add(CLAUDE).id, "Gabe");
+    const as = (agent: typeof CLAUDE) => ({
+      ...token(agent.name, null),
+      color: agent.color,
+    });
+    // Another agent called Claude has suggested nothing.
+    const twin = { ...CLAUDE, color: "#123456" };
     const rows = agentRows(
-      [token(CLAUDE.name, null), token(SAM.name, null)],
+      [as(CLAUDE), as(SAM), as(twin)],
       [],
       "demo",
       slideIds,
@@ -194,6 +222,7 @@ describe("the Agents panel's rows", () => {
     expect(rows.map((r) => [r.name, r.waiting])).toEqual([
       [CLAUDE.name, 2],
       [SAM.name, 1],
+      [CLAUDE.name, 0],
     ]);
   });
 
@@ -263,44 +292,73 @@ describe("whether anyone will hear an ask", () => {
     ...(forAgent ? { forAgent } : {}),
   });
 
-  it("counts only the agents waiting for asks on this deck", () => {
+  const hearing = (listening: string[], busy: string[] = []) => ({
+    listening,
+    busy,
+    here: [...listening, ...busy],
+  });
+
+  it("counts the agents waiting for asks, and those busy on one", () => {
     const peers: Presence[] = [
       agentHere("Claude", { activity: "listening" }, 1),
       agentHere("Sam's Claude", { activity: "proposing" }, 2),
       // The same agent through two connections.
       agentHere("Claude", { activity: "listening" }, 3),
+      agentHere("Riley's Claude", { activity: "reading", request: ask }, 5),
       { clientId: 4, user: { name: "Gabe", color: "#000000" } },
     ];
-    expect(listeningAgents(peers)).toEqual(["Claude"]);
+    expect(whoHears(peers)).toEqual({
+      listening: ["Claude"],
+      busy: ["Riley's Claude"],
+      here: ["Claude", "Sam's Claude", "Riley's Claude"],
+    });
   });
 
   it("warns when nobody is listening for an ask to any agent", () => {
-    expect(requestStatus(open(), [])).toEqual({
+    expect(requestStatus(open(), hearing([]))).toEqual({
       text: "Waiting · no agent is listening",
       unheard: true,
     });
-    expect(requestStatus(open(), ["Claude"])).toEqual({
+    expect(requestStatus(open(), hearing(["Claude"]))).toEqual({
       text: "Waiting · Claude listening",
       unheard: false,
     });
   });
 
+  it("doesn't warn while the agent is busy on another ask", () => {
+    // Between wait_for_request calls its loop is working on the last ask.
+    expect(requestStatus(open(), hearing([], ["Claude"]))).toEqual({
+      text: "Waiting · Claude on another ask",
+      unheard: false,
+    });
+    expect(requestStatus(open("Claude"), hearing([], ["Claude"]))).toEqual({
+      text: "Waiting for Claude, who's on another ask",
+      unheard: false,
+    });
+  });
+
   it("warns when the agent asked for isn't the one listening", () => {
-    expect(requestStatus(open("Sam's Claude"), ["Claude"])).toEqual({
+    expect(requestStatus(open("Sam's Claude"), hearing(["Claude"]))).toEqual({
       text: "Waiting for Sam's Claude, who isn't listening",
       unheard: true,
     });
-    expect(requestStatus(open("Claude"), ["Claude"]).unheard).toBe(false);
+    expect(requestStatus(open("Claude"), hearing(["Claude"])).unheard).toBe(
+      false,
+    );
   });
 
-  it("stops warning once an agent has it", () => {
+  it("stops warning once an agent has it, and says if it left", () => {
     const claimed: AgentRequest = {
       ...open(),
       status: "claimed",
       claimedBy: { name: "Claude", color: "#000000" },
     };
-    expect(requestStatus(claimed, [])).toEqual({
+    expect(requestStatus(claimed, hearing([], ["Claude"]))).toEqual({
       text: "Claude is on it",
+      unheard: false,
+    });
+    expect(requestStatus(claimed, hearing([]))).toEqual({
+      text: "Claude took it, but isn't active here now",
       unheard: false,
     });
   });

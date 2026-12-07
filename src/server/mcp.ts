@@ -452,7 +452,11 @@ function onRequest(
       ? named
       : listRequests(doc)
           .filter(
-            (r) => r.status === "claimed" && r.claimedBy?.name === agent.name,
+            // Name and color, since two agents can share a name.
+            (r) =>
+              r.status === "claimed" &&
+              r.claimedBy?.name === agent.name &&
+              r.claimedBy?.color === agent.color,
           )
           .at(-1);
   // Enough of what was asked to recognize it; it goes to every editor.

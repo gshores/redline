@@ -200,6 +200,32 @@ describe("an agent waiting for asks and working on one", () => {
       request: { id: asked.id, askedBy: "Sam", text: "Add a closing slide" },
     });
   });
+
+  it("doesn't show an agent on the ask of another with the same name", async () => {
+    const decks = memoryDecks();
+    const twin = { token: "rl_test_twin", name: CLAUDE.name, color: "#123456" };
+    const app = express();
+    app.use(
+      mcpRouter(
+        () => [...saved(CLAUDE), { ...saved(twin)[0], id: "twin" }],
+        decks,
+      ),
+    );
+    const server = app.listen(0);
+    cleanups.push(() => new Promise<void>((r) => server.close(() => r())));
+    await new Promise((resolve) => server.once("listening", resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+    const doc = await decks.withDeck("demo", (d) => d);
+    const asked = askAgent(doc, "Add a closing slide", {}, "Sam");
+
+    const other = await connectAgent(url, twin.token);
+    cleanups.push(() => other.close());
+    await callJson(other, "claim_request", { requestId: asked.id });
+    const client = await connectAgent(url);
+    cleanups.push(() => client.close());
+    await callJson(client, "read_deck");
+    expect(decks.shown.at(-1)?.look).toEqual({ activity: "reading" });
+  });
 });
 
 describe("agent presence in a deck's awareness", () => {

@@ -274,14 +274,9 @@ header {
   }
 }
 
-/* A crowd squeezes each chip to a readable minimum before the name field or
-   Connect Claude give way. */
+/* Chips are never cut short: a crowd that doesn't fit collapses the strip to
+   initials and one agent chip instead (LiveStrip). */
 .person {
-  flex-shrink: 1;
-  min-width: 64px;
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   color: #fff;
   border-radius: 999px;
@@ -1632,7 +1627,7 @@ button.link:hover {
   color: #b91c1c;
 }
 
-.listening {
+.ask-listening {
   display: flex;
   gap: 6px;
   align-items: baseline;
@@ -1642,12 +1637,12 @@ button.link:hover {
   border-radius: var(--radius);
 }
 
-.listening.on {
+.ask-listening.on {
   background: #f0fdf4;
   color: #166534;
 }
 
-.listening.off {
+.ask-listening.off {
   background: #fef2f2;
   color: #991b1b;
 }
@@ -1660,7 +1655,7 @@ button.link:hover {
   background: currentColor;
 }
 
-.listening.on .listening-dot {
+.ask-listening.on .listening-dot {
   animation: agent-listening 2s ease-in-out infinite;
 }
 
@@ -2144,7 +2139,7 @@ button.link:hover {
   .thumb.landed,
   .agent-look .peer-selection,
   .agent-row.listening .agent-dot,
-  .listening.on .listening-dot,
+  .ask-listening.on .listening-dot,
   .arrival {
     animation: none;
   }
