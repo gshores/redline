@@ -23,6 +23,7 @@ import { readPptx } from "../shared/importPptx";
 import { lintDeck } from "../shared/lint";
 import { listProposals } from "../shared/proposals";
 import { renderSlideSvg } from "../shared/render";
+import { listRequests } from "../shared/requests";
 import { createUndoManager } from "../shared/undo";
 import { listVersions } from "../shared/versions";
 import { ConnectClaude } from "./ConnectClaude";
@@ -33,6 +34,7 @@ import { Inspector, NAMES, SlideSettings } from "./Inspector";
 import { LAYOUTS } from "./layouts";
 import { LintPanel } from "./LintPanel";
 import { previewSlide, slideOf, targetId } from "./preview";
+import { RequestsPanel } from "./RequestsPanel";
 import { ReviewPanel } from "./ReviewPanel";
 import { nextSize, Ribbon } from "./Ribbon";
 import { SlideCanvas } from "./SlideCanvas";
@@ -92,7 +94,7 @@ export function App() {
             title="Your name"
           />
         </div>
-        <ConnectClaude me={me.name} />
+        <ConnectClaude me={me.name} deckId={deckId} />
       </header>
       {connection ? (
         <Editor
@@ -136,6 +138,7 @@ function Editor({
     };
     // `revision` stands in for the document's contents.
   }, [doc, revision]);
+  const requests = useMemo(() => listRequests(doc), [doc, revision]);
   const [slideId, setSlideId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
@@ -597,10 +600,21 @@ function Editor({
           ) : (
             slide && <SlideSettings doc={doc} slide={slide} />
           )}
+          <RequestsPanel
+            doc={doc}
+            deck={deck}
+            requests={requests}
+            proposals={proposals}
+            me={me.name}
+            slide={slide}
+            selected={selected}
+            onShow={(r) => r.scope.slideId && setSlideId(r.scope.slideId)}
+          />
           <ReviewPanel
             doc={doc}
             deck={deck}
             proposals={proposals}
+            requests={requests}
             me={me.name}
             onPreview={(p) => setPreviewId(p?.id ?? null)}
             onShow={(p) => {

@@ -25,6 +25,12 @@ import {
   rejectProposal,
   reviseProposal,
 } from "../src/shared/proposals";
+import {
+  askAgent,
+  claimRequest,
+  closeRequest,
+  finishRequest,
+} from "../src/shared/requests";
 import { seedDemoDeck } from "../src/shared/seed";
 import { createUndoManager } from "../src/shared/undo";
 import {
@@ -37,7 +43,7 @@ const claude = { name: "Claude", color: "#f97316" };
 
 // A deck with something for every change to act on: two slides, two boxes,
 // a table with a number linked into the first box (and since changed), a
-// saved version and two pending proposals.
+// saved version, two pending proposals and an open request.
 function setup() {
   const doc = new Y.Doc();
   const slideId = addSlide(doc);
@@ -50,6 +56,7 @@ function setup() {
   const versionId = saveVersion(doc, "v", "Jordan");
   const toAccept = addProposal(doc, claude, "s", { kind: "addSlide" }).id;
   const toReject = addProposal(doc, claude, "s", { kind: "addSlide" }).id;
+  const requestId = askAgent(doc, "r", {}, "Jordan").id;
   // Made last, so setting up isn't something to undo.
   const undo = createUndoManager(doc);
   return {
@@ -62,6 +69,7 @@ function setup() {
     versionId,
     toAccept,
     toReject,
+    requestId,
     undo,
   };
 }
@@ -129,6 +137,14 @@ const changes: [string, (s: Setup) => unknown, ((s: Setup) => unknown)?][] = [
     (s) => reviseProposal(s.doc, claude, s.toReject, "s", { kind: "addSlide" }),
     (s) => rejectProposal(s.doc, s.toReject, "Jordan", "no"),
   ],
+  ["askAgent", (s) => askAgent(s.doc, "q", {}, "Jordan")],
+  ["claimRequest", (s) => claimRequest(s.doc, s.requestId, claude)],
+  [
+    "finishRequest",
+    (s) => finishRequest(s.doc, s.requestId, claude),
+    (s) => claimRequest(s.doc, s.requestId, claude),
+  ],
+  ["closeRequest", (s) => closeRequest(s.doc, s.requestId, "Jordan")],
   ["saveVersion", (s) => saveVersion(s.doc, "w", "Jordan")],
   ["restoreVersion", (s) => restoreVersion(s.doc, s.versionId, "Jordan")],
   ["deleteVersion", (s) => deleteVersion(s.doc, s.versionId)],

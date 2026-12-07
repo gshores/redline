@@ -15,6 +15,14 @@ import {
   staleReason,
 } from "../shared/proposals";
 import { renderSlideSvg } from "../shared/render";
+import {
+  type AgentRequest,
+  cantWorkOn,
+  claimRequest,
+  finishRequest,
+  listRequests,
+  requestsMap,
+} from "../shared/requests";
 import { type AgentToken, findAgent } from "./tokens";
 
 export interface DeckSource {
@@ -114,6 +122,37 @@ const boxFields = {
     .describe("How solid the fill or picture is, 0 to 1."),
 };
 
+const requestIdField = z
+  .string()
+  .optional()
+  .describe(
+    "The id of the request from the editor this edit answers, from wait_for_request or list_requests, so the person sees it under their request.",
+  );
+
+// How often wait_for_request looks for a new request.
+const WAIT_POLL_MS = 500;
+
+// A request as an agent needs it: what was asked, where, and what has been
+// proposed for it so far.
+function describeRequest(doc: Y.Doc, request: AgentRequest) {
+  const { slideId, boxIds } = request.scope;
+  const number = readDeck(doc).slides.findIndex((s) => s.id === slideId) + 1;
+  return {
+    id: request.id,
+    text: request.text,
+    askedBy: request.askedBy,
+    status: request.status,
+    claimedBy: request.claimedBy?.name ?? null,
+    note: request.note ?? null,
+    scope: slideId
+      ? { slide: number || null, slideId, boxIds: boxIds ?? [] }
+      : "whole deck",
+    proposals: listProposals(doc)
+      .filter((p) => p.requestId === request.id)
+      .map((p) => ({ id: p.id, summary: p.summary, status: p.status })),
+  };
+}
+
 function json(value: unknown) {
   return {
     content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
@@ -132,19 +171,33 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     text: string,
     op: ProposalOp,
     revises: string | undefined,
+    requestId: string | undefined,
   ) =>
     decks.withDeck(deck, (doc) => {
       const stale = staleReason(doc, op);
       if (stale) return error(`${stale} Read the deck again and retry.`);
+      if (requestId) {
+        const cant = cantWorkOn(requestsMap(doc).get(requestId), agent);
+        if (cant) return error(cant);
+      }
       let proposal;
       if (revises) {
-        const revised = reviseProposal(doc, agent, revises, text, op);
+        const revised = reviseProposal(
+          doc,
+          agent,
+          revises,
+          text,
+          op,
+          requestId,
+        );
         if (!revised.ok)
           return error(`Can't revise ${revises}: ${revised.reason}`);
         proposal = revised.proposal;
       } else {
-        proposal = addProposal(doc, agent, text, op);
+        proposal = addProposal(doc, agent, text, op, requestId);
       }
+      // Answering an open request picks it up, so people see who's on it.
+      if (proposal.requestId) claimRequest(doc, proposal.requestId, agent);
       return json({
         proposalId: proposal.id,
         status: proposal.status,
@@ -300,9 +353,10 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
         baseVersion: z.string().describe("The box's version from read_deck."),
         changes: z.object(boxFields),
         revises: revisesField,
+        requestId: requestIdField,
       },
     },
-    ({ deck, summary, boxId, baseVersion, changes, revises }) => {
+    ({ deck, summary, boxId, baseVersion, changes, revises, requestId }) => {
       if (Object.values(changes).every((v) => v === undefined))
         return error("`changes` is empty.");
       return propose(
@@ -310,6 +364,7 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
         summary,
         { kind: "updateElement", elementId: boxId, baseVersion, changes },
         revises,
+        requestId,
       );
     },
   );
@@ -326,10 +381,17 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
         type: z.enum(["text", ...SHAPES, ...LINES]),
         ...boxFields,
         revises: revisesField,
+        requestId: requestIdField,
       },
     },
-    ({ deck, summary, slideId, revises, ...element }) =>
-      propose(deck, summary, { kind: "addElement", slideId, element }, revises),
+    ({ deck, summary, slideId, revises, requestId, ...element }) =>
+      propose(
+        deck,
+        summary,
+        { kind: "addElement", slideId, element },
+        revises,
+        requestId,
+      ),
   );
 
   server.registerTool(
@@ -343,14 +405,16 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
         boxId: z.string(),
         baseVersion: z.string().describe("The box's version from read_deck."),
         revises: revisesField,
+        requestId: requestIdField,
       },
     },
-    ({ deck, summary, boxId, baseVersion, revises }) =>
+    ({ deck, summary, boxId, baseVersion, revises, requestId }) =>
       propose(
         deck,
         summary,
         { kind: "deleteElement", elementId: boxId, baseVersion },
         revises,
+        requestId,
       ),
   );
 
@@ -369,9 +433,10 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
           .optional()
           .describe("Slide number the new slide gets. Defaults to the end."),
         revises: revisesField,
+        requestId: requestIdField,
       },
     },
-    ({ deck, summary, position, revises }) =>
+    ({ deck, summary, position, revises, requestId }) =>
       propose(
         deck,
         summary,
@@ -380,7 +445,97 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
           index: position === undefined ? undefined : position - 1,
         },
         revises,
+        requestId,
       ),
+  );
+
+  server.registerTool(
+    "list_requests",
+    {
+      description:
+        "List what people have asked agents to do from inside the editor, with each request's scope (whole deck, or a slide and maybe some of its boxes) and the proposals made for it so far. Done requests are left out unless you ask for them.",
+      inputSchema: {
+        deck: deckId,
+        includeDone: z.boolean().default(false),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    ({ deck, includeDone }) =>
+      decks.withDeck(deck, (doc) =>
+        json(
+          listRequests(doc)
+            .filter((r) => includeDone || r.status !== "done")
+            .map((r) => describeRequest(doc, r)),
+        ),
+      ),
+  );
+
+  server.registerTool(
+    "wait_for_request",
+    {
+      description:
+        "Wait for a person to ask for something in the editor, and return the oldest open request (or null if none came in time). To keep working on a deck, loop: wait_for_request, claim_request, read the deck, propose edits with the request's id, finish_request, then wait again.",
+      inputSchema: {
+        deck: deckId,
+        seconds: z
+          .number()
+          .min(0)
+          .max(55)
+          .default(25)
+          .describe("How long to wait before giving up, at most 55."),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ deck, seconds }, { signal }) => {
+      const deadline = Date.now() + seconds * 1000;
+      for (;;) {
+        const found = await decks.withDeck(deck, (doc) => {
+          const open = listRequests(doc).find((r) => r.status === "open");
+          return open ? describeRequest(doc, open) : null;
+        });
+        if (found || Date.now() >= deadline || signal.aborted)
+          return json({ request: found });
+        await new Promise((r) => setTimeout(r, WAIT_POLL_MS));
+      }
+    },
+  );
+
+  server.registerTool(
+    "claim_request",
+    {
+      description:
+        "Tell people you're working on a request from the editor, so other agents leave it alone. This only marks the request; it doesn't change the deck.",
+      inputSchema: { deck: deckId, requestId: z.string() },
+    },
+    ({ deck, requestId }) =>
+      decks.withDeck(deck, (doc) => {
+        const result = claimRequest(doc, requestId, agent);
+        if (!result.ok) return error(result.reason);
+        return json(describeRequest(doc, requestsMap(doc).get(requestId)!));
+      }),
+  );
+
+  server.registerTool(
+    "finish_request",
+    {
+      description:
+        "Mark a request from the editor done once you've proposed everything for it. Your proposals still wait for a person to accept or reject them.",
+      inputSchema: {
+        deck: deckId,
+        requestId: z.string(),
+        note: z
+          .string()
+          .max(500)
+          .optional()
+          .describe("One line for the person who asked, such as what you did."),
+      },
+    },
+    ({ deck, requestId, note }) =>
+      decks.withDeck(deck, (doc) => {
+        const result = finishRequest(doc, requestId, agent, note);
+        if (!result.ok) return error(result.reason);
+        return json(describeRequest(doc, requestsMap(doc).get(requestId)!));
+      }),
   );
 
   return server;

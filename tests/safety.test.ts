@@ -9,6 +9,7 @@ import {
   proposalsMap,
   rejectProposal,
 } from "../src/shared/proposals";
+import { askAgent, listRequests, requestsMap } from "../src/shared/requests";
 import {
   CLAUDE,
   connectAgent,
@@ -34,6 +35,13 @@ function randomCall(r: Rng, doc: Y.Doc) {
     "deadbeef",
   ]);
   const deckArg = r.pick([undefined, "demo", "demo", "other", "../../etc"]);
+  const requestId = r.pick([
+    undefined,
+    undefined,
+    undefined,
+    r.pick(listRequests(doc))?.id,
+    "nope",
+  ]);
   const changes = r.pick<Record<string, unknown>>([
     { text: `agent ${r.int(1000)}` },
     { x: r.int(2000) - 500, y: r.int(1000) },
@@ -48,7 +56,17 @@ function randomCall(r: Rng, doc: Y.Doc) {
     { name: "read_deck", arguments: { deck: deckArg } },
     { name: "read_tables", arguments: { deck: deckArg } },
     { name: "lint_deck", arguments: { deck: deckArg } },
-    { name: "list_proposals", arguments: { deck: deckArg } },
+    // The queue and request tools share a turn, so proposals stay as common.
+    r.pick([
+      { name: "list_proposals", arguments: { deck: deckArg } },
+      { name: "list_requests", arguments: { deck: deckArg } },
+      { name: "wait_for_request", arguments: { deck: deckArg, seconds: 0 } },
+      { name: "claim_request", arguments: { deck: deckArg, requestId } },
+      {
+        name: "finish_request",
+        arguments: { deck: deckArg, requestId, note: "done" },
+      },
+    ]),
     { name: "render_slide", arguments: { slide: 1 + r.int(5) } },
     {
       name: "propose_update_box",
@@ -76,7 +94,7 @@ function randomCall(r: Rng, doc: Y.Doc) {
     },
     {
       name: "propose_add_slide",
-      arguments: { summary: "slide", position: r.int(6) },
+      arguments: { summary: "slide", position: r.int(6), requestId },
     },
     // Tools that don't exist, in case one sneaks in.
     { name: "accept_proposal", arguments: { proposalId: "x" } },
@@ -92,12 +110,13 @@ describe("suggestion safety", () => {
   const watch = (doc: Y.Doc) => {
     if (docs.has(doc)) return;
     docs.add(doc);
+    // Agents may only add proposals and mark the requests they work on.
+    const allowed: unknown[] = [proposalsMap(doc), requestsMap(doc)];
     doc.on("afterTransaction", (tr: Y.Transaction) => {
-      const proposals: unknown = proposalsMap(doc);
-      const onlyProposals = [...tr.changed.keys()].every(
-        (type) => type === proposals,
+      const onlyAllowed = [...tr.changed.keys()].every((type) =>
+        allowed.includes(type),
       );
-      if (agentCalling && !onlyProposals) deckChangesByAgents++;
+      if (agentCalling && !onlyAllowed) deckChangesByAgents++;
     });
   };
   const memory = memoryDecks();
@@ -165,6 +184,7 @@ describe("suggestion safety", () => {
           humanChanges++;
         else if (p) rejectProposal(doc, p.id, "Jordan");
       }
+      if (r.chance(0.05)) askAgent(doc, `request ${i}`, {}, "Jordan");
       if (r.chance(0.05)) {
         const box = r.pick(readDeck(doc).slides[0]?.elements ?? []);
         if (box) updateElement(doc, box.id, { text: `person ${i}` });

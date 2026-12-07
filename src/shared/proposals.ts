@@ -52,6 +52,8 @@ export interface Proposal {
   note?: string;
   // The id of the earlier proposal this one is a revised version of.
   revises?: string;
+  // The request in the editor that this proposal answers, if any.
+  requestId?: string;
 }
 
 export function proposalsMap(doc: Y.Doc): Y.Map<Proposal> {
@@ -71,13 +73,19 @@ export function addProposal(
   agent: Agent,
   summary: string,
   op: ProposalOp,
+  requestId?: string,
 ): Proposal {
-  const proposal = newProposal(agent, summary, op);
+  const proposal = newProposal(agent, summary, op, requestId);
   doc.transact(() => proposalsMap(doc).set(proposal.id, proposal));
   return proposal;
 }
 
-function newProposal(agent: Agent, summary: string, op: ProposalOp): Proposal {
+function newProposal(
+  agent: Agent,
+  summary: string,
+  op: ProposalOp,
+  requestId: string | undefined,
+): Proposal {
   return {
     id: newId(),
     agent,
@@ -85,6 +93,7 @@ function newProposal(agent: Agent, summary: string, op: ProposalOp): Proposal {
     op,
     status: "pending",
     createdAt: Date.now(),
+    ...(requestId ? { requestId } : {}),
   };
 }
 
@@ -101,6 +110,7 @@ export function reviseProposal(
   revises: string,
   summary: string,
   op: ProposalOp,
+  requestId?: string,
 ): RevisionResult {
   let result: RevisionResult = { ok: false, reason: "No such proposal." };
   doc.transact(() => {
@@ -128,7 +138,11 @@ export function reviseProposal(
     }
     if (old.status === "pending")
       map.set(revises, { ...old, status: "superseded", decidedBy: agent.name });
-    const proposal = { ...newProposal(agent, summary, op), revises };
+    // A revision answers the same request as the version before it.
+    const proposal = {
+      ...newProposal(agent, summary, op, requestId ?? old.requestId),
+      revises,
+    };
     map.set(proposal.id, proposal);
     result = { ok: true, proposal };
   });

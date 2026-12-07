@@ -10,11 +10,13 @@ import {
   rejectProposal,
   staleReason,
 } from "../shared/proposals";
+import type { AgentRequest } from "../shared/requests";
 
 interface Props {
   doc: Y.Doc;
   deck: Deck;
   proposals: Proposal[];
+  requests: AgentRequest[];
   me: string;
   onPreview: (proposal: Proposal | null) => void;
   onShow: (proposal: Proposal) => void;
@@ -126,10 +128,14 @@ function VersionTag({ chain }: { chain: Proposal[] }) {
 }
 
 export function ReviewPanel(props: Props) {
-  const { doc, deck, proposals, me } = props;
-  // Each chain of revisions shows once, as its newest version.
+  const { doc, deck, proposals, requests, me } = props;
+  // Each chain of revisions shows once, as its newest version, and
+  // suggestions that answer the same request sit together.
   const latest = latestVersions(proposals);
-  const pending = latest.filter((p) => p.status === "pending");
+  const groups = [...new Set(latest.map((p) => p.requestId))];
+  const pending = latest
+    .filter((p) => p.status === "pending")
+    .sort((a, b) => groups.indexOf(a.requestId) - groups.indexOf(b.requestId));
   const decided = latest.filter((p) => p.status !== "pending").reverse();
   const boxes = boxesById(deck);
 
@@ -146,6 +152,7 @@ export function ReviewPanel(props: Props) {
       {pending.map((p) => {
         const stale = staleReason(doc, p.op);
         const chain = proposalChain(proposals, p.id);
+        const request = requests.find((r) => r.id === p.requestId);
         return (
           <div
             key={p.id}
@@ -158,6 +165,11 @@ export function ReviewPanel(props: Props) {
             <div className="who" style={{ color: p.agent.color }}>
               {p.agent.name} <VersionTag chain={chain} />
             </div>
+            {request && (
+              <div className="for-request">
+                For {request.askedBy}: “{request.text}”
+              </div>
+            )}
             <div className="summary">{p.summary}</div>
             <RevisedAfter chain={chain} />
             <ul className="changes">

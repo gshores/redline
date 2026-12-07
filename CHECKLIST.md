@@ -108,6 +108,15 @@ test, or a manual run that's noted in the Notes column).
 | Survives undo/redo, moves, duplicates, restores and imports   | [x]   | [x]      | `tests/blame.test.ts`; Ctrl+Z on an accept in the editor took its history entries back too.                                                                                       |
 | History converges and agents don't see it                     | [x]   | [x]      | `tests/fuzz.ts` gives every client an editor and compares the history too: 32 × 1,000 converged. `tests/blame.test.ts` checks `readDeck` has none of it.                          |
 
+## After the MVP: asking Claude from the editor
+
+| Feature                                                       | Built | Verified | Notes                                                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------- | ----- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A person asks for something, about the deck, a slide or a box | [x]   | [x]      | `src/shared/requests.ts` keeps requests in the deck's `requests` map, each one Yjs transaction (`tests/transactions.test.ts`). Ask Claude panel; asked about the whole deck, slide 2 and a selected box in the browser.                                                                  |
+| Agents find and pick up requests over MCP                     | [x]   | [x]      | `list_requests`, `wait_for_request`, `claim_request`, `finish_request`. `tests/mcp.test.ts`: a wait returns a request asked while it waits; a second agent can't take a claimed one. In the browser, a waiting agent got a request ~3.6 s after the wait began, as soon as it was typed. |
+| Proposals link back to the request they answer                | [x]   | [x]      | `requestId` on every `propose_*` tool; proposing for an open request claims it. Suggestions show under their request with accepted, rejected or waiting, and "For …" on their card. Checked in the browser with an agent over MCP.                                                       |
+| Requests never change the deck                                | [x]   | [x]      | `tests/requests.test.ts`; `tests/safety.test.ts` now also makes the agents list, wait for, claim and finish requests among its 1,500 calls: 0 deck changes.                                                                                                                              |
+
 ## Project setup
 
 | Item                                          | Built | Verified | Notes                                                                                                                                                                                |

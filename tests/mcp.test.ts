@@ -6,6 +6,7 @@ import {
   listProposals,
   rejectProposal,
 } from "../src/shared/proposals";
+import { askAgent, listRequests } from "../src/shared/requests";
 import {
   callJson,
   CLAUDE,
@@ -78,8 +79,11 @@ describe("MCP server on its own", () => {
     const client = await connectAgent(mcp.url);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
+      "claim_request",
+      "finish_request",
       "lint_deck",
       "list_proposals",
+      "list_requests",
       "propose_add_box",
       "propose_add_slide",
       "propose_delete_box",
@@ -87,6 +91,7 @@ describe("MCP server on its own", () => {
       "read_deck",
       "read_tables",
       "render_slide",
+      "wait_for_request",
     ]);
     await client.close();
   });
@@ -438,6 +443,177 @@ describe("MCP server on its own", () => {
     const statuses = listProposals(doc).map((p) => p.status);
     expect(statuses).toEqual(["rejected", "rejected", "superseded", "pending"]);
     await client.close();
+    await sam.close();
+  });
+});
+
+interface Request {
+  id: string;
+  text: string;
+  askedBy: string;
+  status: string;
+  claimedBy: string | null;
+  note: string | null;
+  scope:
+    "whole deck" | { slide: number | null; slideId: string; boxIds: string[] };
+  proposals: { id: string; summary: string; status: string }[];
+}
+
+describe("requests from the editor over MCP", () => {
+  const decks = memoryDecks();
+  let mcp: Awaited<ReturnType<typeof startMcpOnly>>;
+
+  beforeAll(async () => {
+    mcp = await startMcpOnly(decks);
+  });
+  afterAll(() => mcp.close());
+
+  it("lets an agent pick up a request, answer it with proposals and finish it", async () => {
+    const client = await connectAgent(mcp.url);
+    const { slides } = await callJson<ReadDeck>(client, "read_deck", {
+      deck: "ask",
+    });
+    const doc = decks.docs.get("ask")!;
+    const before = JSON.stringify(readDeck(doc));
+    const title = slides[2].boxes[0];
+    askAgent(
+      doc,
+      "Make slide 3 punchier",
+      { slideId: slides[2].id, boxIds: [title.id] },
+      "Jordan",
+    );
+
+    const { request } = await callJson<{ request: Request }>(
+      client,
+      "wait_for_request",
+      { deck: "ask", seconds: 0 },
+    );
+    expect(request).toMatchObject({
+      text: "Make slide 3 punchier",
+      askedBy: "Jordan",
+      status: "open",
+      scope: { slide: 3, slideId: slides[2].id, boxIds: [title.id] },
+      proposals: [],
+    });
+
+    const claimed = await callJson<Request>(client, "claim_request", {
+      deck: "ask",
+      requestId: request.id,
+    });
+    expect(claimed).toMatchObject({ status: "claimed", claimedBy: "Claude" });
+
+    await callJson(client, "propose_update_box", {
+      deck: "ask",
+      summary: "Punchier title",
+      boxId: title.id,
+      baseVersion: title.version,
+      changes: { text: "We beat the plan", bold: true },
+      requestId: request.id,
+    });
+    await callJson(client, "propose_add_box", {
+      deck: "ask",
+      summary: "Add a kicker",
+      slideId: slides[2].id,
+      type: "text",
+      text: "And we're not done",
+      requestId: request.id,
+    });
+
+    const finished = await callJson<Request>(client, "finish_request", {
+      deck: "ask",
+      requestId: request.id,
+      note: "Bolder title and a kicker.",
+    });
+    expect(finished).toMatchObject({
+      status: "done",
+      note: "Bolder title and a kicker.",
+    });
+    expect(finished.proposals.map((p) => p.summary)).toEqual([
+      "Punchier title",
+      "Add a kicker",
+    ]);
+    expect(listProposals(doc).every((p) => p.requestId === request.id)).toBe(
+      true,
+    );
+    // Only proposals; the deck waits for a person.
+    expect(JSON.stringify(readDeck(doc))).toBe(before);
+
+    // Done requests drop out of the list unless asked for.
+    expect(await callJson(client, "list_requests", { deck: "ask" })).toEqual(
+      [],
+    );
+    const all = await callJson<Request[]>(client, "list_requests", {
+      deck: "ask",
+      includeDone: true,
+    });
+    expect(all.map((r) => r.status)).toEqual(["done"]);
+    await expect(
+      callJson(client, "propose_add_slide", {
+        deck: "ask",
+        summary: "Late",
+        requestId: request.id,
+      }),
+    ).rejects.toThrow(/already done/);
+    await client.close();
+  });
+
+  it("waits for a request someone asks while it waits", async () => {
+    const client = await connectAgent(mcp.url);
+    await callJson(client, "read_deck", { deck: "wait" });
+    const doc = decks.docs.get("wait")!;
+
+    const none = await callJson<{ request: null }>(client, "wait_for_request", {
+      deck: "wait",
+      seconds: 0,
+    });
+    expect(none.request).toBeNull();
+
+    const started = Date.now();
+    const waiting = callJson<{ request: Request }>(client, "wait_for_request", {
+      deck: "wait",
+      seconds: 10,
+    });
+    setTimeout(() => askAgent(doc, "Add a closing slide", {}, "Riley"), 300);
+    const { request } = await waiting;
+    expect(request).toMatchObject({
+      text: "Add a closing slide",
+      scope: "whole deck",
+    });
+    expect(Date.now() - started).toBeLessThan(5000);
+    await client.close();
+  });
+
+  it("keeps a second agent off a request another agent claimed", async () => {
+    const claude = await connectAgent(mcp.url);
+    const sam = await connectAgent(mcp.url, SAM.token);
+    await callJson(claude, "read_deck", { deck: "claims" });
+    const doc = decks.docs.get("claims")!;
+    const { id } = askAgent(doc, "Fix the numbers", {}, "Jordan");
+
+    // Proposing for an open request claims it.
+    await callJson(claude, "propose_add_slide", {
+      deck: "claims",
+      summary: "Numbers slide",
+      requestId: id,
+    });
+    expect(listRequests(doc)[0]).toMatchObject({
+      status: "claimed",
+      claimedBy: { name: "Claude" },
+    });
+
+    for (const [tool, args] of [
+      ["claim_request", {}],
+      ["finish_request", {}],
+      ["propose_add_slide", { summary: "Mine" }],
+    ] as const)
+      await expect(
+        callJson(sam, tool, { deck: "claims", requestId: id, ...args }),
+      ).rejects.toThrow(/Claude is already working on it/);
+    await expect(
+      callJson(claude, "claim_request", { deck: "claims", requestId: "nope" }),
+    ).rejects.toThrow(/No such request/);
+    expect(listProposals(doc)).toHaveLength(1);
+    await claude.close();
     await sam.close();
   });
 });
