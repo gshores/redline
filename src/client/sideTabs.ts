@@ -31,7 +31,8 @@ export function claudeTabLive(
 // Agents doing something now. One only listening for asks is waiting, not
 // working, and would keep the dot pulsing for as long as its loop runs.
 export function workingAgents(peers: Presence[]): string[] {
-  return peers
+  const names = peers
     .filter((p) => p.agent && p.activity !== "listening")
     .map((p) => p.user?.name ?? "An agent");
+  return [...new Set(names)];
 }

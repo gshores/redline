@@ -47,6 +47,15 @@ describe("agent tokens", () => {
     expect(colors[5]).toBe(colors[0]);
   });
 
+  it("gives a new token a color no other token has, when one is free", () => {
+    const file = newFile();
+    const added = Array.from({ length: 5 }, (_, i) =>
+      addToken(file, `Agent ${i}`),
+    ).map((a) => a!.saved);
+    removeToken(file, added[1].id);
+    expect(addToken(file, "Next")!.saved.color).toBe(added[1].color);
+  });
+
   it("keeps only a hash of each token on disk", () => {
     const file = newFile();
     const { token, saved } = addToken(file, "Claude")!;

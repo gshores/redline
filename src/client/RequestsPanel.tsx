@@ -63,6 +63,15 @@ export function whoHears(peers: Presence[]): Hearing {
   };
 }
 
+// Agents answering an ask right now. They stopped listening only for that,
+// so an ask made meanwhile is heard once they're done.
+export function answeringAgents(peers: Presence[]): string[] {
+  const names = peers
+    .filter((p) => p.agent && p.request && p.activity !== "listening")
+    .map((p) => p.user?.name ?? "An agent");
+  return [...new Set(names)];
+}
+
 // An open ask says whether anyone will hear it, so nobody waits on an agent
 // that isn't listening.
 export function requestStatus(
@@ -216,19 +225,19 @@ export function RequestsPanel(props: Props) {
       </h3>
       {listening.length > 0 ? (
         <p className="ask-listening on">
-          <span className="listening-dot" />
+          <span className="ask-listening-dot" />
           {listening.join(", ")} {listening.length === 1 ? "is" : "are"}{" "}
           listening for asks
         </p>
       ) : busy.length > 0 ? (
-        <p className="ask-listening on">
-          <span className="listening-dot" />
+        <p className="ask-listening busy">
+          <span className="ask-listening-dot" />
           {busy.join(", ")} {busy.length === 1 ? "is" : "are"} on an ask, and
           will pick up the next one after
         </p>
       ) : (
         <p className="ask-listening off">
-          <span className="listening-dot" />
+          <span className="ask-listening-dot" />
           No agent is listening, so an ask waits. Tell your Claude to “wait for
           asks in Redline”, or connect one with Connect Claude.
         </p>

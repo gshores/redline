@@ -235,21 +235,41 @@ panel:
   agents as square ones, and is ringed in the color of an agent working there.
 - On the canvas, each agent's outline and name tag sit on the box or slide it
   works on: dashed while it reads or checks, solid while it proposes, with a
-  pulse each time it acts. Tags on the same box or slide stack, so several
-  agents on one slide stay readable.
+  pulse each time it acts. Tags on the same box stack above it, tags for a
+  whole slide stack at its bottom left, and they keep their size however
+  small the slide is drawn, so several agents on one slide stay readable.
 - A suggestion that comes in shows a note over the canvas ("Sam's Claude
   suggested on slide 2: …") and flashes the slides it landed on. Click the
-  note to go there.
+  note to go there. Only each agent's newest note shows, two at most, with
+  "+3 more" when more came in, so the notes don't cover the slide.
+- **Ask Claude** says who is listening for asks. While the only listener is
+  answering one, it says so instead of warning that nobody will hear.
 
-That chip, or the **Agents** panel on the right, shows every agent with a
-token: working now (its slide, what it's doing and the ask it's on, or the
-deck it's working in), listening for asks, when it was last active, or never
-used, and how many of its suggestions wait on this deck. Click one to go to
-the slide it's on. The server remembers each token's last tool call and saves
+Clicking an agent's chip in the header opens the **Agents** panel, which
+shows every agent with a token: working now (its slide, what it's doing and
+the ask it's on, or the deck it's working in), listening for asks, when it
+was last active, or never used, and how many of its suggestions wait on this
+deck. Click one to go to the slide it's on. The server remembers each token's last tool call and saves
 `lastUsedAt` to `data/tokens.json` at most once a minute per token, so
 **Connect Claude** can show how long ago each agent was used and tokens
 nobody uses stand out. Tokens from before this was added show as never used
 until their next call.
+
+Agents get bright colors, so their outlines show on any slide; names on them
+are written dark where white wouldn't read. A new token takes a color no
+other token has while one is free.
+
+To see a busy deck, run four scripted agents against a server, then open the
+deck in a couple of tabs as different people:
+
+```sh
+npx tsx scripts/busy-run.ts http://localhost:4321 demo 180
+```
+
+One answers asks from Ask Claude, one suggests on slide 2, one measures,
+previews and proposes a change set on slide 3, and one suggests on the same
+box as the slide 2 agent and stops early, to show an agent going idle. The
+script makes a token for each and revokes them when it ends.
 
 ## Connect the Claude app or ChatGPT
 
