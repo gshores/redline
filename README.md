@@ -19,17 +19,21 @@ deck). Decks and tokens are saved in `data/`.
 ## Host it for a group
 
 To let people edit together from anywhere, run Redline on a machine they can
-reach and set two things:
+reach with `npm start` and set two things:
 
 ```sh
-REDLINE_PASSCODE="pick something long" PUBLIC_URL=https://redline.example.com npm run dev
+REDLINE_PASSCODE="pick something long" PUBLIC_URL=https://redline.example.com npm start
 ```
 
 In PowerShell:
 
 ```powershell
-$env:REDLINE_PASSCODE = "pick something long"; $env:PUBLIC_URL = "https://redline.example.com"; npm run dev
+$env:REDLINE_PASSCODE = "pick something long"; $env:PUBLIC_URL = "https://redline.example.com"; npm start
 ```
+
+- `npm start` builds the editor and serves only that. `npm run dev` serves
+  the project's source as you edit it, which is for working on Redline, not
+  for sharing it.
 
 - `REDLINE_PASSCODE` puts a passcode page in front of the editor, its API and
   live sync. Share it with your group. Signing in lasts 30 days, and changing
@@ -97,13 +101,17 @@ charts and says how many it skipped.
 
 ## Connect Claude Code
 
-On start, the server prints a `claude mcp add` command with a token. You can
-also click **Connect Claude** in the editor to make a token under your own
-name:
+The first time it starts, the server prints a `claude mcp add` command with
+a token. After that, click **Connect Claude** in the editor to make a token
+under your own name:
 
 ```sh
 claude mcp add --transport http redline http://localhost:4321/mcp --header "Authorization: Bearer <token>"
 ```
+
+A token is shown only when it's made: `data/tokens.json` keeps a hash of
+each, so the file alone can't sign an agent in. **Connect Claude** also lists
+every agent with a token, and **Revoke** stops one right away.
 
 Claude gets tools to read the deck (all of it or one slide) and source
 tables, render a slide, lint, and propose edits. None of them change the deck: proposals wait in the
@@ -164,6 +172,11 @@ transparency, pictures, backgrounds and speaker notes.
   edit, and the editor shows the name each person picks, not who they are.
   Without `REDLINE_PASSCODE`, anyone who can reach the server can edit and
   make agent tokens.
+- **Caps on what one person can use up.** A server makes at most 500 decks,
+  keeps at most 2 GB of pictures and 50 agent tokens, and closes a live-sync
+  connection that sends more than 16 MB at once. Past those, it says no
+  instead of filling the disk or running out of memory.
+- **Agent tokens work on every deck** on the server, not just one.
 - **Stale checks see what the accepting person sees.** If someone else's edit
   to a box is still on its way over the network at the moment a suggestion is
   accepted, Yjs keeps one of the two, just as when two people type into the

@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "scripts": {
     "dev": "tsx watch --clear-screen=false src/server/index.ts",
+    "build": "vite build",
+    "start": "vite build && tsx src/server/index.ts --production",
     "test": "vitest run",
     "test:fuzz": "vitest run --mode fuzz --silent=false tests/convergence.test.ts",
     "bench": "tsx bench/bench.ts",

@@ -1,5 +1,11 @@
 import { Hocuspocus } from "@hocuspocus/server";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import type { IncomingMessage, Server } from "node:http";
 import { join } from "node:path";
 import { WebSocketServer } from "ws";
@@ -9,10 +15,22 @@ import type { DeckSource } from "./mcp";
 
 export const DECK_ID = /^[a-z0-9-]{1,64}$/;
 
+// Opening any ?deck= makes a deck, so without a cap one person could fill the
+// disk with them.
+export const MAX_DECKS = 500;
+// Far bigger than any edit, even pasting in a whole imported deck, and small
+// enough that one message can't run the server out of memory.
+export const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
+
 // Each deck is one Yjs document, saved to its own file.
-export function createSync(dataDir: string) {
+export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
   const deckDir = join(dataDir, "decks");
   mkdirSync(deckDir, { recursive: true });
+  const known = new Set(
+    readdirSync(deckDir)
+      .filter((f) => f.endsWith(".ydoc"))
+      .map((f) => f.slice(0, -".ydoc".length)),
+  );
   const fileFor = (name: string) => {
     if (!DECK_ID.test(name)) throw new Error(`Bad deck id: ${name}`);
     return join(deckDir, `${name}.ydoc`);
@@ -25,7 +43,10 @@ export function createSync(dataDir: string) {
     async onLoadDocument({ document, documentName }) {
       const file = fileFor(documentName);
       if (existsSync(file)) Y.applyUpdate(document, readFileSync(file));
+      else if (known.size >= maxDecks)
+        throw new Error(`There are already ${maxDecks} decks.`);
       else seedDemoDeck(document);
+      known.add(documentName);
       return document;
     },
     async onStoreDocument({ document, documentName }) {
@@ -52,7 +73,10 @@ export function createSync(dataDir: string) {
     },
   };
 
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_MESSAGE_BYTES,
+  });
   wss.on("connection", (ws, req: IncomingMessage) => {
     const request = new Request(`http://localhost${req.url ?? "/"}`, {
       headers: req.headers as Record<string, string>,
@@ -65,6 +89,9 @@ export function createSync(dataDir: string) {
       connection.handleClose({ code, reason: reason.toString() }),
     );
     ws.on("pong", () => connection.touch());
+    // ws closes the connection itself after a bad message, like one over
+    // maxPayload. Left unhandled, the error would stop the whole server.
+    ws.on("error", () => {});
     const ping = setInterval(() => ws.ping(), 20_000);
     ws.on("close", () => clearInterval(ping));
   });

@@ -11,7 +11,7 @@ import { readDeck, updateElement } from "../src/shared/deck";
 import { addProposal, listProposals } from "../src/shared/proposals";
 import { mcpRouter } from "../src/server/mcp";
 import { createSync } from "../src/server/sync";
-import { CLAUDE, connectAgent } from "./helpers";
+import { CLAUDE, connectAgent, saved } from "./helpers";
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -125,7 +125,7 @@ describe("decks agents can reach", () => {
     const dir = tempDir();
     const { sync } = await startSync(dir);
     const app = express();
-    app.use(mcpRouter(() => [CLAUDE], sync.decks));
+    app.use(mcpRouter(() => saved(CLAUDE), sync.decks));
     const server = app.listen(0);
     cleanups.push(() => new Promise<void>((r) => server.close(() => r())));
     await new Promise((resolve) => server.once("listening", resolve));

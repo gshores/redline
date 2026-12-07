@@ -1,4 +1,5 @@
 import express from "express";
+import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { createServer as createVite } from "vite";
@@ -8,13 +9,20 @@ import { mcpAddCommand, passcodeGate, publicOrigin } from "./hosting";
 import { createImages } from "./images";
 import { mcpRouter } from "./mcp";
 import { createSync, DECK_ID } from "./sync";
-import { addToken, readTokens } from "./tokens";
+import { addToken, readTokens, tokenRouter } from "./tokens";
 
 const PORT = Number(process.env.PORT ?? 4321);
 const DATA_DIR = process.env.REDLINE_DATA ?? join(process.cwd(), "data");
 const TOKENS_FILE = join(DATA_DIR, "tokens.json");
 const origin = publicOrigin(process.env.PUBLIC_URL, PORT);
 const PASSCODE = process.env.REDLINE_PASSCODE;
+// `npm start` serves the built editor; `npm run dev` serves the source.
+const PRODUCTION = process.argv.includes("--production");
+const DIST = join(process.cwd(), "dist");
+if (PRODUCTION && !existsSync(join(DIST, "index.html")))
+  throw new Error(
+    "There's no built editor in dist/. Run `npm start`, which builds it first.",
+  );
 
 const app = express();
 const httpServer = createServer(app);
@@ -27,16 +35,7 @@ const gate = PASSCODE
 if (gate) app.use(gate.router);
 app.use(mcpRouter(() => readTokens(TOKENS_FILE), sync.decks));
 app.use(images.router);
-
-// Lets someone in the editor make a token for their own Claude.
-app.post("/api/tokens", express.json(), (req, res) => {
-  const name =
-    String(req.body?.name ?? "")
-      .trim()
-      .slice(0, 40) || "Claude";
-  const { token } = addToken(TOKENS_FILE, name);
-  res.json({ name, command: mcpAddCommand(origin, token) });
-});
+app.use(tokenRouter(TOKENS_FILE, origin));
 
 app.get("/api/decks/:deck/export.pptx", async (req, res) => {
   const deckId = req.params.deck;
@@ -59,22 +58,45 @@ app.get("/api/decks/:deck/export.pptx", async (req, res) => {
 
 sync.attach(httpServer, gate?.signedIn);
 
-const vite = await createVite({
-  server: {
-    middlewareMode: true,
-    hmr: { server: httpServer },
-    // Vite only answers to localhost unless told the public name.
-    allowedHosts: process.env.PUBLIC_URL ? [new URL(origin).hostname] : [],
-  },
-  appType: "spa",
-});
-app.use(vite.middlewares);
+if (PRODUCTION) {
+  // Only the built editor, never the project folder, which holds data/.
+  app.use(express.static(DIST));
+} else {
+  const vite = await createVite({
+    server: {
+      middlewareMode: true,
+      hmr: { server: httpServer },
+      // Vite only answers to localhost unless told the public name.
+      allowedHosts: process.env.PUBLIC_URL ? [new URL(origin).hostname] : [],
+      // Vite serves files from the project folder, which holds data/ unless
+      // REDLINE_DATA moves it.
+      fs: {
+        deny: [
+          ".env",
+          ".env.*",
+          "*.{crt,pem}",
+          "**/.git/**",
+          `${DATA_DIR.replaceAll("\\", "/")}/**`,
+        ],
+      },
+    },
+    appType: "spa",
+  });
+  app.use(vite.middlewares);
+}
 
 httpServer.listen(PORT, () => {
   console.log(`Redline is running at ${origin}`);
-  const tokens = readTokens(TOKENS_FILE);
-  const token = tokens[0] ?? addToken(TOKENS_FILE, "Claude");
-  console.log(`Connect Claude Code:\n  ${mcpAddCommand(origin, token.token)}`);
+  // Tokens are only shown when they're made, so only a first run prints one.
+  const added =
+    readTokens(TOKENS_FILE).length === 0
+      ? addToken(TOKENS_FILE, "Claude")
+      : null;
+  if (added)
+    console.log(
+      `Connect Claude Code:\n  ${mcpAddCommand(origin, added.token)}`,
+    );
+  else console.log("Connect more agents with Connect Claude in the editor.");
   if (!gate)
     console.log(
       "No REDLINE_PASSCODE is set, so anyone who can reach this server can edit.",

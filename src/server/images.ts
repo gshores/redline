@@ -1,9 +1,18 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import express from "express";
 
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+// All pictures together, so uploads can't fill the disk.
+export const MAX_IMAGE_STORAGE = 2 * 1024 * 1024 * 1024;
 
 const TYPES = {
   png: "image/png",
@@ -30,16 +39,24 @@ export function imageKind(bytes: Uint8Array): Extension | null {
 
 // Pictures are stored once each, named by a hash of their bytes, so boxes and
 // saved versions only hold a short /api/images/<name> link.
-export function createImages(dataDir: string) {
+export function createImages(dataDir: string, maxStorage = MAX_IMAGE_STORAGE) {
   const dir = join(dataDir, "images");
   mkdirSync(dir, { recursive: true });
+  let stored = readdirSync(dir).reduce(
+    (total, name) => total + statSync(join(dir, name)).size,
+    0,
+  );
 
-  const save = (bytes: Buffer): string | null => {
+  const save = (bytes: Buffer): string | "full" | null => {
     const kind = imageKind(bytes);
     if (!kind) return null;
     const name = `${createHash("sha256").update(bytes).digest("hex")}.${kind}`;
     const file = join(dir, name);
-    if (!existsSync(file)) writeFileSync(file, bytes);
+    if (!existsSync(file)) {
+      if (stored + bytes.length > maxStorage) return "full";
+      writeFileSync(file, bytes);
+      stored += bytes.length;
+    }
     return `/api/images/${name}`;
   };
 
@@ -59,6 +76,10 @@ export function createImages(dataDir: string) {
       const src = Buffer.isBuffer(req.body) ? save(req.body) : null;
       if (!src) {
         res.status(415).json({ error: "Use a PNG, JPEG, GIF or WebP image." });
+        return;
+      }
+      if (src === "full") {
+        res.status(507).json({ error: "There's no room left for pictures." });
         return;
       }
       res.json({ src });

@@ -187,35 +187,101 @@ export function defaultElement(type: ElementType): ElementFields {
 
 const DEFAULTS = new Map<string, ElementFields>();
 
-// Boxes made before a field existed don't have it, in the document or in
-// saved versions. They read as if they had the default.
-export function withDefaults(el: Partial<SlideElement>): SlideElement {
-  const type = el.type ?? "rect";
+const TYPES: readonly string[] = ["text", "image", ...SHAPES, ...LINES];
+const CHOICES: Partial<Record<keyof ElementFields, readonly string[]>> = {
+  type: TYPES,
+  align: ["left", "center", "right"],
+  valign: ["top", "middle", "bottom"],
+  list: ["none", "bullet", "number"],
+};
+const FORMATS: readonly string[] = [
+  "plain",
+  "number",
+  "currency",
+  "millions",
+  "percent",
+];
+
+function defaultsFor(type: ElementType) {
   if (!DEFAULTS.has(type)) DEFAULTS.set(type, defaultElement(type));
-  const defaults = DEFAULTS.get(type)!;
-  const json: Record<string, unknown> = { id: el.id };
-  for (const key of ELEMENT_KEYS) json[key] = el[key] ?? defaults[key];
-  json.links = el.links ?? [];
+  return DEFAULTS.get(type)!;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isLink(link: unknown): link is NumberLink {
+  const l = link as Partial<NumberLink> | null;
+  return (
+    typeof l === "object" &&
+    l !== null &&
+    typeof l.tableId === "string" &&
+    isFiniteNumber(l.row) &&
+    isFiniteNumber(l.col) &&
+    FORMATS.includes(l.format as string) &&
+    typeof l.shown === "string"
+  );
+}
+
+// Whether a value is one the field can hold. Anyone in the editor can write
+// anything into the shared document, not only what the editor would write,
+// and these values end up in the SVG every viewer sees.
+function fits(key: keyof ElementFields, value: unknown, fallback: unknown) {
+  const choices = CHOICES[key];
+  if (choices) return choices.includes(value as string);
+  if (key === "links") return Array.isArray(value) && value.every(isLink);
+  if (typeof fallback === "number") return isFiniteNumber(value);
+  return typeof value === typeof fallback;
+}
+
+// Boxes made before a field existed don't have it, in the document or in
+// saved versions, and a field holding something it can't (see fits) is
+// treated as missing. Either way it reads as the default.
+export function withDefaults(el: Partial<SlideElement>): SlideElement {
+  const type = fits("type", el.type, "") ? el.type! : "rect";
+  const defaults = defaultsFor(type);
+  const json: Record<string, unknown> = {
+    id: typeof el.id === "string" ? el.id : "",
+  };
+  for (const key of ELEMENT_KEYS)
+    json[key] = fits(key, el[key], defaults[key]) ? el[key] : defaults[key];
+  json.type = type;
+  if (Array.isArray(el.links)) json.links = el.links.filter(isLink);
   return json as unknown as SlideElement;
 }
 
-// Whether a slide, as saved, already has every field, so it needs no defaults.
+// Whether a saved slide already reads as itself, so it needs no copy.
 export function hasAllFields(slide: Partial<Slide>): boolean {
   return (
-    slide.background !== undefined &&
-    slide.notes !== undefined &&
-    (slide.elements ?? []).every((el) =>
-      ELEMENT_KEYS.every((key) => el[key] !== undefined),
+    typeof slide.id === "string" &&
+    typeof slide.background === "string" &&
+    typeof slide.notes === "string" &&
+    Array.isArray(slide.elements) &&
+    slide.elements.every(
+      (el) =>
+        typeof el === "object" &&
+        el !== null &&
+        typeof el.id === "string" &&
+        fits("type", el.type, "") &&
+        ELEMENT_KEYS.every((key) =>
+          fits(key, el[key], defaultsFor(el.type)[key]),
+        ),
     )
   );
 }
 
 export function slideWithDefaults(slide: Partial<Slide>): Slide {
   return {
-    id: slide.id ?? "",
-    background: slide.background ?? DEFAULT_BACKGROUND,
-    notes: slide.notes ?? "",
-    elements: (slide.elements ?? []).map(withDefaults),
+    id: typeof slide.id === "string" ? slide.id : "",
+    background:
+      typeof slide.background === "string"
+        ? slide.background
+        : DEFAULT_BACKGROUND,
+    notes: typeof slide.notes === "string" ? slide.notes : "",
+    elements: (Array.isArray(slide.elements) ? slide.elements : [])
+      .filter((el) => typeof el === "object" && el !== null)
+      .map(withDefaults),
   };
 }
 
@@ -239,35 +305,69 @@ function elementToJSON(el: Y.Map<unknown>): SlideElement {
   return withDefaults(json as Partial<SlideElement>);
 }
 
+// More than anyone would put on a slide, and few enough that a table can't
+// hang the editor.
+export const MAX_TABLE_ROWS = 1000;
+export const MAX_TABLE_COLS = 100;
+
+function count(value: unknown, max: number) {
+  return isFiniteNumber(value)
+    ? Math.min(Math.max(0, Math.floor(value)), max)
+    : 0;
+}
+
 function tableToJSON(table: Y.Map<unknown>): SourceTable {
-  const rows = table.get("rows") as number;
-  const cols = table.get("cols") as number;
-  const cellMap = table.get("cells") as Y.Map<string>;
+  const rows = count(table.get("rows"), MAX_TABLE_ROWS);
+  const cols = count(table.get("cols"), MAX_TABLE_COLS);
+  const cellMap = table.get("cells");
+  const cell = (r: number, c: number) => {
+    const value =
+      cellMap instanceof Y.Map ? cellMap.get(`${r}:${c}`) : undefined;
+    return typeof value === "string" ? value : "";
+  };
   const cells: string[][] = [];
   for (let r = 0; r < rows; r++) {
     const row: string[] = [];
-    for (let c = 0; c < cols; c++) row.push(cellMap.get(`${r}:${c}`) ?? "");
+    for (let c = 0; c < cols; c++) row.push(cell(r, c));
     cells.push(row);
   }
+  const id = table.get("id");
+  const name = table.get("name");
   return {
-    id: table.get("id") as string,
-    name: table.get("name") as string,
+    id: typeof id === "string" ? id : "",
+    name: typeof name === "string" ? name : "",
     rows,
     cols,
     cells,
   };
 }
 
+// Skips anything in the document that isn't shaped like a slide, a box or a
+// table, so a bad write can't stop the deck from showing.
 export function readDeck(doc: Y.Doc): Deck {
+  const slides: Slide[] = [];
+  for (const slide of slidesArray(doc)) {
+    if (!(slide instanceof Y.Map)) continue;
+    const elements = slide.get("elements");
+    slides.push({
+      ...slideWithDefaults({
+        id: slide.get("id") as string,
+        background: slide.get("background") as string,
+        notes: slide.get("notes") as string,
+      }),
+      elements:
+        elements instanceof Y.Array
+          ? elements
+              .toArray()
+              .filter((el) => el instanceof Y.Map)
+              .map(elementToJSON)
+          : [],
+    });
+  }
   return {
-    slides: slidesArray(doc).map((slide) => ({
-      id: slide.get("id") as string,
-      background:
-        (slide.get("background") as string | undefined) ?? DEFAULT_BACKGROUND,
-      notes: (slide.get("notes") as string | undefined) ?? "",
-      elements: elementsOf(slide).map(elementToJSON),
-    })),
+    slides,
     tables: [...tablesMap(doc).values()]
+      .filter((table) => table instanceof Y.Map)
       .map(tableToJSON)
       .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
   };

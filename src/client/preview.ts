@@ -1,9 +1,10 @@
-import { defaultElement, type Deck, type Slide } from "../shared/deck";
+import { type Deck, type Slide, withDefaults } from "../shared/deck";
 import type { ProposalOp } from "../shared/proposals";
 
 export const PREVIEW_ID = "__preview";
 
-// The slide as it would look if the proposal were accepted.
+// The slide as it would look if the proposal were accepted. Proposals come
+// from the shared document, so their fields are checked like the deck's.
 export function previewSlide(slide: Slide, op: ProposalOp): Slide | null {
   switch (op.kind) {
     case "updateElement":
@@ -11,7 +12,7 @@ export function previewSlide(slide: Slide, op: ProposalOp): Slide | null {
       return {
         ...slide,
         elements: slide.elements.map((el) =>
-          el.id === op.elementId ? { ...el, ...op.changes } : el,
+          el.id === op.elementId ? withDefaults({ ...el, ...op.changes }) : el,
         ),
       };
     case "deleteElement":
@@ -22,7 +23,7 @@ export function previewSlide(slide: Slide, op: ProposalOp): Slide | null {
         ...slide,
         elements: [
           ...slide.elements,
-          { ...defaultElement(op.element.type), ...op.element, id: PREVIEW_ID },
+          withDefaults({ ...op.element, id: PREVIEW_ID }),
         ],
       };
     case "addSlide":

@@ -4,20 +4,31 @@ import express from "express";
 import type { AddressInfo } from "node:net";
 import * as Y from "yjs";
 import { type DeckSource, mcpRouter } from "../src/server/mcp";
-import type { AgentToken } from "../src/server/tokens";
+import { type AgentToken, hashToken } from "../src/server/tokens";
 import { seedDemoDeck } from "../src/shared/seed";
 
-export const CLAUDE: AgentToken = {
+// Agents as their tokens; the server only keeps a hash of each (see saved).
+export const CLAUDE = {
   token: "rl_test_claude",
   name: "Claude",
   color: "#f97316",
 };
 
-export const SAM: AgentToken = {
+export const SAM = {
   token: "rl_test_sam",
   name: "Claude (Sam)",
   color: "#a855f7",
 };
+
+export function saved(...agents: (typeof CLAUDE)[]): AgentToken[] {
+  return agents.map(({ token, name, color }) => ({
+    id: name,
+    name,
+    color,
+    hash: hashToken(token),
+    createdAt: 0,
+  }));
+}
 
 export function memoryDecks(): DeckSource & { docs: Map<string, Y.Doc> } {
   const docs = new Map<string, Y.Doc>();
@@ -38,7 +49,7 @@ export function memoryDecks(): DeckSource & { docs: Map<string, Y.Doc> } {
 // Just the MCP endpoint on a random port, with no sync server or editor.
 export async function startMcpOnly(decks: DeckSource) {
   const app = express();
-  app.use(mcpRouter(() => [CLAUDE, SAM], decks));
+  app.use(mcpRouter(() => saved(CLAUDE, SAM), decks));
   const server = app.listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
