@@ -54,8 +54,11 @@ import {
   requestsMap,
 } from "../shared/requests";
 import {
+  DEFAULT_LETTERS,
   FALLBACK_TYPES,
   MAX_DURATION,
+  MAX_LETTERS,
+  MAX_PHASE,
   TRANSITION_TYPES,
   TRANSITIONS,
   type TransitionType,
@@ -190,11 +193,22 @@ const MORPH =
 const CUSTOM_3D =
   "custom3d is Redline's own: the new slide swings in from the pose in `custom` (rotateX, rotateY, rotateZ in degrees, depth in px toward the viewer) and the old one leaves to the mirror of it. PowerPoint can't play custom transitions, so the exported file plays `custom.fallback`, a PowerPoint transition (flip unless you say), instead; Redline's own import reads the custom settings back.";
 
+const colorField = z
+  .string()
+  .regex(/^#[0-9a-fA-F]{6}$/)
+  .describe('Hex color like "#0f172a".');
+
+const LETTERS = `letters is Redline's own: the old slide crumples into tiles of itself that tumble together into solid 3D block letters spelling \`letters.text\` (up to ${MAX_LETTERS} characters; leave it out for the first word of the deck's title), the word turns in 3D, then it bursts and the tiles fly out and unfold into the new slide. In \`letters\`: colors (hex colors the letters take in turn; leave out to take them from the slides), depth (how deep the letters are, 0 to 200 px), tile (each tile's edge, 12 to 80 px; smaller is finer and busier), crumple, hold and expand (each phase in ms; the transition's length is their sum, so \`duration\` is ignored). Defaults: depth ${DEFAULT_LETTERS.depth}, tile ${DEFAULT_LETTERS.tile}, crumple ${DEFAULT_LETTERS.crumple}, hold ${DEFAULT_LETTERS.hold}, expand ${DEFAULT_LETTERS.expand}. PowerPoint can't play it, so the exported file plays \`letters.fallback\` (crush unless you say) instead; Redline's own import reads the settings back.`;
+
 const transitionType = z
   .enum(TRANSITION_TYPES as [TransitionType, ...TransitionType[]])
   .describe(
-    "A PowerPoint transition, or none, or custom3d. list_transitions has each type's effect options and default length.",
+    "A PowerPoint transition, or none, or Redline's own custom3d or letters. list_transitions has each type's effect options and default length.",
   );
+
+const fallbackType = z.enum(
+  FALLBACK_TYPES as [TransitionType, ...TransitionType[]],
+);
 
 const transitionFields = {
   type: transitionType,
@@ -216,12 +230,23 @@ const transitionFields = {
       rotateY: z.number().min(-720).max(720).optional(),
       rotateZ: z.number().min(-720).max(720).optional(),
       depth: z.number().min(-2000).max(2000).optional(),
-      fallback: z
-        .enum(FALLBACK_TYPES as [TransitionType, ...TransitionType[]])
-        .optional(),
+      fallback: fallbackType.optional(),
     })
     .optional()
     .describe("Only for custom3d. " + CUSTOM_3D),
+  letters: z
+    .object({
+      text: z.string().max(100).optional(),
+      colors: z.array(colorField).max(MAX_LETTERS).optional(),
+      depth: z.number().min(0).max(200).optional(),
+      tile: z.number().min(12).max(80).optional(),
+      crumple: z.number().min(0).max(MAX_PHASE).optional(),
+      hold: z.number().min(0).max(MAX_PHASE).optional(),
+      expand: z.number().min(0).max(MAX_PHASE).optional(),
+      fallback: fallbackType.optional(),
+    })
+    .optional()
+    .describe("Only for letters. " + LETTERS),
 };
 type TransitionInput = z.infer<z.ZodObject<typeof transitionFields>>;
 
@@ -234,6 +259,11 @@ function transitionFrom(input: TransitionInput) {
       : `${input.type} has no options.`;
   if (input.custom && input.type !== "custom3d")
     return "Only custom3d takes `custom`.";
+  if (input.letters && input.type !== "letters")
+    return "Only letters takes `letters`.";
+  const text = input.letters?.text;
+  if (text !== undefined && [...text.replace(/\s/g, "")].length > MAX_LETTERS)
+    return `letters.text can be up to ${MAX_LETTERS} characters, not counting spaces.`;
   return transitionWithDefaults(input);
 }
 
@@ -243,10 +273,6 @@ const TEXT_LAYOUT = `How text is laid out in a box (the editor, render_slide, li
 
 const MEASURE_FIRST =
   "Check text fits with measure_text before you propose it; read_deck says how text is laid out.";
-const colorField = z
-  .string()
-  .regex(/^#[0-9a-fA-F]{6}$/)
-  .describe('Hex color like "#0f172a".');
 
 // Big enough to restyle several slides in one set (redesigning one slide
 // took an agent 76 edits), small enough that a set still fits the 1 MB
@@ -1102,7 +1128,7 @@ function createMcpServer(
     "propose_slide_transition",
     {
       description:
-        "Propose the transition that plays as a slide comes on: any of PowerPoint's, with its effect option and length, or Morph, or Redline's custom3d. A person must accept it before it reaches the deck, and they can play it first. In a change set, use a set_transition edit. " +
+        "Propose the transition that plays as a slide comes on: any of PowerPoint's, with its effect option and length, or Morph, or Redline's own custom3d or letters (a slide that crumples into 3D letters of a word, then unfolds into the next; PowerPoint plays its fallback instead). A person must accept it before it reaches the deck, and they can play it first. In a change set, use a set_transition edit. " +
         MORPH,
       inputSchema: {
         deck: deckId,
@@ -1127,7 +1153,7 @@ function createMcpServer(
     "list_transitions",
     {
       description:
-        "List the slide transitions you can propose: each type with its PowerPoint group, effect options (the first is the default) and default length in ms, and how Morph and custom3d work.",
+        "List the slide transitions you can propose: each type with its PowerPoint group, effect options (the first is the default) and default length in ms, and how Morph, custom3d and letters work.",
       annotations: { readOnlyHint: true },
     },
     () =>
@@ -1144,8 +1170,9 @@ function createMcpServer(
         })),
         morph: MORPH,
         custom3d: CUSTOM_3D,
+        letters: LETTERS,
         powerpoint:
-          "Every type but custom3d exports as itself, wrapped so PowerPoint 2007 plays a fade (or the same classic transition) instead of a newer one.",
+          "Every type but custom3d and letters exports as itself, wrapped so PowerPoint 2007 plays a fade (or the same classic transition) instead of a newer one.",
       }),
   );
 

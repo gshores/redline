@@ -1,5 +1,6 @@
 import {
   type Custom3d,
+  type Letters,
   TRANSITIONS,
   TRANSITION_TYPES,
   type Transition,
@@ -19,7 +20,7 @@ const NAMESPACES = {
   p159: "http://schemas.microsoft.com/office/powerpoint/2015/09/main",
 };
 const MC = "http://schemas.openxmlformats.org/markup-compatibility/2006";
-// Where Redline keeps a custom 3D transition's settings, which PowerPoint
+// Where Redline keeps the settings of its own transitions, which PowerPoint
 // doesn't read, so its own export and import keep them.
 const REDLINE = "urn:redline:transitions";
 const REDLINE_EXT = "{6F1B2E5A-6C1E-4F0B-9E57-2B5D1C0A7E31}";
@@ -98,7 +99,7 @@ const PRESETS: TransitionType[] = [
 ];
 
 // The element for one type and option, leaving out defaults as PowerPoint
-// does, or null for "none" and "custom3d", which have none of their own.
+// does, or null for "none" and Redline's own, which have none of their own.
 function elementFor(type: TransitionType, option: string): Element | null {
   const [first, second] = option.split("-");
   const black = (thruBlk: boolean): Record<string, string> =>
@@ -108,6 +109,7 @@ function elementFor(type: TransitionType, option: string): Element | null {
   switch (type) {
     case "none":
     case "custom3d":
+    case "letters":
       return null;
     case "fade":
     case "cut":
@@ -209,9 +211,15 @@ function speed(duration: number): string {
   return duration <= 750 ? ' spd="med"' : ' spd="slow"';
 }
 
-function customExt(custom: Custom3d): string {
-  const { rotateX, rotateY, rotateZ, depth, fallback } = custom;
-  return `<p:extLst><p:ext uri="${REDLINE_EXT}"><rl:custom3d xmlns:rl="${REDLINE}" rotateX="${rotateX}" rotateY="${rotateY}" rotateZ="${rotateZ}" depth="${depth}" fallback="${fallback}"/></p:ext></p:extLst>`;
+// Redline's settings, as `<rl:custom3d .../>` or `<rl:letters .../>`.
+function redlineExt(tag: string, settings: Custom3d | Letters): string {
+  const attrs = Object.entries(settings)
+    .map(
+      ([key, value]) =>
+        ` ${key}="${escapeAttr(Array.isArray(value) ? value.join(" ") : String(value))}"`,
+    )
+    .join("");
+  return `<p:extLst><p:ext uri="${REDLINE_EXT}"><rl:${tag} xmlns:rl="${REDLINE}"${attrs}/></p:ext></p:extLst>`;
 }
 
 // The slide XML for a transition, to go after <p:clrMapOvr>, or "" for
@@ -220,14 +228,14 @@ function customExt(custom: Custom3d): string {
 // exact length, or a fade.
 export function transitionXml(transition: Transition): string {
   const t = transitionWithDefaults(transition);
-  const custom = t.type === "custom3d" ? t.custom : undefined;
-  const type = custom ? custom.fallback : t.type;
-  const option = custom ? (TRANSITIONS[type].options[0]?.[0] ?? "") : t.option;
+  const own = t.custom ?? t.letters;
+  const type = own ? own.fallback : t.type;
+  const option = own ? (TRANSITIONS[type].options[0]?.[0] ?? "") : t.option;
   const element = elementFor(type, option);
   if (!element) return "";
   const ns = element.tag.split(":")[0] as "p" | keyof typeof NAMESPACES;
   const spd = speed(t.duration);
-  const ext = custom ? customExt(custom) : "";
+  const ext = own ? redlineExt(t.type, own) : "";
   const inner = `${write(element)}${ext}`;
   const p14 = `xmlns:p14="${NAMESPACES.p14}"`;
   const requires = ns === "p" ? "p14" : ns;
@@ -267,31 +275,33 @@ function durationOf(node: XmlNode): number {
   return spd === "slow" ? 1000 : spd === "med" ? 750 : 500;
 }
 
-function readCustom(node: XmlNode): Custom3d | undefined {
-  const ext = node.children
+// One of Redline's own transitions from its settings, if it has them.
+// transitionWithDefaults checks every value.
+function readRedline(node: XmlNode): Transition | null {
+  const settings = node.children
     .find((c) => c.name === "p:extLst")
-    ?.children.find((c) => c.attrs.uri === REDLINE_EXT);
-  const custom = ext?.children.find((c) => c.name.endsWith(":custom3d"));
-  if (!custom) return undefined;
-  const number = (key: string) => Number(custom.attrs[key]);
-  return {
-    rotateX: number("rotateX"),
-    rotateY: number("rotateY"),
-    rotateZ: number("rotateZ"),
-    depth: number("depth"),
-    fallback: custom.attrs.fallback as Custom3d["fallback"],
-  };
+    ?.children.find((c) => c.attrs.uri === REDLINE_EXT)?.children[0];
+  const type = settings?.name.split(":").pop();
+  if (!settings || (type !== "custom3d" && type !== "letters")) return null;
+  const read = Object.fromEntries(
+    Object.entries(settings.attrs).map(([key, value]) => [
+      key,
+      key === "colors"
+        ? value.split(" ").filter(Boolean)
+        : key === "text" || key === "fallback" || value === ""
+          ? value
+          : Number(value),
+    ]),
+  );
+  return type === "custom3d"
+    ? transitionWithDefaults({ type, duration: durationOf(node), custom: read })
+    : transitionWithDefaults({ type, letters: read });
 }
 
 // What one <p:transition> is, or null if it's one Redline doesn't know.
 function readTransition(node: XmlNode): Transition | null {
-  const custom = readCustom(node);
-  if (custom)
-    return transitionWithDefaults({
-      type: "custom3d",
-      duration: durationOf(node),
-      custom,
-    });
+  const own = readRedline(node);
+  if (own) return own;
   for (const c of node.children) {
     const found = ALL.find((one) =>
       same({ tag: c.name, attrs: c.attrs }, one.element),
