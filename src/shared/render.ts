@@ -1,3 +1,4 @@
+import type { Motion, PartMotion } from "./motion";
 import {
   isLine,
   SLIDE_HEIGHT,
@@ -190,6 +191,8 @@ function measurer(
 export interface RenderOptions {
   // Outline these boxes in the given color (used for agent proposals).
   highlights?: Record<string, string>;
+  // How animated boxes look at one moment of the slide's animations.
+  motion?: Motion;
 }
 
 // Where a line may break: after spaces (which stay at the end of the line
@@ -547,8 +550,14 @@ function flipTransform(el: SlideElement): string {
 
 const ANCHORS = { left: "start", center: "middle", right: "end" };
 
-function renderText(el: SlideElement): string {
-  const { lines, lineHeight, height, step, align, valign } = layoutText(el);
+// Draws the box's text, or only paragraph `only` of it.
+function renderText(el: SlideElement, only?: number): string {
+  const layout = layoutText(el);
+  const { lineHeight, height, step, align, valign } = layout;
+  let paragraph = -1;
+  const lines = layout.lines
+    .map((line, i) => ({ ...line, i, paragraph: (paragraph += +line.starts) }))
+    .filter((line) => only === undefined || line.paragraph === only);
   if (lines.length === 0) return "";
   const x =
     align === "center"
@@ -565,9 +574,9 @@ function renderText(el: SlideElement): string {
   const baseline = (i: number) =>
     round(top + i * lineHeight + el.fontSize * BASELINE);
   const tspans = lines
-    .map((line, i) => {
+    .map((line) => {
       const inline = align !== "left" && line.marker ? `${line.marker} ` : "";
-      return `<tspan x="${round(x + line.indent)}" y="${baseline(i)}">${escapeXml(inline + line.text) || " "}</tspan>`;
+      return `<tspan x="${round(x + line.indent)}" y="${baseline(line.i)}">${escapeXml(inline + line.text) || " "}</tspan>`;
     })
     .join("");
   const look =
@@ -586,9 +595,9 @@ function renderText(el: SlideElement): string {
   const markers =
     align === "left"
       ? lines
-          .map((line, i) =>
+          .map((line) =>
             line.marker
-              ? `<tspan x="${round(x + line.indent - step)}" y="${baseline(i)}">${escapeXml(line.marker)}</tspan>`
+              ? `<tspan x="${round(x + line.indent - step)}" y="${baseline(line.i)}">${escapeXml(line.marker)}</tspan>`
               : "",
           )
           .join("")
@@ -599,12 +608,54 @@ function renderText(el: SlideElement): string {
   );
 }
 
+// "#rrggbb" `amount` of the way to `to`; anything else stays as it is.
+function blend(color: string, to: string, amount: number): string {
+  const rgb = (c: string) =>
+    /^#[0-9a-f]{6}$/i.test(c)
+      ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16))
+      : null;
+  const [a, b] = [rgb(color), rgb(to)];
+  if (!a || !b) return color;
+  const mix = a.map((v, i) => Math.round(v + (b[i] - v) * amount));
+  return `#${mix.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+
+// A box with its fill, border and text tinted, as a color pulse does.
+function tinted(el: SlideElement, tint: PartMotion["tint"]): SlideElement {
+  if (!tint || tint.amount <= 0) return el;
+  const to = (c: string) => blend(c, tint.color, tint.amount);
+  return {
+    ...el,
+    fill: to(el.fill),
+    color: to(el.color),
+    stroke: to(el.stroke),
+  };
+}
+
 export function renderSlideSvg(
   slide: Slide,
   options: RenderOptions = {},
 ): string {
+  let clips = 0;
+  // A part of an animated box as it is at this moment.
+  const moved = (m: PartMotion | undefined, content: string) => {
+    if (!m) return content;
+    if (m.hidden || !content) return "";
+    let out = content;
+    if (m.clip) {
+      const id = `rl-clip-${clips++}`;
+      out = `<clipPath id="${id}"><path d="${m.clip}" clip-rule="evenodd"/></clipPath><g clip-path="url(#${id})">${out}</g>`;
+    }
+    const opacity =
+      m.opacity < 1 ? ` opacity="${Math.round(m.opacity * 1000) / 1000}"` : "";
+    const transform = m.transform ? ` transform="${m.transform}"` : "";
+    return opacity || transform || m.clip
+      ? `<g${opacity}${transform}>${out}</g>`
+      : out;
+  };
   const body = slide.elements
     .map((el) => {
+      const m = options.motion?.[el.id];
       const highlight = options.highlights?.[el.id];
       const outline = highlight
         ? `<rect x="${el.x - 3}" y="${el.y - 3}" width="${el.w + 6}" height="${el.h + 6}" fill="none" stroke="${escapeXml(highlight)}" stroke-width="3" stroke-dasharray="8 4"/>`
@@ -612,7 +663,15 @@ export function renderSlideSvg(
       const rotate = el.rotation
         ? ` transform="rotate(${el.rotation} ${el.x + el.w / 2} ${el.y + el.h / 2})"`
         : "";
-      return `<g data-id="${escapeXml(el.id)}"${rotate}>${renderShape(el)}${renderText(el)}${outline}</g>`;
+      const look = (part?: PartMotion) => tinted(el, m?.box.tint ?? part?.tint);
+      const inner = m?.paragraphs
+        ? moved(m.shape, renderShape(look(m.shape))) +
+          m.paragraphs.map((p, k) => moved(p, renderText(look(p), k))).join("")
+        : renderShape(look()) + renderText(look());
+      return moved(
+        m?.box,
+        `<g data-id="${escapeXml(el.id)}"${rotate}>${inner}${outline}</g>`,
+      );
     })
     .join("");
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SLIDE_WIDTH} ${SLIDE_HEIGHT}" width="${SLIDE_WIDTH}" height="${SLIDE_HEIGHT}"><rect width="${SLIDE_WIDTH}" height="${SLIDE_HEIGHT}" fill="${escapeXml(slide.background)}"/>${body}</svg>`;

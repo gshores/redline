@@ -108,6 +108,7 @@ describe("a hand-made client", () => {
       background: "#ffffff",
       notes: "",
       transition: { type: "none", option: "", duration: 0 },
+      animations: [],
       elements: [],
     });
   });

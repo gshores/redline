@@ -10,10 +10,12 @@ import {
   findSlide,
   getElement,
   newId,
+  setAnimations,
   setBackground,
   setTransition,
   updateElement,
 } from "./deck";
+import type { AnimationStep } from "./animations";
 import type { Transition } from "./transitions";
 import { nextTime, saveVersion } from "./versions";
 
@@ -34,12 +36,16 @@ export type ProposalOp =
       // In a change set, this can be the `ref` of a slide an earlier edit adds.
       slideId: string;
       element: Partial<ElementFields> & { type: ElementType };
+      // In a change set, a name later edits can animate the box by.
+      ref?: string;
     }
   | { kind: "deleteElement"; elementId: string; baseVersion: string }
   | { kind: "addSlide"; index?: number; ref?: string }
   // slideId, like addElement's, can be a ref in a change set.
   | { kind: "setBackground"; slideId: string; color: string }
-  | { kind: "setTransition"; slideId: string; transition: Transition };
+  | { kind: "setTransition"; slideId: string; transition: Transition }
+  // A step's elementId can be the ref of a box an earlier edit adds.
+  | { kind: "setAnimations"; slideId: string; animations: AnimationStep[] };
 
 type SlideOp = Extract<ProposalOp, { slideId: string }>;
 
@@ -49,7 +55,8 @@ export function onSlide(op: ProposalOp): op is SlideOp {
   return (
     op.kind === "addElement" ||
     op.kind === "setBackground" ||
-    op.kind === "setTransition"
+    op.kind === "setTransition" ||
+    op.kind === "setAnimations"
   );
 }
 
@@ -434,6 +441,7 @@ function opStaleReason(
     case "addElement":
     case "setBackground":
     case "setTransition":
+    case "setAnimations":
       return refs.has(op.slideId) || findSlide(doc, op.slideId)
         ? null
         : "The slide was deleted after the agent read it.";
@@ -452,6 +460,19 @@ export function changeSetProblem(doc: Y.Doc, ops: ProposalOp[]): string | null {
         return `Edit ${i + 1}: the ref "${op.ref}" is already taken.`;
       refs.add(op.ref);
     }
+    if (op.kind === "addElement" && op.ref !== undefined) {
+      if (refs.has(op.ref))
+        return `Edit ${i + 1}: the ref "${op.ref}" is already taken.`;
+      refs.add(op.ref);
+    }
+    const later = (ref: string) =>
+      !refs.has(ref) &&
+      ops.some((o) => o.kind === "addElement" && o.ref === ref);
+    if (
+      op.kind === "setAnimations" &&
+      op.animations.some((step) => later(step.elementId))
+    )
+      return `Edit ${i + 1} animates a box before the edit that adds it.`;
     if (
       onSlide(op) &&
       !refs.has(op.slideId) &&
@@ -556,19 +577,32 @@ export function canOverride(
   });
 }
 
-// Applies edits in order, swapping each slide ref for the id the slide got.
+// The edit with the refs of slides and boxes earlier edits added swapped
+// for their ids.
+function withRefs(op: ProposalOp, refs: Map<string, string>): ProposalOp {
+  if (!onSlide(op)) return op;
+  const slideId = refs.get(op.slideId) ?? op.slideId;
+  if (op.kind !== "setAnimations") return { ...op, slideId };
+  return {
+    ...op,
+    slideId,
+    animations: op.animations.map((step) => ({
+      ...step,
+      elementId: refs.get(step.elementId) ?? step.elementId,
+    })),
+  };
+}
+
+// Applies edits in order, swapping each ref for the id its slide or box got.
 // Returns the ids of the slides and boxes it added.
 function applyOps(doc: Y.Doc, ops: ProposalOp[], change: Change): string[] {
   const refs = new Map<string, string>();
   const created: string[] = [];
   for (const op of ops) {
-    const id = applyOp(
-      doc,
-      onSlide(op) ? { ...op, slideId: refs.get(op.slideId) ?? op.slideId } : op,
-      change,
-    );
+    const id = applyOp(doc, withRefs(op, refs), change);
     if (id) created.push(id);
-    if (op.kind === "addSlide" && op.ref && id) refs.set(op.ref, id);
+    if ((op.kind === "addSlide" || op.kind === "addElement") && op.ref && id)
+      refs.set(op.ref, id);
   }
   return created;
 }
@@ -593,6 +627,9 @@ function applyOp(doc: Y.Doc, op: ProposalOp, change: Change): string | null {
       return null;
     case "setTransition":
       setTransition(doc, op.slideId, op.transition);
+      return null;
+    case "setAnimations":
+      setAnimations(doc, op.slideId, op.animations);
       return null;
   }
 }

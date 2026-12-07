@@ -30,6 +30,7 @@ import {
   type Touched,
   touchedSlides,
 } from "../shared/preview";
+import { animationsWithDefaults, describeStep } from "../shared/animations";
 import {
   describeTransition,
   NO_TRANSITION,
@@ -60,6 +61,8 @@ interface Props {
   onShow: (proposal: Proposal, slideId?: string) => void;
   // Plays a transition on the canvas, from the slide before.
   onPlay: (from: Slide | null, to: Slide, transition: Transition) => void;
+  // Plays a slide's animations on the canvas.
+  onPlayAnimations: (slide: Slide) => void;
 }
 
 // The first box with each id, as getElement finds it, read once per render
@@ -89,7 +92,14 @@ function describePart(
     op.kind === "updateElement" && part.fields
       ? { ...op, changes: pickChanges(op.changes, part.fields) }
       : op;
-  const text = describeOp(boxes, cut, touched, part.edit, deck).join(", ");
+  const text = describeOp(
+    boxes,
+    cut,
+    touched,
+    part.edit,
+    deck,
+    opsOf(p.op),
+  ).join(", ");
   if (p.op.kind !== "changeSet") return text;
   const where = touched.find((t) => t.id === slideOfOp(deck, op, part.edit));
   return op.kind === "updateElement" || op.kind === "deleteElement"
@@ -103,6 +113,8 @@ function describeOp(
   touched: Touched[],
   i: number,
   deck: Deck,
+  // All the proposal's edits, which name the boxes it adds.
+  all: ProposalOp[],
 ): string[] {
   switch (op.kind) {
     case "updateElement": {
@@ -139,7 +151,69 @@ function describeOp(
         `${slideName(where)} transition: ${describeTransition(before ?? NO_TRANSITION)} → ${describeTransition(transitionWithDefaults(op.transition))}`,
       ];
     }
+    case "setAnimations": {
+      const where = touched.find((t) => t.id === op.slideId);
+      const steps = animationsWithDefaults(op.animations);
+      const added = new Map(
+        all.flatMap((o, k) =>
+          o.kind === "addElement" && o.ref ? [[o.ref, k]] : [],
+        ),
+      );
+      const boxName = (id: string) => {
+        const text = boxes.get(id)?.text.split("\n")[0];
+        if (text)
+          return `"${text.length > 30 ? `${text.slice(0, 30)}…` : text}"`;
+        if (added.has(id)) return `the box edit ${added.get(id)! + 1} adds`;
+        return boxes.has(id)
+          ? `the ${boxes.get(id)!.type}`
+          : "a box that's gone";
+      };
+      if (steps.length === 0)
+        return [`${slideName(where)}: remove all animations`];
+      const list = steps.map(
+        (step, k) =>
+          `(${k + 1}) ${boxName(step.elementId)}: ${describeStep(step)}`,
+      );
+      return [`${slideName(where)} animations: ${list.join("; ")}`];
+    }
   }
+}
+
+// A button for each slide whose animations a proposal sets, playing them
+// on the canvas as they'd be once it's accepted.
+function PlayAnimations({
+  deck,
+  proposal,
+  onPlay,
+}: {
+  deck: Deck;
+  proposal: Proposal;
+  onPlay: (slideId: string, slide: Slide) => void;
+}) {
+  const ops = opsOf(proposal.op);
+  if (!ops.some((op) => op.kind === "setAnimations")) return null;
+  const after = proposedDeck(deck, proposal.op);
+  return (
+    <div className="play-transitions">
+      {ops.map((op, i) => {
+        if (op.kind !== "setAnimations") return null;
+        const id = slideOfOp(deck, op, i);
+        const k = after.slides.findIndex((s) => s.id === id);
+        if (k < 0 || after.slides[k].animations.length === 0) return null;
+        return (
+          <button
+            key={i}
+            onClick={(e) => {
+              e.stopPropagation();
+              onPlay(id!, after.slides[k]);
+            }}
+          >
+            ▶ Play slide {k + 1}'s animations
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 // A button for each transition a proposal sets, playing it on the canvas
@@ -431,6 +505,14 @@ export function ReviewPanel(props: Props) {
               onPlay={(slideId, from, to) => {
                 props.onShow(ticked(p), slideId);
                 props.onPlay(from, to, to.transition);
+              }}
+            />
+            <PlayAnimations
+              deck={deck}
+              proposal={ticked(p)}
+              onPlay={(slideId, slide) => {
+                props.onShow(ticked(p), slideId);
+                props.onPlayAnimations(slide);
               }}
             />
             {stale && <div className="stale-note">Held: {stale}</div>}
