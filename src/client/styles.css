@@ -2566,3 +2566,197 @@ button.link:hover {
 .restore-slide {
   margin-top: 8px;
 }
+
+button.animation-mark {
+  position: absolute;
+  left: -25px;
+  top: 42px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+
+button.animation-mark svg {
+  width: 15px;
+  height: 15px;
+}
+
+button.animation-mark:hover {
+  color: var(--blue);
+}
+
+.animation-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.animation-stage svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.animation-badges {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.animation-badges span {
+  position: absolute;
+  transform: translate(-100%, 0);
+  margin-left: -3px;
+  padding: 0 4px;
+  min-width: 16px;
+  border-radius: 3px;
+  background: #fff;
+  border: 1px solid var(--muted);
+  color: #374151;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.animation-pane h3 .play-all {
+  margin-left: auto;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+}
+
+.animation-pane .add-animation {
+  width: 100%;
+}
+
+.effect-picker {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+.effect-picker h5 {
+  margin: 6px 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.effect-picker .effects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.effect-picker button {
+  padding: 3px 7px;
+  font-size: 12px;
+  border-left: 3px solid var(--effect);
+}
+
+.animation-pane .entrance {
+  --effect: #22a06b;
+}
+
+.animation-pane .emphasis {
+  --effect: #d4a017;
+}
+
+.animation-pane .exit {
+  --effect: #d9534f;
+}
+
+.animation-pane .path {
+  --effect: #2f6fde;
+}
+
+.animation-pane .steps {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.animation-pane .step {
+  border-top: 2px solid transparent;
+  border-bottom: 2px solid transparent;
+}
+
+.animation-pane .step.drop-before {
+  border-top-color: var(--blue);
+}
+
+.animation-pane .step.drop-after {
+  border-bottom-color: var(--blue);
+}
+
+.animation-pane .step-row {
+  display: grid;
+  grid-template-columns: 18px 1fr 64px;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px;
+  border-radius: 4px;
+  cursor: grab;
+  font-size: 12px;
+}
+
+.animation-pane .step.mine .step-row {
+  background: #eef4ff;
+}
+
+.animation-pane .click-number {
+  color: var(--muted);
+  font-size: 11px;
+  text-align: right;
+}
+
+.animation-pane .step-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.animation-pane .step-name b,
+.animation-pane .step-name span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.animation-pane .step-name span {
+  color: var(--muted);
+}
+
+.animation-pane .bar {
+  position: relative;
+  height: 8px;
+  background: #f1f2f4;
+  border-radius: 2px;
+}
+
+.animation-pane .bar span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--effect);
+  border-radius: 2px;
+}
+
+.animation-pane .step-detail {
+  padding: 6px 2px 10px 24px;
+}
+
+.animation-pane .step-detail .row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}

@@ -34,11 +34,14 @@ import { markMine, NAME_KEY, MINE_KEY, readMine } from "../shared/mine";
 import { listProposals, type Proposal } from "../shared/proposals";
 import { renderSlideSvg } from "../shared/render";
 import { describeTransition, type Transition } from "../shared/transitions";
+import { type AnimationStep, describeAnimations } from "../shared/animations";
 import { listRequests } from "../shared/requests";
 import { createUndoManager } from "../shared/undo";
 import { listVersions } from "../shared/versions";
 import { AgentsPanel, showAgentsPanel } from "./AgentsPanel";
 import { ConnectClaude } from "./ConnectClaude";
+import { AnimationBadges, AnimationPane, startOf } from "./AnimationPane";
+import { AnimationPlayer } from "./AnimationPlayer";
 import { BoxHistory } from "./BoxHistory";
 import { addImage, uploadImage } from "./images";
 import { Icon } from "./Icon";
@@ -247,6 +250,36 @@ function Editor({
       deck.slides.findIndex((s) => s.id === to.id) - 1
     ] ?? null,
   ) => setPlaying({ from, to, transition, key: (playing?.key ?? 0) + 1 });
+
+  // A slide's animations playing on the canvas, as a preview.
+  const [animating, setAnimating] = useState<{
+    slide: Slide;
+    click: number;
+    t: number;
+    key: number;
+  } | null>(null);
+  const playAnimations = (target: Slide, fromStep = 0) =>
+    setAnimating({
+      slide: target,
+      ...startOf(target, fromStep),
+      key: (animating?.key ?? 0) + 1,
+    });
+  // One effect alone, as the picker previews it.
+  const previewStep = (target: Slide, step: AnimationStep) =>
+    playAnimations({
+      ...target,
+      animations: [{ ...step, trigger: "withPrevious", delay: 0 }],
+    });
+  const animationPane = (target: Slide) => (
+    <AnimationPane
+      doc={doc}
+      slide={target}
+      selectedId={selectedId}
+      onSelect={selectBox}
+      onPlay={(step) => playAnimations(target, step)}
+      onPreview={(step) => previewStep(target, step)}
+    />
+  );
 
   // Edits made here are credited to this person in each box's history.
   useEffect(() => setEditor(doc, me), [doc, me]);
@@ -625,6 +658,20 @@ function Editor({
                       <Icon name="transition" />
                     </button>
                   )}
+                  {s.animations.length > 0 && (
+                    <button
+                      className="animation-mark"
+                      title={`Animations: ${describeAnimations(s.animations)}. Click to play them.`}
+                      aria-label={`Play this slide's animations: ${describeAnimations(s.animations)}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSlideId(s.id);
+                        playAnimations(s);
+                      }}
+                    >
+                      <Icon name="animation" />
+                    </button>
+                  )}
                   {flagged.length > 0 && (
                     <span
                       className="flag"
@@ -734,7 +781,7 @@ function Editor({
                 provider.setAwarenessField("pointer", point)
               }
               overlay={
-                playing && (
+                playing ? (
                   <TransitionPlayer
                     key={playing.key}
                     from={playing.from}
@@ -742,6 +789,19 @@ function Editor({
                     transition={playing.transition}
                     onDone={() => setPlaying(null)}
                   />
+                ) : animating ? (
+                  <AnimationPlayer
+                    key={animating.key}
+                    slide={animating.slide}
+                    click={animating.click}
+                    t={animating.t}
+                    through="end"
+                    onDone={() => setAnimating(null)}
+                  />
+                ) : (
+                  tab === "format" &&
+                  shown === slide &&
+                  !preview && <AnimationBadges slide={shown} />
                 )
               }
             />
@@ -790,15 +850,19 @@ function Editor({
                     tables={deck.tables}
                     onSelect={selectBox}
                   />
+                  {slide && animationPane(slide)}
                   <BoxHistory doc={doc} el={selected} proposals={proposals} />
                 </>
               ) : (
                 slide && (
-                  <SlideSettings
-                    doc={doc}
-                    slide={slide}
-                    onPlay={(transition) => playTransition(slide, transition)}
-                  />
+                  <>
+                    <SlideSettings
+                      doc={doc}
+                      slide={slide}
+                      onPlay={(transition) => playTransition(slide, transition)}
+                    />
+                    {animationPane(slide)}
+                  </>
                 )
               ),
             },
@@ -849,6 +913,7 @@ function Editor({
                     onPlay={(from, to, transition) =>
                       playTransition(to, transition, from)
                     }
+                    onPlayAnimations={(s) => playAnimations(s)}
                     onPreview={(p) => {
                       setPreviewed(p);
                       setPreviewSlideId(null);
