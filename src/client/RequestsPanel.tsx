@@ -8,6 +8,7 @@ import {
   closeRequest,
   type RequestScope,
 } from "../shared/requests";
+import type { Presence } from "./useDeck";
 
 interface Props {
   doc: Y.Doc;
@@ -19,6 +20,8 @@ interface Props {
   mine: string[];
   slide: Slide | null;
   selected: SlideElement | null;
+  // Who's on this deck now, to tell whether any agent will hear an ask.
+  peers: Presence[];
   onShow: (request: AgentRequest) => void;
 }
 
@@ -35,18 +38,42 @@ function where(deck: Deck, scope: RequestScope): string {
   return boxes ? `${slide}, ${boxes} box${boxes === 1 ? "" : "es"}` : slide;
 }
 
-function status(request: AgentRequest): string {
-  if (request.status === "open")
-    return `Waiting for ${request.forAgent ?? "any agent"}`;
+// The agents in wait_for_request on this deck, the only ones that pick up
+// an ask without someone telling them to.
+export function listeningAgents(peers: Presence[]): string[] {
+  const names = peers
+    .filter((p) => p.agent && p.activity === "listening")
+    .map((p) => p.user?.name ?? "An agent");
+  return [...new Set(names)];
+}
+
+// An open ask says whether anyone will hear it, so nobody waits on an agent
+// that isn't listening.
+export function requestStatus(
+  request: AgentRequest,
+  listening: string[],
+): { text: string; unheard: boolean } {
   if (request.status === "claimed")
-    return `${request.claimedBy?.name ?? "Claude"} is on it`;
-  return "Done";
+    return {
+      text: `${request.claimedBy?.name ?? "Claude"} is on it`,
+      unheard: false,
+    };
+  if (request.status === "done") return { text: "Done", unheard: false };
+  const forAgent = request.forAgent;
+  if (forAgent)
+    return listening.includes(forAgent)
+      ? { text: `${forAgent} is listening, picking it up`, unheard: false }
+      : { text: `Waiting for ${forAgent}, who isn't listening`, unheard: true };
+  return listening.length
+    ? { text: `Waiting · ${listening.join(", ")} listening`, unheard: false }
+    : { text: "Waiting · no agent is listening", unheard: true };
 }
 
 // Lets a person ask a connected agent for something. The agent picks it up
 // over MCP and answers with suggestions, which show under the request.
 export function RequestsPanel(props: Props) {
   const { doc, deck, requests, proposals, me, mine, slide, selected } = props;
+  const listening = listeningAgents(props.peers);
   const [text, setText] = useState("");
   const [agents, setAgents] = useState<string[]>([]);
   const [askFor, setAskFor] = useState(
@@ -89,16 +116,17 @@ export function RequestsPanel(props: Props) {
 
   const card = (r: AgentRequest) => {
     const answers = proposals.filter((p) => p.requestId === r.id);
+    const status = requestStatus(r, listening);
     return (
       <div
         key={r.id}
-        className={`request ${r.status}`}
+        className={`request ${r.status}${status.unheard ? " unheard" : ""}`}
         style={{ borderLeftColor: r.claimedBy?.color }}
         onClick={() => props.onShow(r)}
       >
         <div className="request-text">{r.text}</div>
         <div className="request-meta">
-          <span className="request-status">{status(r)}</span> ·{" "}
+          <span className="request-status">{status.text}</span> ·{" "}
           {where(deck, r.scope)} · asked by {r.askedBy}
           {r.forAgent && r.status !== "open" && ` for ${r.forAgent}`}
         </div>
@@ -136,6 +164,19 @@ export function RequestsPanel(props: Props) {
       <h3>
         Ask Claude <span className="count">{active.length}</span>
       </h3>
+      {listening.length > 0 ? (
+        <p className="listening on">
+          <span className="listening-dot" />
+          {listening.join(", ")} {listening.length === 1 ? "is" : "are"}{" "}
+          listening for asks
+        </p>
+      ) : (
+        <p className="listening off">
+          <span className="listening-dot" />
+          No agent is listening, so an ask waits. Tell your Claude to “wait for
+          asks in Redline”, or connect one with Connect Claude.
+        </p>
+      )}
       <form
         className="ask"
         onSubmit={(e) => {
@@ -171,6 +212,7 @@ export function RequestsPanel(props: Props) {
             {ordered.map((name) => (
               <option key={name} value={name}>
                 {mine.includes(name) ? `★ ${name}` : name}
+                {listening.includes(name) ? " · listening" : ""}
               </option>
             ))}
           </select>
@@ -192,12 +234,6 @@ export function RequestsPanel(props: Props) {
           </button>
         </div>
       </form>
-      {active.length === 0 && done.length === 0 && (
-        <p className="hint">
-          A connected Claude picks requests up with its wait_for_request tool
-          and answers with suggestions.
-        </p>
-      )}
       {active.map(card)}
       {done.length > 0 && (
         <details>

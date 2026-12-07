@@ -6,8 +6,10 @@ import {
   lastActive,
 } from "../src/client/AgentsPanel";
 import { initial, newArrivals } from "../src/client/LiveActivity";
+import { listeningAgents, requestStatus } from "../src/client/RequestsPanel";
 import { type Presence, presenceLabel } from "../src/client/useDeck";
 import { elementVersion, readDeck } from "../src/shared/deck";
+import type { AgentRequest } from "../src/shared/requests";
 import { seedDemoDeck } from "../src/shared/seed";
 import {
   AGENT_IDLE_MS,
@@ -247,5 +249,59 @@ describe("suggestions arriving", () => {
   it("marks people and agents by their initial", () => {
     expect(initial(" sam's Claude")).toBe("S");
     expect(initial(undefined)).toBe("");
+  });
+});
+
+describe("whether anyone will hear an ask", () => {
+  const open = (forAgent?: string): AgentRequest => ({
+    id: "r1",
+    text: "Make it punchier",
+    scope: {},
+    askedBy: "Gabe",
+    status: "open",
+    createdAt: NOW,
+    ...(forAgent ? { forAgent } : {}),
+  });
+
+  it("counts only the agents waiting for asks on this deck", () => {
+    const peers: Presence[] = [
+      agentHere("Claude", { activity: "listening" }, 1),
+      agentHere("Sam's Claude", { activity: "proposing" }, 2),
+      // The same agent through two connections.
+      agentHere("Claude", { activity: "listening" }, 3),
+      { clientId: 4, user: { name: "Gabe", color: "#000000" } },
+    ];
+    expect(listeningAgents(peers)).toEqual(["Claude"]);
+  });
+
+  it("warns when nobody is listening for an ask to any agent", () => {
+    expect(requestStatus(open(), [])).toEqual({
+      text: "Waiting · no agent is listening",
+      unheard: true,
+    });
+    expect(requestStatus(open(), ["Claude"])).toEqual({
+      text: "Waiting · Claude listening",
+      unheard: false,
+    });
+  });
+
+  it("warns when the agent asked for isn't the one listening", () => {
+    expect(requestStatus(open("Sam's Claude"), ["Claude"])).toEqual({
+      text: "Waiting for Sam's Claude, who isn't listening",
+      unheard: true,
+    });
+    expect(requestStatus(open("Claude"), ["Claude"]).unheard).toBe(false);
+  });
+
+  it("stops warning once an agent has it", () => {
+    const claimed: AgentRequest = {
+      ...open(),
+      status: "claimed",
+      claimedBy: { name: "Claude", color: "#000000" },
+    };
+    expect(requestStatus(claimed, [])).toEqual({
+      text: "Claude is on it",
+      unheard: false,
+    });
   });
 });

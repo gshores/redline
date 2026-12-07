@@ -738,6 +738,7 @@ function Editor({
                     mine={mine}
                     slide={slide}
                     selected={selected}
+                    peers={peers}
                     onShow={(r) =>
                       r.scope.slideId && setSlideId(r.scope.slideId)
                     }
