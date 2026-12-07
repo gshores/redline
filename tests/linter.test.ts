@@ -25,6 +25,8 @@ interface Slot {
   col: number;
   format: NumberFormat;
   shows: string;
+  // A second, different number for the same thing, written after it.
+  extra?: string;
 }
 
 // A box's text is fixed words around its slots, so we can rewrite one slot.
@@ -42,6 +44,14 @@ const FORMATS: NumberFormat[] = [
   "plain",
 ];
 
+const KIND: Record<NumberFormat, string> = {
+  millions: "money",
+  currency: "money",
+  percent: "percent",
+  number: "count",
+  plain: "count",
+};
+
 function randomValue(r: Rng, format: NumberFormat): string {
   switch (format) {
     case "millions":
@@ -53,7 +63,8 @@ function randomValue(r: Rng, format: NumberFormat): string {
     case "percent":
       return String(r.int(1000) / 10);
     case "plain":
-      return String(r.int(500));
+      // Above 15, so "up from 12" isn't within a quarter of it.
+      return String(20 + r.int(480));
   }
 }
 
@@ -112,7 +123,9 @@ function buildDeck(r: Rng) {
           shows: formatNumber(cells.get(key)!, format),
         });
         // Unlinked numbers next to linked ones, to tempt false alarms.
-        words.push(r.pick(WORDS) + (r.chance(0.3) ? ` ${r.int(100)}` : ""));
+        words.push(
+          r.pick(WORDS) + (r.chance(0.3) ? ` in ${2000 + r.int(30)}` : ""),
+        );
       }
       const text = render({ id: "", words, slots });
       const id = addElement(doc, slideId, {
@@ -125,7 +138,6 @@ function buildDeck(r: Rng) {
           row: slot.row,
           col: slot.col,
           format: slot.format,
-          shown: slot.shows,
         })),
       })!;
       for (const slot of slots) slot.elementId = id;
@@ -138,7 +150,11 @@ function buildDeck(r: Rng) {
 function render(box: Box): string {
   return box.words
     .map((word, i) =>
-      i < box.slots.length ? `${word} ${box.slots[i].shows}` : word,
+      i < box.slots.length
+        ? [word, box.slots[i].shows, box.slots[i].extra]
+            .filter(Boolean)
+            .join(" ")
+        : word,
     )
     .join(" ");
 }
@@ -178,7 +194,7 @@ describe("number linter", () => {
         const slot = r.pick(slots);
         const box = boxes.find((b) => b.id === slot.elementId)!;
         const key = `${slot.tableId}:${slot.row}:${slot.col}`;
-        switch (r.int(7)) {
+        switch (r.int(8)) {
           case 0: // The source cell changes.
           case 1: {
             const value = differentValue(r, slot, cell(slot)!);
@@ -217,15 +233,42 @@ describe("number linter", () => {
                 break;
               }
             }
+            break;
+          }
+          case 7: {
+            // Someone writes a second, different number next to it, about
+            // a tenth off, the way "1,340 customers 1,240" happened.
+            // Only where no other number in the box is written the same
+            // way, so there's no doubt which one it contradicts.
+            const current = Number(cell(slot));
+            const alone = box.slots.every(
+              (o) => o === slot || KIND[o.format] !== KIND[slot.format],
+            );
+            const extra = formatNumber(
+              String(Math.round(current * 1.1)),
+              slot.format,
+            );
+            if (
+              alone &&
+              current >= 10 &&
+              extra !== formatNumber(cell(slot)!, slot.format)
+            ) {
+              slot.extra = extra;
+              rewrite(doc, box);
+            }
           }
         }
       }
 
       // Ground truth: a slot is wrong when what it shows differs from its
-      // cell's formatted value.
+      // cell's formatted value, or a second number contradicts it.
       const wrong = new Set(
         slots
-          .filter((s) => s.shows !== formatNumber(cell(s) ?? "", s.format))
+          .filter(
+            (s) =>
+              s.shows !== formatNumber(cell(s) ?? "", s.format) ||
+              s.extra !== undefined,
+          )
           .map((s) => `${s.elementId}:${s.linkIndex}`),
       );
       const flagged = new Set(

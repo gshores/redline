@@ -3,12 +3,14 @@ import type * as Y from "yjs";
 import {
   cellName,
   formatNumber,
-  linkNumber,
+  getCell,
   type NumberFormat,
+  type NumberLink,
   type SlideElement,
   type SourceTable,
   unlinkNumber,
 } from "../shared/deck";
+import { linkNumber } from "../shared/links";
 
 const FORMATS: Record<NumberFormat, string> = {
   millions: "$4.6M",
@@ -29,6 +31,11 @@ export function LinkNumbers(props: {
   const [format, setFormat] = useState<NumberFormat>("number");
   const tableName = (id: string) =>
     tables.find((t) => t.id === id)?.name ?? "deleted table";
+  // What the cell says now, the way the link shows it.
+  const shownFor = (l: NumberLink) => {
+    const value = getCell({ tables }, l.tableId, l.row, l.col);
+    return value === null ? "?" : formatNumber(value, l.format);
+  };
 
   // Every non-header cell, labelled with its row and column headers.
   const options = tables.flatMap((t) =>
@@ -67,7 +74,7 @@ export function LinkNumbers(props: {
       {el.links.map((l, i) => (
         <div key={i} className="link">
           <span>
-            {l.shown} ← {tableName(l.tableId)} {cellName(l.row, l.col)}
+            {shownFor(l)} ← {tableName(l.tableId)} {cellName(l.row, l.col)}
           </span>
           <button onClick={() => unlinkNumber(doc, el.id, i)}>Unlink</button>
         </div>

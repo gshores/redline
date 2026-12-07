@@ -48,7 +48,7 @@ function randomCall(r: Rng, doc: Y.Doc) {
     { fill: "#ff0000" },
     { fill: "red" },
     { fontSize: -4 },
-    { links: [{ tableId: "t", row: 0, col: 0, format: "plain", shown: "1" }] },
+    { links: [{ tableId: "t", row: 0, col: 0, format: "plain" }] },
     { id: "hijack", text: "x".repeat(5000) },
     {},
   ]);

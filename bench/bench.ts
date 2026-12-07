@@ -10,12 +10,11 @@ import {
   addTable,
   elementVersion,
   getElement,
-  linkNumber,
   readDeck,
-  refreshNumber,
   setCell,
   updateElement,
 } from "../src/shared/deck";
+import { linkNumber, refreshNumber } from "../src/shared/links";
 import { lintDeck } from "../src/shared/lint";
 import {
   acceptProposal,

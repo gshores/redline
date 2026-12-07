@@ -243,7 +243,7 @@ describe("proposals", () => {
     flipV: true,
     opacity: 0.5,
     src: "/api/images/a.png",
-    links: [{ tableId: "t", row: 1, col: 0, format: "plain", shown: "1" }],
+    links: [{ tableId: "t", row: 1, col: 0, format: "plain" }],
   };
 
   it("covers every box field in the box's version", () => {

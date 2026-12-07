@@ -254,7 +254,7 @@ describe("MCP server on its own", () => {
       // An id already in the deck, so an accepted add would duplicate it.
       id: box.id,
       src: "/api/images/evil.png",
-      links: [{ tableId: "t", row: 0, col: 0, format: "plain", shown: "1" }],
+      links: [{ tableId: "t", row: 0, col: 0, format: "plain" }],
     };
     await callJson(client, "propose_update_box", {
       deck,

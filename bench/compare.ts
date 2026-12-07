@@ -11,11 +11,12 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as Y from "yjs";
 import * as nowDeck from "../src/shared/deck";
+import * as nowLinks from "../src/shared/links";
 import * as nowLint from "../src/shared/lint";
 import * as nowRender from "../src/shared/render";
 import { rng, type Rng } from "../tests/random";
 
-type DeckModule = typeof nowDeck;
+type DeckModule = typeof nowDeck & typeof nowLinks;
 type LintModule = typeof nowLint;
 type RenderModule = typeof nowRender;
 
@@ -34,7 +35,13 @@ writeFileSync(
 execFileSync("tar", ["-xf", "old.tar"], { cwd: dir });
 const load = (name: string) =>
   import(pathToFileURL(join(dir, "src", "shared", `${name}.ts`)).href);
-const oldDeck = (await load("deck")) as DeckModule;
+// linkNumber and refreshNumber moved to links.ts, so this needs a ref that
+// has it.
+const oldDeck = {
+  ...(await load("deck")),
+  ...(await load("links")),
+} as DeckModule;
+const newDeck: DeckModule = { ...nowDeck, ...nowLinks };
 const oldLint = (await load("lint")) as LintModule;
 const oldRender = (await load("render")) as RenderModule;
 
@@ -109,7 +116,6 @@ function randomDoc(r: Rng) {
                   "millions",
                   "percent",
                 ] as const),
-                shown: r.pick(["$4.6M", "62%", "1,240", "x"]),
               },
             ]
           : [],
@@ -138,7 +144,7 @@ function sameEdit(
   edit: (impl: DeckModule, doc: Y.Doc) => unknown,
 ) {
   const [a, b] = twins(doc);
-  same(`${what} (return)`, edit(oldDeck, a), edit(nowDeck, b));
+  same(`${what} (return)`, edit(oldDeck, a), edit(newDeck, b));
   checks++;
   const x = Buffer.from(Y.encodeStateAsUpdate(a));
   const y = Buffer.from(Y.encodeStateAsUpdate(b));

@@ -31,15 +31,15 @@ export type VAlign = "top" | "middle" | "bottom";
 export type NumberFormat =
   "plain" | "number" | "currency" | "millions" | "percent";
 
-// A number on a slide that came from a source-table cell. `shown` is the text
-// that was on the slide when the link was made, so the linter can tell which
-// part of the box to check.
+// A number on a slide that came from a source-table cell. Which number in the
+// box's text it is gets worked out from the text (see links.ts), so nothing
+// here goes out of date when the text changes. Links made before that also
+// hold a `shown` text, which nothing reads.
 export interface NumberLink {
   tableId: string;
   row: number;
   col: number;
   format: NumberFormat;
-  shown: string;
 }
 
 export interface SlideElement {
@@ -219,8 +219,7 @@ function isLink(link: unknown): link is NumberLink {
     typeof l.tableId === "string" &&
     isFiniteNumber(l.row) &&
     isFiniteNumber(l.col) &&
-    FORMATS.includes(l.format as string) &&
-    typeof l.shown === "string"
+    FORMATS.includes(l.format as string)
   );
 }
 
@@ -364,13 +363,14 @@ export function readDeck(doc: Y.Doc): Deck {
           : [],
     });
   }
-  return {
-    slides,
-    tables: [...tablesMap(doc).values()]
-      .filter((table) => table instanceof Y.Map)
-      .map(tableToJSON)
-      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
-  };
+  return { slides, tables: readTables(doc) };
+}
+
+export function readTables(doc: Y.Doc): SourceTable[] {
+  return [...tablesMap(doc).values()]
+    .filter((table) => table instanceof Y.Map)
+    .map(tableToJSON)
+    .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
 export function findSlide(doc: Y.Doc, slideId: string) {
@@ -671,25 +671,8 @@ export function setCell(
   });
 }
 
-// The same as getCell(readDeck(doc), ...), without reading the whole deck.
-function readCell(
-  doc: Y.Doc,
-  tableId: string,
-  row: number,
-  col: number,
-): string | null {
-  const table = tablesMap(doc).get(tableId);
-  if (
-    !table ||
-    row >= (table.get("rows") as number) ||
-    col >= (table.get("cols") as number)
-  )
-    return null;
-  return (table.get("cells") as Y.Map<string>).get(`${row}:${col}`) ?? "";
-}
-
 export function getCell(
-  deck: Deck,
+  deck: Pick<Deck, "tables">,
   tableId: string,
   row: number,
   col: number,
@@ -707,28 +690,6 @@ export function findNumber(text: string, value: string): number {
   return text.search(new RegExp(`(?<![\\d.,])${escaped}(?![\\d]|[.,]\\d)`));
 }
 
-// Ties a number in a box to a cell. The cell's formatted value is added to the
-// box's text unless the text already shows it.
-export function linkNumber(
-  doc: Y.Doc,
-  elementId: string,
-  link: Omit<NumberLink, "shown">,
-): void {
-  doc.transact(() => {
-    const el = getElement(doc, elementId);
-    const cell = readCell(doc, link.tableId, link.row, link.col);
-    if (!el || cell === null) return;
-    const shown = formatNumber(cell, link.format);
-    updateElement(doc, elementId, {
-      text:
-        findNumber(el.text, shown) >= 0
-          ? el.text
-          : `${el.text} ${shown}`.trim(),
-      links: [...el.links, { ...link, shown }],
-    });
-  });
-}
-
 export function unlinkNumber(
   doc: Y.Doc,
   elementId: string,
@@ -739,31 +700,6 @@ export function unlinkNumber(
     if (!el) return;
     updateElement(doc, elementId, {
       links: el.links.filter((_, i) => i !== index),
-    });
-  });
-}
-
-// Puts the cell's current value back on the slide where the old one was.
-export function refreshNumber(
-  doc: Y.Doc,
-  elementId: string,
-  index: number,
-): void {
-  doc.transact(() => {
-    const el = getElement(doc, elementId);
-    const link = el?.links[index];
-    if (!el || !link) return;
-    const cell = readCell(doc, link.tableId, link.row, link.col);
-    if (cell === null) return;
-    const shown = formatNumber(cell, link.format);
-    const at = findNumber(el.text, link.shown);
-    const text =
-      at >= 0
-        ? el.text.slice(0, at) + shown + el.text.slice(at + link.shown.length)
-        : `${el.text} ${shown}`.trim();
-    updateElement(doc, elementId, {
-      text,
-      links: el.links.map((l, i) => (i === index ? { ...l, shown } : l)),
     });
   });
 }
