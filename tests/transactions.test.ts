@@ -9,16 +9,15 @@ import {
   deleteSlide,
   duplicateElement,
   duplicateSlide,
-  linkNumber,
   moveElement,
   moveSlide,
-  refreshNumber,
   setBackground,
   setCell,
   setNotes,
   unlinkNumber,
   updateElement,
 } from "../src/shared/deck";
+import { linkNumber, refreshNumber } from "../src/shared/links";
 import {
   acceptProposal,
   addProposal,

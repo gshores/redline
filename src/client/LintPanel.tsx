@@ -1,5 +1,5 @@
 import type * as Y from "yjs";
-import { refreshNumber } from "../shared/deck";
+import { refreshNumber } from "../shared/links";
 import type { LintIssue } from "../shared/lint";
 
 export function LintPanel({

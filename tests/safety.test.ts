@@ -57,7 +57,7 @@ function randomCall(r: Rng, doc: Y.Doc) {
     { fill: "red" },
     { src: r.pick(pictures) ?? "/api/images/x.png" },
     { fontSize: -4 },
-    { links: [{ tableId: "t", row: 0, col: 0, format: "plain", shown: "1" }] },
+    { links: [{ tableId: "t", row: 0, col: 0, format: "plain" }] },
     { id: "hijack", text: "x".repeat(5000) },
     {},
   ]);

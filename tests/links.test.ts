@@ -7,13 +7,12 @@ import {
   findNumber,
   formatNumber,
   getElement,
-  linkNumber,
   readDeck,
-  refreshNumber,
   setCell,
   unlinkNumber,
   updateElement,
 } from "../src/shared/deck";
+import { linkNumber, refreshNumber } from "../src/shared/links";
 import { lintDeck } from "../src/shared/lint";
 import { seedDemoDeck } from "../src/shared/seed";
 
@@ -57,9 +56,7 @@ describe("linking numbers", () => {
     linkNumber(doc, boxId, { tableId, row: 1, col: 1, format: "millions" });
     const el = getElement(doc, boxId)!;
     expect(el.text).toBe("Revenue was $4.6M");
-    expect(el.links).toEqual([
-      { tableId, row: 1, col: 1, format: "millions", shown: "$4.6M" },
-    ]);
+    expect(el.links).toEqual([{ tableId, row: 1, col: 1, format: "millions" }]);
   });
 
   it("doesn't add the value twice if the text already shows it", () => {
@@ -74,7 +71,6 @@ describe("linking numbers", () => {
     setCell(doc, tableId, 1, 1, "4800000");
     refreshNumber(doc, boxId, 0);
     expect(getElement(doc, boxId)!.text).toBe("$4.8M in revenue");
-    expect(getElement(doc, boxId)!.links[0].shown).toBe("$4.8M");
     unlinkNumber(doc, boxId, 0);
     expect(getElement(doc, boxId)!.links).toEqual([]);
   });
@@ -94,7 +90,9 @@ describe("lintDeck", () => {
     setCell(doc, deck.tables[0].id, 1, 2, "4800000");
     const issues = lintDeck(readDeck(doc));
     expect(issues.map((i) => i.slideNumber)).toEqual([2, 3]);
-    expect(issues[0].message).toContain('"$4.6M" is out of date');
+    expect(issues[0].message).toBe(
+      `"$4.6M" doesn't match Financials C2, which is $4.8M.`,
+    );
     expect(issues[0].expected).toBe("$4.8M");
   });
 
@@ -103,7 +101,7 @@ describe("lintDeck", () => {
     linkNumber(doc, boxId, { tableId, row: 2, col: 1, format: "percent" });
     updateElement(doc, boxId, { text: "65%" });
     const [issue] = lintDeck(readDeck(doc));
-    expect(issue.message).toMatch(/was edited; it should be 62%/);
+    expect(issue.message).toBe(`"65%" doesn't match Sales B3, which is 62%.`);
   });
 
   it("flags a number whose cell no longer exists", () => {

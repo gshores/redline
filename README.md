@@ -243,6 +243,41 @@ numbers** in the inspector to tie a number to a cell. When a cell changes,
 every slide using it is flagged in **Checks**, with a button to put the new
 value in.
 
+A link stores only the cell and the format ($4.6M, $4,600,000, 4,600,000,
+62% or as typed). Which number in the box is the linked one is worked out
+from the text every time the linter runs, so a person's edit, an accepted
+suggestion or an undo can't leave a link pointing at old text. Accepting a
+suggestion needs no link update for the same reason.
+
+The linter reads every number in a box that has a link and checks it this
+way:
+
+- **A number shows the cell** when it's the value the link's format shows,
+  to the digits the format shows, and the cell's value to the digits the
+  number shows itself. So `$4,600,000`, `4,600,000` and `4600000` all show a
+  $4.6M link, and `1240` shows 1,240; `$5M` and `$4.62M` don't show $4.6M.
+  A bare number can stand for money or a percent (`62` shows 62%), but `$`
+  and `%` must match the format. `K`, `M`, `B`, "thousand", "million" and
+  "billion" are read.
+- **Each link needs a number of its own.** If none shows the cell, the box
+  is flagged. The number that stands where the cell's value should be is the
+  unlinked one written the same way (money, percent or a plain count)
+  closest in size, within ten times, passing over values from the source
+  tables. "Use …" puts the cell's value in its place, or adds it at the end
+  if there's none.
+- **A second number for the same thing is flagged** once every link in the
+  box is found: an unlinked number written the same way as a linked one and
+  within a quarter of its size (0.8 to 1.25 times), like `1,340` next to a
+  linked `1,240`. There's no one-click fix for it; a person decides which
+  words to keep.
+- **Left alone:** years (1900 to 2099, written without a comma), numbers
+  that are part of a name (`FY2026`, `Q3`, `3x`), numbers written another
+  way (`up 4%` next to a count), numbers far from every linked one in size
+  (`14 countries` next to 1,240 customers), and any value that's in a source
+  table (`up from $3.9M last year`). A comparison that isn't in a table, like
+  "1,240 customers, up from 1,100", is flagged; add it to the table (and link
+  it, if it should be watched) to clear it.
+
 ## Versions
 
 The **Versions** panel saves a named copy of the deck: its slides and source

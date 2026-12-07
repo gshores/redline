@@ -1,13 +1,11 @@
 import {
   cellName,
   type Deck,
-  findNumber,
-  formatNumber,
-  getCell,
   SLIDE_HEIGHT,
   SLIDE_WIDTH,
   type SlideElement,
 } from "./deck";
+import { checkLinks } from "./links";
 import { layoutText, TEXT_PADDING } from "./render";
 
 export interface LintIssue {
@@ -17,6 +15,7 @@ export interface LintIssue {
   elementId: string;
   message: string;
   // For number issues: which link, and what the slide should say instead.
+  // Only an issue the Checks panel can fix in one click has `expected`.
   linkIndex?: number;
   expected?: string;
 }
@@ -45,31 +44,34 @@ export function lintDeck(deck: Deck): LintIssue[] {
   deck.slides.forEach((slide, i) => {
     for (const el of slide.elements) {
       const at = { slideId: slide.id, slideNumber: i + 1, elementId: el.id };
-      el.links.forEach((link, linkIndex) => {
+      checkLinks(deck, el).forEach((check, linkIndex) => {
+        const { link, expected } = check;
         const table = deck.tables.find((t) => t.id === link.tableId);
-        const cell = getCell(deck, link.tableId, link.row, link.col);
         const source = `${table?.name ?? "a deleted table"} ${cellName(link.row, link.col)}`;
-        if (cell === null) {
+        const issue = { ...at, kind: "number" as const, linkIndex };
+        if (expected === null)
           issues.push({
-            ...at,
-            kind: "number",
-            linkIndex,
-            message: `"${link.shown}" is linked to ${source}, which no longer exists.`,
+            ...issue,
+            message: `A number here is linked to ${source}, which no longer exists.`,
           });
-          return;
-        }
-        const expected = formatNumber(cell, link.format);
-        if (findNumber(el.text, expected) >= 0) return;
-        issues.push({
-          ...at,
-          kind: "number",
-          linkIndex,
-          expected,
-          message:
-            findNumber(el.text, link.shown) >= 0
-              ? `"${link.shown}" is out of date: ${source} is now ${expected}.`
-              : `The number linked to ${source} was edited; it should be ${expected}.`,
-        });
+        else if (expected === "")
+          issues.push({
+            ...issue,
+            message: `A number here is linked to ${source}, which is empty.`,
+          });
+        else if (!check.ok)
+          issues.push({
+            ...issue,
+            expected,
+            message: check.wrong
+              ? `"${check.wrong.text}" doesn't match ${source}, which is ${expected}.`
+              : `The number linked to ${source} isn't on the slide; it should be ${expected}.`,
+          });
+        for (const n of check.conflicts)
+          issues.push({
+            ...issue,
+            message: `Also says "${n.text}", but ${source} is ${expected}.`,
+          });
       });
       const drawn = drawnBox(el);
       if (

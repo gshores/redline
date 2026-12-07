@@ -54,9 +54,7 @@ export function seedDemoDeck(doc: Y.Doc): void {
       fill: "#4f7cff",
       fontSize: 32,
       text: `${revenue} revenue`,
-      links: [
-        { tableId: table, row: 1, col: 2, format: "millions", shown: revenue },
-      ],
+      links: [{ tableId: table, row: 1, col: 2, format: "millions" }],
     });
     addElement(doc, results, {
       type: "rect",
@@ -67,9 +65,7 @@ export function seedDemoDeck(doc: Y.Doc): void {
       fill: "#16a34a",
       fontSize: 32,
       text: `${margin} gross margin`,
-      links: [
-        { tableId: table, row: 2, col: 2, format: "percent", shown: margin },
-      ],
+      links: [{ tableId: table, row: 2, col: 2, format: "percent" }],
     });
     addElement(doc, results, {
       type: "rect",
@@ -80,9 +76,7 @@ export function seedDemoDeck(doc: Y.Doc): void {
       fill: "#9333ea",
       fontSize: 32,
       text: `${customers} customers`,
-      links: [
-        { tableId: table, row: 3, col: 2, format: "number", shown: customers },
-      ],
+      links: [{ tableId: table, row: 3, col: 2, format: "number" }],
     });
 
     const next = addSlide(doc);
@@ -104,8 +98,8 @@ export function seedDemoDeck(doc: Y.Doc): void {
       fontSize: 28,
       text: `Grow past ${revenue} in revenue.\nKeep gross margin above ${margin}.`,
       links: [
-        { tableId: table, row: 1, col: 2, format: "millions", shown: revenue },
-        { tableId: table, row: 2, col: 2, format: "percent", shown: margin },
+        { tableId: table, row: 1, col: 2, format: "millions" },
+        { tableId: table, row: 2, col: 2, format: "percent" },
       ],
     });
   });
