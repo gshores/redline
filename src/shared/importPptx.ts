@@ -11,6 +11,8 @@ import {
   type VAlign,
   withDefaults,
 } from "./deck";
+import type { AnimationStep } from "./animations";
+import { slideAnimations } from "./animationXml";
 import { slideTransition } from "./transitionXml";
 import type { Transition } from "./transitions";
 import { child, children, parseXml, type XmlNode } from "./xml";
@@ -22,6 +24,7 @@ export interface ImportedSlide {
   background: string;
   notes: string;
   transition: Transition;
+  animations: AnimationStep[];
   elements: SlideElement[];
 }
 
@@ -61,6 +64,9 @@ interface Context {
   saveImage: SaveImage;
   images: Map<string, Promise<string | null>>;
   skipped: Record<string, number>;
+  // The box each of the slide's own shapes became, by the shape's id, so
+  // its animations can find it.
+  boxes: Map<string, string>;
 }
 
 interface Box {
@@ -650,8 +656,12 @@ async function shapesIn(
     // Layout and master placeholders only show through slides that use them.
     if (from !== "slide" && placeholderOf(node)) continue;
     const add = (el: SlideElement | null) => {
-      if (el)
-        out.push(from === "slide" ? { ...el, name: morphName(node) } : el);
+      if (!el) return;
+      if (from !== "slide") return out.push(el);
+      out.push({ ...el, name: morphName(node) });
+      const props = node.children.find((c) => c.name.startsWith("p:nv"));
+      const id = child(props, "p:cNvPr")?.attrs.id;
+      if (id) ctx.boxes.set(id, el.id);
     };
     if (node.name === "p:sp") {
       add(shapeElement(node, transform, ctx, from));
@@ -753,6 +763,7 @@ export async function readPptx(
       saveImage,
       images,
       skipped,
+      boxes: new Map(),
     };
     const same: Transform = (box) => box;
     const tree = (part: Part | undefined) =>
@@ -769,6 +780,9 @@ export async function readPptx(
         ...(await shapesIn(tree(layout), layout, same, ctx, "layout")),
       );
     elements.push(...(await shapesIn(tree(slide), slide, same, ctx, "slide")));
+    const timing = slideAnimations(slide.xml, ctx.boxes);
+    if (timing.skipped)
+      skipped.animation = (skipped.animation ?? 0) + timing.skipped;
     slides.push({
       background:
         backgroundOf(slide, ctx) ??
@@ -777,6 +791,7 @@ export async function readPptx(
         DEFAULT_BACKGROUND,
       notes: await notesOf(slide, zip),
       transition: slideTransition(slide.xml),
+      animations: timing.animations,
       elements,
     });
   }

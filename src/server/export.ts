@@ -7,6 +7,7 @@ import {
   type Slide,
 } from "../shared/deck";
 import { cornerRadius, layoutText, TEXT_PADDING } from "../shared/render";
+import { type ShapeTarget, timingXml } from "../shared/animationXml";
 import { transitionXml } from "../shared/transitionXml";
 import { morphPairs } from "../shared/transitions";
 
@@ -64,17 +65,31 @@ function oneParagraphStyleEach(xml: string): string {
 
 // pptxgenjs has no transitions, so each goes in after the slide's color
 // mapping, where PowerPoint puts it.
-async function fixSlides(file: Buffer, slides: Slide[]): Promise<Buffer> {
+async function fixSlides(
+  file: Buffer,
+  slides: Slide[],
+  shapes: Map<string, ShapeTarget[]>[],
+): Promise<Buffer> {
   const zip = await JSZip.loadAsync(file);
   for (const [i, slide] of slides.entries()) {
     const path = `ppt/slides/slide${i + 1}.xml`;
     const xml = oneParagraphStyleEach(await zip.file(path)!.async("string"));
-    const transition = transitionXml(slide.transition);
+    // pptxgenjs numbers shapes as it likes (notes take a number), so each
+    // shape's id is read from where it is among the slide's shapes.
+    const ids = [...xml.matchAll(/<p:cNvPr id="(\d+)"/g)]
+      .map((m) => Number(m[1]))
+      .filter((id) => id !== 1);
+    const placed = new Map(
+      [...shapes[i]].map(([box, list]) => [
+        box,
+        list.map((shape) => ({ ...shape, spid: ids[shape.spid] })),
+      ]),
+    );
+    // Animations go after the transition, as PowerPoint orders them.
+    const after = transitionXml(slide.transition) + timingXml(slide, placed);
     zip.file(
       path,
-      transition
-        ? xml.replace("</p:clrMapOvr>", `</p:clrMapOvr>${transition}`)
-        : xml,
+      after ? xml.replace("</p:clrMapOvr>", `</p:clrMapOvr>${after}`) : xml,
     );
   }
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
@@ -126,9 +141,18 @@ export async function exportPptx(
   const pptx = new PptxGenJS();
   pptx.layout = "LAYOUT_16x9";
   const names = morphNames(deck.slides);
+  // The shapes each box becomes, by id, for its animations.
+  const shapes: Map<string, ShapeTarget[]>[] = [];
   for (const slide of deck.slides) {
     const objectName = objectNames(slide, names);
     const out = pptx.addSlide();
+    const made = new Map<string, ShapeTarget[]>();
+    shapes.push(made);
+    // Until the slide is written, a shape's place among the slide's shapes
+    // stands in for its id.
+    let next = 0;
+    const added = (id: string, text: boolean) =>
+      made.set(id, [...(made.get(id) ?? []), { spid: next++, text }]);
     const background = hex(slide.background);
     if (background && background !== "FFFFFF")
       out.background = { color: background };
@@ -160,6 +184,7 @@ export async function exportPptx(
               endArrowType: el.type === "arrow" ? "triangle" : undefined,
             },
           });
+        if (stroke && el.strokeWidth > 0) added(el.id, false);
         continue;
       }
       const line =
@@ -168,7 +193,10 @@ export async function exportPptx(
           : undefined;
       if (el.type === "image") {
         const data = readImage(el.src);
-        if (data) out.addImage({ data, ...position, transparency });
+        if (data) {
+          out.addImage({ data, ...position, transparency });
+          added(el.id, false);
+        }
         // Text and a border go on a shape over the picture.
         if (!el.text && !line) continue;
       }
@@ -234,10 +262,12 @@ export async function exportPptx(
         wrap: false,
         fit: "none",
       });
+      added(el.id, true);
     }
   }
   return fixSlides(
     (await pptx.write({ outputType: "nodebuffer" })) as Buffer,
     deck.slides,
+    shapes,
   );
 }
