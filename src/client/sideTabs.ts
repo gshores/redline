@@ -10,3 +10,18 @@ export function tabAfterSelect(
 ): SideTab {
   return after !== null && after !== before ? "format" : tab;
 }
+
+// What the Claude tab's pulsing dot says while another tab is open: an agent
+// at work, or suggestions that came in since the Claude tab was last open.
+// Null when there's nothing new, or the Claude tab is the one open.
+export function claudeTabLive(
+  tab: SideTab,
+  pendingIds: string[],
+  seen: ReadonlySet<string>,
+  workingAgents: string[],
+): string | null {
+  if (tab === "claude") return null;
+  if (workingAgents.length) return `${workingAgents.join(", ")} working`;
+  if (pendingIds.some((id) => !seen.has(id))) return "New suggestions";
+  return null;
+}

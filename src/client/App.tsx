@@ -38,7 +38,7 @@ import { RequestsPanel } from "./RequestsPanel";
 import { ReviewPanel } from "./ReviewPanel";
 import { nextSize, Ribbon } from "./Ribbon";
 import { SidePanel } from "./SidePanel";
-import { type SideTab, tabAfterSelect } from "./sideTabs";
+import { claudeTabLive, type SideTab, tabAfterSelect } from "./sideTabs";
 import { SlideCanvas } from "./SlideCanvas";
 import { Slideshow } from "./Slideshow";
 import { TablesPanel } from "./TablesPanel";
@@ -252,6 +252,16 @@ function Editor({
   }, [doc, undo, selectedId, presenting, slideIndex, tab]);
 
   const pending = proposals.filter((p) => p.status === "pending");
+  // Pending suggestions someone has had the Claude tab open for.
+  const [seenIds, setSeenIds] = useState<ReadonlySet<string>>(new Set());
+  if (tab === "claude" && pending.some((p) => !seenIds.has(p.id)))
+    setSeenIds(new Set(pending.map((p) => p.id)));
+  const claudeLive = claudeTabLive(
+    tab,
+    pending.map((p) => p.id),
+    seenIds,
+    peers.filter((p) => p.agent).map((p) => p.user?.name ?? "An agent"),
+  );
   // Once decided, a proposal's card goes away without a mouseleave, so only
   // preview it while it's still pending.
   const previewing = pending.find((p) => p.id === previewId) ?? null;
@@ -646,6 +656,7 @@ function Editor({
               label: "Claude",
               count: pending.length,
               tone: "waiting",
+              live: claudeLive,
               content: (
                 <>
                   {/* The agents-at-work branch's AgentsPanel goes here, above

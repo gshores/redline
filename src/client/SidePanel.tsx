@@ -8,6 +8,8 @@ interface Tab {
   count?: number;
   // "bad" for problems, "waiting" for things a person should decide on.
   tone?: "bad" | "waiting";
+  // Something happening right now, shown as a pulsing dot with this title.
+  live?: string | null;
   content: ReactNode;
 }
 
@@ -41,6 +43,9 @@ export function SidePanel({
                 {t.count}
               </span>
             ) : null}
+            {t.live && (
+              <span className="live-dot" title={t.live} aria-label={t.live} />
+            )}
           </button>
         ))}
       </div>

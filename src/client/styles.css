@@ -184,20 +184,23 @@ header {
   background: var(--line-strong);
 }
 
+/* Who's here, people and agents, is the live heart of Redline: this strip
+   takes all the header's spare width. */
 .people {
-  margin-left: auto;
+  flex: 1;
   display: flex;
+  justify-content: flex-end;
   gap: 6px;
   align-items: center;
   min-width: 0;
   overflow: hidden;
 }
 
-/* A crowd of people and agents squeezes the chips, never the name field or
-   Connect Claude. */
+/* A crowd squeezes each chip to a readable minimum before the name field or
+   Connect Claude give way. */
 .person {
   flex-shrink: 1;
-  min-width: 28px;
+  min-width: 64px;
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -894,6 +897,26 @@ button.status-issues:hover {
 .side-tab .count {
   min-width: 16px;
   padding: 0 5px;
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--blue);
+  animation: live-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes live-pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot {
+    animation: none;
+  }
 }
 
 .side-tab.on {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dismisses } from "../src/client/dismiss";
-import { tabAfterSelect } from "../src/client/sideTabs";
+import { claudeTabLive, tabAfterSelect } from "../src/client/sideTabs";
 
 describe("side panel tabs", () => {
   it("brings up Format when a person picks a box", () => {
@@ -19,6 +19,31 @@ describe("side panel tabs", () => {
   it("stays put when the selection is cleared", () => {
     expect(tabAfterSelect("format", "a", null)).toBe("format");
     expect(tabAfterSelect("checks", "a", null)).toBe("checks");
+  });
+});
+
+describe("the Claude tab's live dot", () => {
+  const seen = new Set(["a"]);
+
+  it("shows which agents are working, from any other tab", () => {
+    expect(claudeTabLive("format", [], seen, ["Claude", "Writer"])).toBe(
+      "Claude, Writer working",
+    );
+  });
+
+  it("shows suggestions that came in since the Claude tab was open", () => {
+    expect(claudeTabLive("checks", ["a", "b"], seen, [])).toBe(
+      "New suggestions",
+    );
+  });
+
+  it("stays off once every pending suggestion has been seen", () => {
+    expect(claudeTabLive("format", ["a"], seen, [])).toBeNull();
+    expect(claudeTabLive("format", [], seen, [])).toBeNull();
+  });
+
+  it("isn't needed while the Claude tab is open", () => {
+    expect(claudeTabLive("claude", ["b"], seen, ["Claude"])).toBeNull();
   });
 });
 

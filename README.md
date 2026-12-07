@@ -63,7 +63,10 @@ tabs:
 Picking a box opens Format. A slide's suggestion count in the slide list opens
 Claude, and its red flag (or the checks count in the status bar) opens Checks.
 The Claude and Checks tabs show their counts, so new suggestions and failing
-checks are seen from any tab.
+checks are seen from any tab, and a pulsing dot on the Claude tab says when an
+agent is at work or suggestions came in that you haven't looked at. Who's here
+stays out of the tabs: people and agents show along the top, as dots on the
+slides they're on, and as outlines on the canvas.
 
 - The ribbon has **Slides** (new slide from a layout, duplicate, delete),
   **Insert** (text box, a gallery of shapes, lines and arrows, picture),
