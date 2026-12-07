@@ -21,7 +21,7 @@ import {
 } from "../shared/deck";
 import { readPptx } from "../shared/importPptx";
 import { lintDeck } from "../shared/lint";
-import { listProposals } from "../shared/proposals";
+import { listProposals, type Proposal } from "../shared/proposals";
 import { renderSlideSvg } from "../shared/render";
 import { listRequests } from "../shared/requests";
 import { createUndoManager } from "../shared/undo";
@@ -33,7 +33,7 @@ import { Icon } from "./Icon";
 import { Inspector, NAMES, SlideSettings } from "./Inspector";
 import { LAYOUTS } from "./layouts";
 import { LintPanel } from "./LintPanel";
-import { previewSlide, slideOf, targetId } from "./preview";
+import { baseSlide, previewSlide, targetIds, touchedSlides } from "./preview";
 import { RequestsPanel } from "./RequestsPanel";
 import { ReviewPanel } from "./ReviewPanel";
 import { nextSize, Ribbon } from "./Ribbon";
@@ -142,6 +142,9 @@ function Editor({
   const [slideId, setSlideId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
+  // Which of the previewed proposal's slides to show; null for the one open,
+  // if it touches it.
+  const [previewSlideId, setPreviewSlideId] = useState<string | null>(null);
 
   const slide =
     deck.slides.find((s) => s.id === slideId) ?? deck.slides[0] ?? null;
@@ -237,18 +240,31 @@ function Editor({
   // Once decided, a proposal's card goes away without a mouseleave, so only
   // preview it while it's still pending.
   const previewing = pending.find((p) => p.id === previewId) ?? null;
+  // Forget it too, or undoing the decision would bring back a preview that
+  // nothing is hovering.
+  if (previewId !== null && !previewing) setPreviewId(null);
   const highlights: Record<string, string> = {};
   for (const issue of issues) highlights[issue.elementId] = LINT_COLOR;
-  for (const p of pending) {
-    const id = targetId(p.op);
-    if (id) highlights[id] = p.agent.color;
-  }
+  for (const p of pending)
+    for (const id of targetIds(p.op)) highlights[id] = p.agent.color;
+  const touched = previewing ? touchedSlides(deck, previewing.op) : [];
+  const shownStep =
+    touched.find((t) => t.id === previewSlideId) ??
+    touched.find((t) => t.id === slide?.id) ??
+    touched[0] ??
+    null;
+  const shownBase = shownStep ? baseSlide(deck, shownStep.id) : null;
   const preview =
-    previewing && slide ? previewSlide(slide, previewing.op) : null;
-  const previewHighlights =
-    previewing && targetId(previewing.op)
-      ? { [targetId(previewing.op)!]: previewing.agent.color }
-      : highlights;
+    previewing && shownBase ? previewSlide(shownBase, previewing.op) : null;
+  const previewHighlights: Record<string, string> = {};
+  for (const id of previewing ? targetIds(previewing.op) : [])
+    previewHighlights[id] = previewing!.agent.color;
+  // A proposal can be previewed on a slide other than the open one.
+  const shown = preview && shownBase ? shownBase : slide;
+  const waitingBySlide = new Map<string, Proposal[]>();
+  for (const p of pending)
+    for (const t of touchedSlides(deck, p.op))
+      waitingBySlide.set(t.id, [...(waitingBySlide.get(t.id) ?? []), p]);
 
   const add = (type: ElementType) => {
     if (!slide) return;
@@ -407,9 +423,7 @@ function Editor({
           </div>
           <div className="slide-list">
             {deck.slides.map((s, i) => {
-              const waiting = pending.filter(
-                (p) => slideOf(deck, p.op) === s.id,
-              );
+              const waiting = waitingBySlide.get(s.id) ?? [];
               const flagged = issues.filter((issue) => issue.slideId === s.id);
               const current = s.id === slide?.id;
               return (
@@ -551,14 +565,14 @@ function Editor({
             openFiles(e.dataTransfer.files);
           }}
         >
-          {slide ? (
+          {shown ? (
             <SlideCanvas
               doc={doc}
-              slide={slide}
+              slide={shown}
               preview={preview}
               highlights={previewing ? previewHighlights : highlights}
               peers={peers}
-              selectedId={selectedId}
+              selectedId={shown === slide ? selectedId : null}
               onSelect={setSelectedId}
               onPointer={(point) =>
                 provider.setAwarenessField("pointer", point)
@@ -573,6 +587,9 @@ function Editor({
               style={{ color: previewing.agent.color }}
             >
               Previewing {previewing.agent.name}'s suggestion
+              {touched.length > 1 &&
+                shownStep &&
+                ` · ${shownStep.isNew ? "new " : ""}slide ${shownStep.number} (${touched.indexOf(shownStep) + 1} of ${touched.length})`}
             </p>
           )}
           {slide && (
@@ -616,10 +633,21 @@ function Editor({
             proposals={proposals}
             requests={requests}
             me={me.name}
-            onPreview={(p) => setPreviewId(p?.id ?? null)}
-            onShow={(p) => {
-              const id = slideOf(deck, p.op);
-              if (id) setSlideId(id);
+            shown={
+              previewing && shownStep
+                ? { proposalId: previewing.id, slideId: shownStep.id }
+                : null
+            }
+            onPreview={(p) => {
+              setPreviewId(p?.id ?? null);
+              setPreviewSlideId(null);
+            }}
+            onShow={(p, id) => {
+              const target =
+                id ?? touchedSlides(deck, p.op).find((t) => !t.isNew)?.id;
+              if (!target) return;
+              setPreviewSlideId(target);
+              if (deck.slides.some((s) => s.id === target)) setSlideId(target);
             }}
           />
           <LintPanel

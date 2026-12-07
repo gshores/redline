@@ -8,6 +8,8 @@ import { lintDeck } from "../shared/lint";
 import {
   addProposal,
   type Agent,
+  type ChangeSet,
+  changeSetProblem,
   listProposals,
   proposalChain,
   type ProposalOp,
@@ -169,11 +171,14 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
   const propose = (
     deck: string,
     text: string,
-    op: ProposalOp,
+    op: ProposalOp | ChangeSet,
     revises: string | undefined,
     requestId: string | undefined,
   ) =>
     decks.withDeck(deck, (doc) => {
+      const problem =
+        op.kind === "changeSet" ? changeSetProblem(doc, op.ops) : null;
+      if (problem) return error(problem);
       const stale = staleReason(doc, op);
       if (stale) return error(`${stale} Read the deck again and retry.`);
       if (requestId) {
@@ -297,7 +302,7 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
     "list_proposals",
     {
       description:
-        'List proposals on a deck and whether people accepted or rejected them. A rejection can carry a `note` saying why ("too wordy", "keep the brand blue"). Check for those with needsRevision, then read the deck again and send a revised proposal with `revises` set to the rejected one\'s id. `version` counts from 1 along each chain of revisions; `revisedBy` is the next version.',
+        'List proposals on a deck and whether people accepted or rejected them. A rejection can carry a `note` saying why ("too wordy", "keep the brand blue"). Check for those with needsRevision, then read the deck again and send a revised proposal with `revises` set to the rejected one\'s id. `version` counts from 1 along each chain of revisions; `revisedBy` is the next version. A change set shows how many edits it holds.',
       inputSchema: {
         deck: deckId,
         needsRevision: z
@@ -333,6 +338,7 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
             version: proposalChain(all, p.id).indexOf(p) + 1,
             revises: p.revises ?? null,
             revisedBy: revisedBy.get(p.id) ?? null,
+            ...(p.op.kind === "changeSet" ? { edits: p.op.ops.length } : {}),
             stale: p.status === "pending" ? staleReason(doc, p.op) : null,
             // So an agent can see exactly what it proposed before revising.
             ...(needsRevision ? { op: p.op } : {}),
@@ -536,6 +542,116 @@ export function createMcpServer(agent: Agent, decks: DeckSource): McpServer {
         if (!result.ok) return error(result.reason);
         return json(describeRequest(doc, requestsMap(doc).get(requestId)!));
       }),
+  );
+
+  server.registerTool(
+    "propose_change_set",
+    {
+      description:
+        "Propose several related edits as one change set, like restructuring a section across slides. The person previews every edit together and accepts or rejects them all at once; nothing is applied until they accept, and then all of it is applied in order as one edit. If any box changed since you read it, the whole set is held. To put boxes on a slide the set adds, give that add_slide a `ref` and use the ref as `slideId` in later add_box edits.",
+      inputSchema: {
+        deck: deckId,
+        summary: summaryField,
+        edits: z
+          .array(
+            z.discriminatedUnion("kind", [
+              z.object({
+                kind: z.literal("update_box"),
+                boxId: z.string(),
+                baseVersion: z
+                  .string()
+                  .describe("The box's version from read_deck."),
+                changes: z.object(boxFields),
+              }),
+              z.object({
+                kind: z.literal("add_box"),
+                slideId: z
+                  .string()
+                  .describe(
+                    "A slide id from read_deck, or the ref of a slide an earlier edit in this set adds.",
+                  ),
+                box: z.object({
+                  type: z.enum(["text", ...SHAPES, ...LINES]),
+                  ...boxFields,
+                }),
+              }),
+              z.object({
+                kind: z.literal("delete_box"),
+                boxId: z.string(),
+                baseVersion: z
+                  .string()
+                  .describe("The box's version from read_deck."),
+              }),
+              z.object({
+                kind: z.literal("add_slide"),
+                position: z
+                  .number()
+                  .int()
+                  .positive()
+                  .optional()
+                  .describe(
+                    "Slide number the new slide gets, counting slides earlier edits in this set add. Defaults to the end.",
+                  ),
+                ref: z
+                  .string()
+                  .min(1)
+                  .max(40)
+                  .optional()
+                  .describe(
+                    'A name for the new slide, like "new-agenda", so later edits in this set can add boxes to it.',
+                  ),
+              }),
+            ]),
+          )
+          .min(1)
+          .max(100)
+          .describe("The edits, applied in this order."),
+        revises: revisesField,
+        requestId: requestIdField,
+      },
+    },
+    ({ deck, summary, edits, revises, requestId }) => {
+      const ops: ProposalOp[] = [];
+      for (const [i, edit] of edits.entries()) {
+        if (edit.kind === "update_box") {
+          if (Object.values(edit.changes).every((v) => v === undefined))
+            return error(`Edit ${i + 1}: \`changes\` is empty.`);
+          ops.push({
+            kind: "updateElement",
+            elementId: edit.boxId,
+            baseVersion: edit.baseVersion,
+            changes: edit.changes,
+          });
+        } else if (edit.kind === "add_box") {
+          ops.push({
+            kind: "addElement",
+            slideId: edit.slideId,
+            element: edit.box,
+          });
+        } else if (edit.kind === "delete_box") {
+          ops.push({
+            kind: "deleteElement",
+            elementId: edit.boxId,
+            baseVersion: edit.baseVersion,
+          });
+        } else {
+          ops.push({
+            kind: "addSlide",
+            ...(edit.position === undefined
+              ? {}
+              : { index: edit.position - 1 }),
+            ...(edit.ref === undefined ? {} : { ref: edit.ref }),
+          });
+        }
+      }
+      return propose(
+        deck,
+        summary,
+        { kind: "changeSet", ops },
+        revises,
+        requestId,
+      );
+    },
   );
 
   return server;

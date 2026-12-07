@@ -127,6 +127,16 @@ it, and the earlier versions folded underneath. Only the agent that made a
 proposal can revise it, and revising one that's still pending replaces it, so
 there's never more than one live version of the same edit to accept.
 
+For a bigger change, like restructuring a section across several slides,
+Claude can send related edits together with `propose_change_set`. The set is
+one card in the Suggestions panel: its summary, each edit numbered, and a
+button for every slide it touches, new slides included. Hover the card to
+preview all its edits on the canvas, and click a slide's button to step to it.
+Accept applies every edit in one transaction with one saved version, Reject
+discards them all, and one Undo takes the whole set back. If any edit is stale,
+the whole set is held and the card says which edit. A slide the set adds can be
+named with a `ref`, so later edits in the set can put boxes on it.
+
 ## Ask Claude from the editor
 
 Type a request in the **Ask Claude** panel, such as "make this slide

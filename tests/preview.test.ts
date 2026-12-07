@@ -13,7 +13,7 @@ import {
 } from "../src/shared/proposals";
 import { renderSlideSvg } from "../src/shared/render";
 import { seedDemoDeck } from "../src/shared/seed";
-import { PREVIEW_ID, previewSlide, targetId } from "../src/client/preview";
+import { previewSlide, targetIds } from "../src/client/preview";
 
 const claude = { name: "Claude", color: "#f97316" };
 
@@ -57,12 +57,13 @@ describe("previewing a suggestion shows what accepting it does", () => {
 
   it("for a new box", () => {
     const { doc, slide } = demo();
-    const { preview, deck } = previewAndAccept(doc, slide, {
+    const op: ProposalOp = {
       kind: "addElement",
       slideId: slide.id,
       element: { type: "ellipse", text: "Hi", fill: "#000000", x: 5 },
-    });
-    expect(preview!.elements.at(-1)!.id).toBe(PREVIEW_ID);
+    };
+    const { preview, deck } = previewAndAccept(doc, slide, op);
+    expect(preview!.elements.at(-1)!.id).toBe(targetIds(op)[0]);
     expect(withoutIds(preview!.elements)).toEqual(
       withoutIds(deck.slides[0].elements),
     );
@@ -78,7 +79,7 @@ describe("previewing a suggestion shows what accepting it does", () => {
     };
     const { preview, deck } = previewAndAccept(doc, slide, op);
     expect(preview).toEqual(slide);
-    expect(targetId(op)).toBe(box.id);
+    expect(targetIds(op)).toEqual([box.id]);
     expect(deck.slides[0]).toEqual({
       ...slide,
       elements: slide.elements.filter((el) => el.id !== box.id),
@@ -131,7 +132,7 @@ describe("agent text in a preview is escaped", () => {
       changes: { text: nasty, font: nasty, align, list: "bullet" },
     };
     const svg = renderSlideSvg(previewSlide(slide, op)!, {
-      highlights: { [targetId(op)!]: claude.color },
+      highlights: { [targetIds(op)[0]]: claude.color },
     });
     expect(svg).not.toContain("<script");
     expect(svg).not.toContain("<b>");

@@ -117,6 +117,17 @@ test, or a manual run that's noted in the Notes column).
 | Proposals link back to the request they answer                | [x]   | [x]      | `requestId` on every `propose_*` tool; proposing for an open request claims it. Suggestions show under their request with accepted, rejected or waiting, and "For …" on their card. Checked in the browser with an agent over MCP.                                                       |
 | Requests never change the deck                                | [x]   | [x]      | `tests/requests.test.ts`; `tests/safety.test.ts` now also makes the agents list, wait for, claim and finish requests among its 1,500 calls: 0 deck changes.                                                                                                                              |
 
+## After the MVP: change sets
+
+| Feature                                                   | Built | Verified | Notes                                                                                                                                                              |
+| --------------------------------------------------------- | ----- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| An agent proposes several edits as one change set         | [x]   | [x]      | `propose_change_set` MCP tool; `list_proposals` shows how many edits a set holds. `tests/changesets.test.ts`, and `tests/safety.test.ts` fuzzes it too.            |
+| Later edits can use a slide an earlier edit adds          | [x]   | [x]      | `ref` on an added slide, swapped for the real id on accept. Refs used before they're added, or taken twice, are refused. `tests/changesets.test.ts`.               |
+| Accept is one transaction and one saved version           | [x]   | [x]      | `tests/changesets.test.ts` counts one document update. In the editor, accepting a 6-edit set retitled slide 1, added an agenda slide and resized slide 3's title.  |
+| A stale edit holds the whole set and says which           | [x]   | [x]      | "Edit 6 of 6: Someone changed the box…"; "Apply anyway" applies all of it if every target still exists. `tests/changesets.test.ts` and checked in the editor.      |
+| Reject and Undo take the whole set                        | [x]   | [x]      | `tests/changesets.test.ts`; one Undo in the editor put back all 6 edits and the set went back to pending.                                                          |
+| One card that previews every edit and steps across slides | [x]   | [x]      | Card lists the edits and a button per slide (new ones marked). Hover previews; buttons step the canvas to each slide, a new slide included. Checked in the editor. |
+
 ## Project setup
 
 | Item                                          | Built | Verified | Notes                                                                                                                                                                                |

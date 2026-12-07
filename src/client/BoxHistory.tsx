@@ -2,7 +2,7 @@ import { useState } from "react";
 import type * as Y from "yjs";
 import { blameOf, type Change } from "../shared/blame";
 import { ELEMENT_KEYS, type SlideElement } from "../shared/deck";
-import type { Proposal } from "../shared/proposals";
+import { opsOf, type Proposal, type ProposalOp } from "../shared/proposals";
 
 const LABELS: Record<string, string> = {
   type: "shape",
@@ -79,13 +79,17 @@ function who(change: Change): string {
 }
 
 function proposalLines(p: Proposal): string[] {
-  switch (p.op.kind) {
+  return opsOf(p.op).flatMap(opLines);
+}
+
+function opLines(op: ProposalOp): string[] {
+  switch (op.kind) {
     case "updateElement":
-      return Object.entries(p.op.changes).map(
+      return Object.entries(op.changes).map(
         ([key, value]) => `${LABELS[key] ?? key} → ${JSON.stringify(value)}`,
       );
     case "addElement":
-      return [`Add a ${p.op.element.type}`];
+      return [`Add a ${op.element.type}`];
     case "deleteElement":
       return ["Delete the box"];
     case "addSlide":

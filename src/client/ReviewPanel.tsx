@@ -5,12 +5,15 @@ import {
   acceptProposal,
   canOverride,
   latestVersions,
+  opsOf,
   type Proposal,
+  type ProposalOp,
   proposalChain,
   rejectProposal,
   staleReason,
 } from "../shared/proposals";
 import type { AgentRequest } from "../shared/requests";
+import { slideOfOp, type Touched, touchedSlides } from "./preview";
 
 interface Props {
   doc: Y.Doc;
@@ -18,8 +21,10 @@ interface Props {
   proposals: Proposal[];
   requests: AgentRequest[];
   me: string;
+  // The proposal being previewed and which of its slides the canvas shows.
+  shown: { proposalId: string; slideId: string } | null;
   onPreview: (proposal: Proposal | null) => void;
-  onShow: (proposal: Proposal) => void;
+  onShow: (proposal: Proposal, slideId?: string) => void;
 }
 
 // The first box with each id, as getElement finds it, read once per render
@@ -32,12 +37,34 @@ function boxesById(deck: Deck) {
   return boxes;
 }
 
+const slideName = (t: Touched | undefined) =>
+  t ? `${t.isNew ? "new " : ""}slide ${t.number}` : "slide ?";
+
 function describe(
   boxes: Map<string, SlideElement>,
   deck: Deck,
   p: Proposal,
+  touched: Touched[],
 ): string[] {
-  const op = p.op;
+  const ops = opsOf(p.op);
+  if (ops.length === 1) return describeOp(boxes, ops[0], touched, 0, deck);
+  // A change set: one line per edit, numbered as stale notes number them.
+  return ops.map((op, i) => {
+    const where = touched.find((t) => t.id === slideOfOp(deck, op, i));
+    const lines = describeOp(boxes, op, touched, i, deck).join(", ");
+    return op.kind === "updateElement" || op.kind === "deleteElement"
+      ? `${i + 1}. ${slideName(where)}: ${lines}`
+      : `${i + 1}. ${lines}`;
+  });
+}
+
+function describeOp(
+  boxes: Map<string, SlideElement>,
+  op: ProposalOp,
+  touched: Touched[],
+  i: number,
+  deck: Deck,
+): string[] {
   switch (op.kind) {
     case "updateElement": {
       const before = boxes.get(op.elementId);
@@ -47,18 +74,18 @@ function describe(
       });
     }
     case "addElement": {
-      const number = deck.slides.findIndex((s) => s.id === op.slideId) + 1;
+      const where = touched.find((t) => t.id === op.slideId);
       const text = op.element.text ? `: "${op.element.text}"` : "";
-      return [`Add a ${op.element.type} to slide ${number || "?"}${text}`];
+      return [`Add a ${op.element.type} to ${slideName(where)}${text}`];
     }
     case "deleteElement": {
       const text = boxes.get(op.elementId)?.text;
       return [`Delete the box${text ? ` "${text}"` : ""}`];
     }
-    case "addSlide":
-      return [
-        `Add a slide at position ${(op.index ?? deck.slides.length) + 1}`,
-      ];
+    case "addSlide": {
+      const where = touched.find((t) => t.id === slideOfOp(deck, op, i));
+      return [`Add a slide at position ${where?.number ?? "?"}`];
+    }
   }
 }
 
@@ -153,6 +180,8 @@ export function ReviewPanel(props: Props) {
         const stale = staleReason(doc, p.op);
         const chain = proposalChain(proposals, p.id);
         const request = requests.find((r) => r.id === p.requestId);
+        const touched = touchedSlides(deck, p.op);
+        const isSet = p.op.kind === "changeSet";
         return (
           <div
             key={p.id}
@@ -172,9 +201,32 @@ export function ReviewPanel(props: Props) {
             )}
             <div className="summary">{p.summary}</div>
             <RevisedAfter chain={chain} />
-            <ul className="changes">
-              {describe(boxes, deck, p).map((line) => (
-                <li key={line}>{line}</li>
+            {isSet && (
+              <div className="set-slides">
+                {opsOf(p.op).length} edits on
+                {touched.map((t) => (
+                  <button
+                    key={t.id}
+                    className={
+                      p.id === props.shown?.proposalId &&
+                      t.id === props.shown.slideId
+                        ? "set-slide shown"
+                        : "set-slide"
+                    }
+                    title={`Preview ${slideName(t)}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      props.onShow(p, t.id);
+                    }}
+                  >
+                    {t.isNew ? `New ${t.number}` : t.number}
+                  </button>
+                ))}
+              </div>
+            )}
+            <ul className={isSet ? "changes numbered" : "changes"}>
+              {describe(boxes, deck, p, touched).map((line, i) => (
+                <li key={i}>{line}</li>
               ))}
             </ul>
             {stale && <div className="stale-note">Held: {stale}</div>}
@@ -213,6 +265,7 @@ export function ReviewPanel(props: Props) {
               <div key={p.id} className="decided">
                 <span style={{ color: p.agent.color }}>{p.agent.name}</span>{" "}
                 <VersionTag chain={chain} /> {p.summary}
+                {p.op.kind === "changeSet" && ` (${p.op.ops.length} edits)`}
                 <div className="outcome">{outcome(p)}</div>
                 <EarlierVersions chain={chain} />
               </div>

@@ -96,6 +96,23 @@ function randomCall(r: Rng, doc: Y.Doc) {
       name: "propose_add_slide",
       arguments: { summary: "slide", position: r.int(6), requestId },
     },
+    {
+      name: "propose_change_set",
+      arguments: {
+        deck: deckArg,
+        summary: "set",
+        edits: [
+          { kind: "update_box", boxId, baseVersion: version, changes },
+          { kind: "add_slide", ref: r.pick(["new", slide?.id]) },
+          {
+            kind: "add_box",
+            slideId: r.pick(["new", slide?.id, "nope"]),
+            box: { type: "text", ...changes },
+          },
+          { kind: "delete_box", boxId, baseVersion: version },
+        ].filter(() => r.int(2) === 0),
+      },
+    },
     // Tools that don't exist, in case one sneaks in.
     { name: "accept_proposal", arguments: { proposalId: "x" } },
     { name: "update_box", arguments: { boxId, changes } },
@@ -197,9 +214,10 @@ describe("suggestion safety", () => {
     expect(deckChangesByAgents).toBe(0);
     expect(decidedByAgents).toBe(0);
     // The agents really did try things on both decks, and people really did
-    // accept some.
+    // accept some. Adding a kind of call changes the random sequence and so
+    // these counts, so the minimums are kept well under what a run gets.
     expect(docs.size).toBe(2);
-    expect(seen.size).toBeGreaterThan(100);
+    expect(seen.size).toBeGreaterThan(50);
     expect(refused).toBeGreaterThan(100);
     expect(humanChanges).toBeGreaterThan(10);
   }, 60_000);
