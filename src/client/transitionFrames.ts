@@ -203,6 +203,239 @@ function turn(option: string): ["X" | "Y", number] {
   return x !== 0 ? ["Y", x] : ["X", -y];
 }
 
+// A crease: a line in the slide through `at` along `dir`, in px, and how
+// far the paper on one side has turned about it at each moment.
+interface Fold {
+  at: Point;
+  dir: Vector;
+  angle: (t: number) => number;
+}
+
+// A piece of the slide cut along creases, with the folds that move it, the
+// first one first.
+interface Piece {
+  points: Point[];
+  folds: Fold[];
+}
+
+// The part of [a, b] that t is through, eased.
+const phase = (t: number, a: number, b: number) =>
+  easeInOut(clamp01((t - a) / (b - a)));
+
+// The old slide folded like paper over the new one. Each piece shows the
+// slide on its face and white on its back, shaded as it turns from the
+// viewer. `carry` moves the folded result as a whole, about `center`.
+function folding(
+  width: number,
+  pieces: Piece[],
+  center: Point,
+  carry: (t: number) => string,
+): Plan {
+  const height = (width * 9) / 16;
+  const P = `translate(${n(width / 2)}px, ${n(height / 2)}px) perspective(${n(width * 2)}px) translate(${n(-width / 2)}px, ${n(-height / 2)}px)`;
+  const about = ([x, y]: Point, turn: string) =>
+    `translate(${n(x)}px, ${n(y)}px) ${turn} translate(${n(-x)}px, ${n(-y)}px)`;
+  const specs: Spec[] = [still("to")];
+  for (const piece of pieces) {
+    const clipPath = polygon(
+      piece.points.map(([x, y]) => [x / width, y / height]),
+    );
+    for (const back of [false, true])
+      specs.push({
+        show: back ? "white" : "from",
+        origin: "0 0",
+        flat: true,
+        at: (_, t) => {
+          // CSS applies the rightmost transform first, so the first fold
+          // goes last.
+          const folds = [...piece.folds]
+            .reverse()
+            .map(({ at, dir, angle }) =>
+              about(
+                at,
+                `rotate3d(${n(dir[0])}, ${n(dir[1])}, 0, ${n(angle(t))}deg)`,
+              ),
+            );
+          const tilt = Math.max(
+            0,
+            ...piece.folds.map((f) =>
+              Math.abs(Math.sin((f.angle(t) * Math.PI) / 180)),
+            ),
+          );
+          return {
+            clipPath,
+            transform: [
+              P,
+              about(center, carry(t)),
+              ...folds,
+              back ? "scale3d(1, 1, -1)" : "scale3d(1, 1, 1)",
+            ].join(" "),
+            filter: `brightness(${n((back ? 0.93 : 1) - 0.3 * tilt)})`,
+          };
+        },
+      });
+  }
+  return build(specs, (t) => t);
+}
+
+// A paper plane: the two corners at the nose fold in to the middle, the
+// slide folds in half along its length, the wings fold out, and the plane
+// flies off.
+function airplane(width: number, side: number, wing = 1): Plan {
+  const W = width;
+  const h = (width * 9) / 32;
+  // The wing crease, this far from the open edge.
+  const c = 0.45 * h;
+  // Drawn with the nose on the right; `side` -1 mirrors it.
+  const pt = (x: number, y: number): Point => [side > 0 ? x : W - x, y];
+  const d = (dx: number, dy: number): Vector => [side * dx, dy];
+  const upper: Fold = {
+    at: pt(W - h, 0),
+    dir: d(1, 1),
+    angle: (t) => -side * 180 * phase(t, 0, 0.2),
+  };
+  const lower: Fold = {
+    at: pt(W - h, 2 * h),
+    dir: d(1, -1),
+    angle: (t) => side * 180 * phase(t, 0.1, 0.3),
+  };
+  const half: Fold = {
+    at: [0, h],
+    dir: [1, 0],
+    angle: (t) => -180 * phase(t, 0.3, 0.5),
+  };
+  // The bottom wing is folded before the half fold turns it over, so it
+  // turns the other way to end up opposite the top one.
+  const wings = [1, -1].map((k): Fold => ({
+    at: [0, k > 0 ? c : 2 * h - c],
+    dir: [1, 0],
+    angle: (t) => wing * k * 90 * phase(t, 0.48, 0.66),
+  }));
+  // The corner flaps are cut where the wing crease crosses them once
+  // they're folded in.
+  const top: Piece[] = [
+    { points: [pt(0, c), pt(W - h + c, c), pt(W, h), pt(0, h)], folds: [] },
+    {
+      points: [pt(W - h + c, 0), pt(W, 0), pt(W, h), pt(W - h + c, c)],
+      folds: [upper],
+    },
+    {
+      points: [pt(0, 0), pt(W - h, 0), pt(W - h + c, c), pt(0, c)],
+      folds: [wings[0]],
+    },
+    {
+      points: [pt(W - h, 0), pt(W - h + c, 0), pt(W - h + c, c)],
+      folds: [upper, wings[0]],
+    },
+  ];
+  // The bottom half mirrors the top about the spine.
+  const mirror = (p: Point): Point => [p[0], 2 * h - p[1]];
+  const bottom = top.map((piece, i) => ({
+    points: piece.points.map(mirror),
+    folds: [...(i % 2 ? [lower] : []), ...(i >= 2 ? [wings[1]] : []), half],
+  }));
+  return folding(width, [...bottom, ...top], [W / 2, h / 2], (t) => {
+    const e = phase(t, 0.66, 1) ** 1.5;
+    const turn = phase(t, 0.45, 0.7);
+    return `translate3d(${n(side * 1.1 * W * e)}px, ${n(h * (0.5 * turn - 0.7 * e))}px, ${n(-1.6 * W * e)}px) rotateX(${n(-40 * turn)}deg) rotateY(${n(side * -25 * turn)}deg) rotateZ(${n(-side * 10 * e)}deg)`;
+  });
+}
+
+// Origami: the four corners fold in, the slide folds in half, and the
+// folded paper turns and floats away.
+function origami(width: number, side: number): Plan {
+  const W = width;
+  const h = (width * 9) / 32;
+  const H = 2 * h;
+  const corner = (
+    at: Point,
+    dir: Vector,
+    sign: number,
+    start: number,
+  ): Fold => ({
+    at,
+    dir,
+    angle: (t) => sign * 180 * phase(t, start, start + 0.2),
+  });
+  const tl = corner([h, 0], [-1, 1], 1, 0);
+  const tr = corner([W - h, 0], [1, 1], -1, 0.06);
+  const br = corner([W - h, H], [1, -1], 1, 0.12);
+  const bl = corner([0, h], [1, 1], 1, 0.18);
+  // The half away from `side` folds over onto the other.
+  const half: Fold = {
+    at: [W / 2, 0],
+    dir: [0, 1],
+    angle: (t) => side * 175 * phase(t, 0.4, 0.62),
+  };
+  const near = (pieces: Piece[]) =>
+    pieces.map((p) => ({ ...p, folds: [...p.folds, half] }));
+  const [left, right] = [
+    [
+      {
+        points: [
+          [h, 0],
+          [W / 2, 0],
+          [W / 2, H],
+          [h, H],
+          [0, h],
+        ] as Point[],
+        folds: [],
+      },
+      {
+        points: [
+          [0, 0],
+          [h, 0],
+          [0, h],
+        ] as Point[],
+        folds: [tl],
+      },
+      {
+        points: [
+          [0, h],
+          [0, H],
+          [h, H],
+        ] as Point[],
+        folds: [bl],
+      },
+    ],
+    [
+      {
+        points: [
+          [W / 2, 0],
+          [W - h, 0],
+          [W, h],
+          [W - h, H],
+          [W / 2, H],
+        ] as Point[],
+        folds: [],
+      },
+      {
+        points: [
+          [W - h, 0],
+          [W, 0],
+          [W, h],
+        ] as Point[],
+        folds: [tr],
+      },
+      {
+        points: [
+          [W, h],
+          [W, H],
+          [W - h, H],
+        ] as Point[],
+        folds: [br],
+      },
+    ],
+  ];
+  // Pieces that fold over are drawn last, so they land on top.
+  const pieces =
+    side > 0 ? [...right, ...near(left)] : [...left, ...near(right)];
+  return folding(width, pieces, [W / 2, h], (t) => {
+    const e = phase(t, 0.6, 1);
+    return `translate3d(0px, ${n(-1.1 * H * e * e)}px, ${n(-1.5 * W * e)}px) rotateY(${n(side * 300 * e)}deg) rotateZ(${n(side * 20 * e)}deg)`;
+  });
+}
+
 export function transitionPlan(
   transition: Transition,
   width: number,
@@ -919,23 +1152,9 @@ export function transitionPlan(
       ]);
     }
     case "airplane":
+      return airplane(width, side);
     case "origami":
-      return build([
-        { show: "to", at: (e) => ({ opacity: clamp01(e * 1.6) }) },
-        {
-          show: "from",
-          at: (e) =>
-            type === "airplane"
-              ? {
-                  transform: `${P} translate(${pct(side * 1.3 * e * e)}, ${pct(-0.7 * e * e)}) rotateX(${n(55 * e)}deg) rotateZ(${n(-side * 35 * e)}deg) scale(${n(1 - 0.8 * e)})`,
-                  opacity: 1 - step(e, 0.95),
-                }
-              : {
-                  transform: `${P} rotateY(${n(side * 90 * e)}deg) rotateX(${n(35 * e)}deg) scale(${n(1 - 0.6 * e)})`,
-                  opacity: 1 - e,
-                },
-        },
-      ]);
+      return origami(width, side);
     case "custom3d": {
       const c = transition.custom;
       if (!c) return build([still("to")]);
