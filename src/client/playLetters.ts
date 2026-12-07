@@ -12,10 +12,10 @@ import {
   type Vec,
 } from "./letters";
 
-// Draws the "letters" transition on a canvas. A thousand tumbling tiles as
-// CSS 3D layers made Chrome re-sort and re-composite every plane each
-// frame, far slower than drawing them as projected quads on one 2D canvas
-// (see the frame times in README's Transitions section).
+// Draws the "letters" transition on one 2D canvas, as tiles projected and
+// sorted by depth here. At 1280 x 720 in Chrome, a thousand tiles as CSS 3D
+// layers in one 3D scene took about 58 ms a frame while Chrome sorted the
+// planes; this keeps to the display's rate (see README's Transitions).
 
 // How far the viewer is, in slide px: CSS's perspective(2 × width).
 const FOCAL = 2 * SLIDE_WIDTH;
@@ -152,12 +152,18 @@ export function playLetters(
     seed,
   );
   const colors = letterColors(letters, from, to);
-  const shades = new Map<string, string>();
-  const colorOf = (letter: number, deep: number) => {
-    const key = `${letter} ${deep}`;
-    if (!shades.has(key))
-      shades.set(key, shade(colors[letter % colors.length], deep * 0.55));
-    return shades.get(key)!;
+  // Each letter's color in 16 shades, so a tile's depth and lighting cost
+  // one fill, and each color string is made once.
+  const SHADES = 16;
+  const shades: string[] = [];
+  const colorOf = (letter: number, dark: number) => {
+    const key =
+      (letter % colors.length) * (SHADES + 1) + Math.round(dark * SHADES);
+    shades[key] ??= shade(
+      colors[letter % colors.length],
+      Math.round(dark * SHADES) / SHADES,
+    );
+    return shades[key];
   };
   const total = letters.crumple + letters.hold + letters.expand;
   const ctx = canvas.getContext("2d")!;
@@ -206,6 +212,12 @@ export function playLetters(
           ]);
           ctx.setTransform(bx - ax, by - ay, dx - ax, dy - ay, ax, ay);
           const facing = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax) > 0;
+          // Light from the front: a tile turned edge-on goes dark.
+          const nx = u[1] * v[2] - u[2] * v[1];
+          const ny = u[2] * v[0] - u[0] * v[2];
+          const nz = u[0] * v[1] - u[1] * v[0];
+          const dark =
+            0.55 * (1 - Math.abs(nz) / (Math.hypot(nx, ny, nz) || 1));
           if (pose.paint < 1) {
             ctx.globalAlpha = 1;
             if (facing) {
@@ -226,22 +238,20 @@ export function playLetters(
               ctx.fillStyle = CARD;
               ctx.fillRect(-BLEED, -BLEED, 1 + 2 * BLEED, 1 + 2 * BLEED);
             }
+            // Too faint a shadow isn't worth a fill.
+            if (dark * (1 - pose.paint) > 0.06) {
+              ctx.globalAlpha = dark * (1 - pose.paint);
+              ctx.fillStyle = "#000";
+              ctx.fillRect(-BLEED, -BLEED, 1 + 2 * BLEED, 1 + 2 * BLEED);
+            }
           }
           if (pose.paint > 0) {
             ctx.globalAlpha = pose.paint;
-            ctx.fillStyle = colorOf(pose.letter, pose.deep);
-            ctx.fillRect(-BLEED, -BLEED, 1 + 2 * BLEED, 1 + 2 * BLEED);
-          }
-          // Light from the front: a tile turned edge-on goes dark.
-          const n = [
-            u[1] * v[2] - u[2] * v[1],
-            u[2] * v[0] - u[0] * v[2],
-            u[0] * v[1] - u[1] * v[0],
-          ];
-          const dark = 0.55 * (1 - Math.abs(n[2]) / (Math.hypot(...n) || 1));
-          if (dark > 0.02) {
-            ctx.globalAlpha = dark;
-            ctx.fillStyle = "#000";
+            // The letters' sides darken with depth as well as light.
+            ctx.fillStyle = colorOf(
+              pose.letter,
+              1 - (1 - pose.deep * 0.55) * (1 - dark),
+            );
             ctx.fillRect(-BLEED, -BLEED, 1 + 2 * BLEED, 1 + 2 * BLEED);
           }
         }
