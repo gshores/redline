@@ -230,6 +230,9 @@ function fits(key: keyof ElementFields, value: unknown, fallback: unknown) {
   const choices = CHOICES[key];
   if (choices) return choices.includes(value as string);
   if (key === "links") return Array.isArray(value) && value.every(isLink);
+  // Text of size 0, or lines 0 apart, would stack up and never overflow.
+  if (key === "fontSize" || key === "lineSpacing")
+    return isFiniteNumber(value) && value > 0;
   if (typeof fallback === "number") return isFiniteNumber(value);
   return typeof value === typeof fallback;
 }

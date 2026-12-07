@@ -10,6 +10,7 @@ import {
   deleteSlide,
   elementVersion,
   readDeck,
+  setBackground,
 } from "../src/shared/deck";
 import {
   acceptProposal,
@@ -152,6 +153,19 @@ describe("a proposed slide background", () => {
     undo.undo();
     expect(readDeck(server).slides[1].background).toBe("#ffffff");
     expect(listProposals(server)[0].status).toBe("pending");
+  });
+
+  it("previews a color that isn't text the way accepting it reads", () => {
+    const doc = seeded();
+    const slide = readDeck(doc).slides[1];
+    setBackground(doc, slide.id, "#0f172a");
+    const dark = readDeck(doc).slides[1];
+    // Only someone writing to the shared document directly can send this.
+    const op = { kind: "setBackground", slideId: slide.id, color: 7 };
+    const { id } = addProposal(doc, claude, "Odd", op as never);
+    const previewed = previewSlide(dark, listProposals(doc)[0].op);
+    expect(acceptProposal(doc, id, "Jordan").ok).toBe(true);
+    expect(previewed?.background).toBe(readDeck(doc).slides[1].background);
   });
 
   it("reaches a slide its change set adds, and is held once its slide is gone", () => {

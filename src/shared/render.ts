@@ -113,8 +113,8 @@ const METRICS: Record<string, Metrics> = {
 const metricsOf = (font: string) =>
   METRICS[fontName(font).toLowerCase()] ?? ARIAL;
 
-// The tables as em widths, by slot; SLOTS gives each character's slot. Made
-// on first use.
+// The tables as em widths, by slot; SLOTS gives each character's slot. Each
+// font's table is decoded on first use.
 const SLOTS = new Map<number, number>();
 RANGES.forEach(([from, to]) => {
   for (let code = from; code <= to; code++) SLOTS.set(code, SLOTS.size);
@@ -193,20 +193,33 @@ export interface RenderOptions {
 }
 
 // Where a line may break: after spaces (which stay at the end of the line
-// and take no room there), and after a hyphen or dash between two other
-// characters, as in "well-known" or "2020-21". That is where Chrome breaks
-// them in the box people type in.
+// and take no room there), after a hyphen or dash between two other
+// characters, as in "well-known" or "2020-21", and on either side of a
+// Chinese, Japanese or Korean character, which are written without spaces.
+// That is where Chrome breaks them in the box people type in.
 function breakAfter(text: string, i: number): boolean {
   const code = text.charCodeAt(i);
   if (code === 32) return text.charCodeAt(i + 1) !== 32;
-  if (!isDash(code) || i === 0 || i === text.length - 1) return false;
+  if (i === text.length - 1) return false;
   const next = text.charCodeAt(i + 1);
+  if (isIdeograph(code) || isIdeograph(next))
+    return !isSpace(next) && !isWidePunctuation(next);
+  if (!isDash(code) || i === 0) return false;
   return !isSpace(text.charCodeAt(i - 1)) && !isSpace(next) && !isDash(next);
 }
 
 const isDash = (code: number) =>
   code === 45 || code === 0x2013 || code === 0x2014;
 const isSpace = (code: number) => code === 32 || code === 9;
+// Kana, Chinese characters and Hangul syllables.
+const isIdeograph = (code: number) =>
+  (code >= 0x3040 && code <= 0x30ff) ||
+  (code >= 0x3400 && code <= 0x9fff) ||
+  (code >= 0xac00 && code <= 0xd7af) ||
+  (code >= 0xf900 && code <= 0xfaff);
+// "。", "、", "」" and the like, which never start a line.
+const isWidePunctuation = (code: number) =>
+  (code >= 0x3000 && code <= 0x303f) || (code >= 0xff00 && code <= 0xffef);
 
 // A paragraph's lines, each as wide as `width` at most: as many words on a
 // line as fit, and a word too wide for a line of its own broken between
@@ -220,7 +233,8 @@ function wrapParagraph(paragraph: string, width: number, measure: Measure) {
   let drawnWidth = 0;
   const breakAt = (i: number) => {
     lines.push({
-      text: paragraph.slice(lineStart, i).trimEnd(),
+      // Only spaces hang at a line's end; a tab or no-break space is drawn.
+      text: paragraph.slice(lineStart, i).replace(/ +$/, ""),
       width: drawnWidth,
     });
     lineStart = i;
@@ -234,8 +248,10 @@ function wrapParagraph(paragraph: string, width: number, measure: Measure) {
     while (wordEnd > start && paragraph.charCodeAt(wordEnd - 1) === 32)
       wordEnd--;
     const wordWidth = measure(paragraph, start, wordEnd);
-    if (drawnWidth > 0 && lineWidth + wordWidth > width) breakAt(start);
-    if (drawnWidth === 0 && lineWidth + wordWidth > width) {
+    // Spaces a paragraph starts with count as the line's start, so a word
+    // after them moves down whole rather than breaking between letters.
+    if (start > lineStart && lineWidth + wordWidth > width) breakAt(start);
+    if (start === lineStart && lineWidth + wordWidth > width) {
       for (let k = start; k < wordEnd;) {
         // Keep the two halves of a surrogate pair together.
         const code = paragraph.charCodeAt(k);
