@@ -10,11 +10,17 @@ import {
   canOverride,
   latestVersions,
   opsOf,
+  type Part,
+  partialNote,
+  partsOf,
+  pickChanges,
+  pickParts,
   type Proposal,
   type ProposalOp,
   proposalChain,
   rejectProposal,
   staleReason,
+  togglePart,
 } from "../shared/proposals";
 import type { AgentRequest } from "../shared/requests";
 import { slideOfOp, type Touched, touchedSlides } from "../shared/preview";
@@ -55,22 +61,26 @@ function boxesById(deck: Deck) {
 const slideName = (t: Touched | undefined) =>
   t ? `${t.isNew ? "new " : ""}slide ${t.number}` : "slide ?";
 
-function describe(
+// One line per part a person can take or leave. A change set's lines are
+// numbered by edit, as stale notes number them.
+function describePart(
   boxes: Map<string, SlideElement>,
   deck: Deck,
   p: Proposal,
   touched: Touched[],
-): string[] {
-  const ops = opsOf(p.op);
-  if (ops.length === 1) return describeOp(boxes, ops[0], touched, 0, deck);
-  // A change set: one line per edit, numbered as stale notes number them.
-  return ops.map((op, i) => {
-    const where = touched.find((t) => t.id === slideOfOp(deck, op, i));
-    const lines = describeOp(boxes, op, touched, i, deck).join(", ");
-    return op.kind === "updateElement" || op.kind === "deleteElement"
-      ? `${i + 1}. ${slideName(where)}: ${lines}`
-      : `${i + 1}. ${lines}`;
-  });
+  part: Part,
+): string {
+  const op = opsOf(p.op)[part.edit];
+  const cut =
+    op.kind === "updateElement" && part.fields
+      ? { ...op, changes: pickChanges(op.changes, part.fields) }
+      : op;
+  const text = describeOp(boxes, cut, touched, part.edit, deck).join(", ");
+  if (p.op.kind !== "changeSet") return text;
+  const where = touched.find((t) => t.id === slideOfOp(deck, op, part.edit));
+  return op.kind === "updateElement" || op.kind === "deleteElement"
+    ? `${part.edit + 1}. ${slideName(where)}: ${text}`
+    : `${part.edit + 1}. ${text}`;
 }
 
 function describeOp(
@@ -136,6 +146,8 @@ function RejectButton({ onReject }: { onReject: (note: string) => void }) {
 
 function outcome(p: Proposal): string {
   if (p.status === "superseded") return "Replaced before review";
+  const part = partialNote(p);
+  if (part) return `Accepted in part by ${p.decidedBy}: ${part}`;
   const how = `${p.status[0].toUpperCase()}${p.status.slice(1)} by ${p.decidedBy}`;
   return p.note ? `${how}: “${p.note}”` : how;
 }
@@ -237,6 +249,23 @@ export function ReviewPanel(props: Props) {
   const decided = latest.filter((p) => p.status !== "pending").reverse();
   const boxes = boxesById(deck);
   const shown = filterSuggestions(deck, pending, filter, mine, slideId);
+  // The parts a reviewer has ticked, by proposal id. Untouched cards take
+  // everything.
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const keysOf = (p: Proposal) => partsOf(p.op).map((part) => part.key);
+  // The parts to take, or undefined to take the whole proposal.
+  const takeOf = (p: Proposal, take = picked[p.id]) =>
+    take && take.length < keysOf(p).length ? take : undefined;
+  // The proposal with only its ticked parts, for the canvas preview.
+  const ticked = (p: Proposal, take = picked[p.id]): Proposal => {
+    const part = takeOf(p, take);
+    return part ? { ...p, op: pickParts(p.op, part) } : p;
+  };
+  const toggle = (p: Proposal, key: string) => {
+    const next = togglePart(p.op, picked[p.id] ?? keysOf(p), key);
+    setPicked({ ...picked, [p.id]: next });
+    props.onPreview(ticked(p, next));
+  };
 
   return (
     <section className="panel review">
@@ -264,19 +293,22 @@ export function ReviewPanel(props: Props) {
         </p>
       )}
       {shown.map((p) => {
-        const stale = staleReason(doc, p.op);
+        const parts = partsOf(p.op);
+        const take = takeOf(p);
+        const stale = staleReason(doc, p.op, take);
         const chain = proposalChain(proposals, p.id);
         const request = requests.find((r) => r.id === p.requestId);
         const touched = touchedSlides(deck, p.op);
         const isSet = p.op.kind === "changeSet";
+        const count = take ? ` ${take.length} of ${parts.length}` : "";
         return (
           <div
             key={p.id}
             className={`proposal${stale ? " stale" : ""}`}
             style={{ borderLeftColor: p.agent.color }}
-            onMouseEnter={() => props.onPreview(p)}
+            onMouseEnter={() => props.onPreview(ticked(p))}
             onMouseLeave={() => props.onPreview(null)}
-            onClick={() => props.onShow(p)}
+            onClick={() => props.onShow(ticked(p))}
           >
             <div className="who" style={{ color: p.agent.color }}>
               {p.agent.name} <VersionTag chain={chain} />
@@ -291,7 +323,7 @@ export function ReviewPanel(props: Props) {
             {isSet && (
               <div className="set-slides">
                 {opsOf(p.op).length} edits on
-                {touched.map((t) => (
+                {touchedSlides(deck, ticked(p).op).map((t) => (
                   <button
                     key={t.id}
                     className={
@@ -303,7 +335,7 @@ export function ReviewPanel(props: Props) {
                     title={`Preview ${slideName(t)}`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      props.onShow(p, t.id);
+                      props.onShow(ticked(p), t.id);
                     }}
                   >
                     {t.isNew ? `New ${t.number}` : t.number}
@@ -311,28 +343,52 @@ export function ReviewPanel(props: Props) {
                 ))}
               </div>
             )}
-            <ul className={isSet ? "changes numbered" : "changes"}>
-              {describe(boxes, deck, p, touched).map((line, i) => (
-                <li key={i}>{line}</li>
-              ))}
-            </ul>
+            {parts.length > 1 ? (
+              <ul className="changes pick">
+                {parts.map((part) => (
+                  <li key={part.key}>
+                    <label onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        checked={(picked[p.id] ?? keysOf(p)).includes(part.key)}
+                        onChange={() => toggle(p, part.key)}
+                      />
+                      <span>{describePart(boxes, deck, p, touched, part)}</span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <ul className={isSet ? "changes numbered" : "changes"}>
+                {parts.map((part) => (
+                  <li key={part.key}>
+                    {describePart(boxes, deck, p, touched, part)}
+                  </li>
+                ))}
+              </ul>
+            )}
             {stale && <div className="stale-note">Held: {stale}</div>}
             <div className="actions">
               {!stale && (
                 <button
                   className="accept"
-                  onClick={() => acceptProposal(doc, p.id, me)}
+                  disabled={take?.length === 0}
+                  onClick={() => acceptProposal(doc, p.id, me, { take })}
                 >
-                  Accept
+                  Accept{count}
                 </button>
               )}
-              {stale && canOverride(doc, p.op) && (
+              {stale && canOverride(doc, p.op, take) && (
                 <button
+                  disabled={take?.length === 0}
                   onClick={() =>
-                    acceptProposal(doc, p.id, me, { overrideStale: true })
+                    acceptProposal(doc, p.id, me, {
+                      overrideStale: true,
+                      take,
+                    })
                   }
                 >
-                  Apply anyway
+                  Apply{count} anyway
                 </button>
               )}
               <RejectButton

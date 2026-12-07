@@ -2,7 +2,12 @@ import { useState } from "react";
 import type * as Y from "yjs";
 import { blameOf, type Change } from "../shared/blame";
 import { ELEMENT_KEYS, type SlideElement } from "../shared/deck";
-import { opsOf, type Proposal, type ProposalOp } from "../shared/proposals";
+import {
+  opsOf,
+  partialResult,
+  type Proposal,
+  type ProposalOp,
+} from "../shared/proposals";
 
 const LABELS: Record<string, string> = {
   type: "shape",
@@ -102,6 +107,7 @@ function opLines(op: ProposalOp): string[] {
 function ProposalCard({ proposal }: { proposal: Proposal | undefined }) {
   if (!proposal)
     return <div className="blame-proposal">The suggestion is gone.</div>;
+  const part = partialResult(proposal);
   return (
     <div
       className="blame-proposal"
@@ -112,12 +118,20 @@ function ProposalCard({ proposal }: { proposal: Proposal | undefined }) {
       </div>
       <div>{proposal.summary}</div>
       <ul className="changes">
-        {proposalLines(proposal).map((line) => (
-          <li key={line}>{line}</li>
-        ))}
+        {(part ? part.taken.flatMap(opLines) : proposalLines(proposal)).map(
+          (line) => (
+            <li key={line}>{line}</li>
+          ),
+        )}
       </ul>
+      {part && (
+        <div className="when">
+          Left out: {part.left.flatMap(opLines).join(", ")}
+        </div>
+      )}
       <div className="when">
         Suggested {ago(proposal.createdAt)}, {proposal.status}
+        {part ? " in part" : ""}
         {proposal.decidedBy ? ` by ${proposal.decidedBy}` : ""}
       </div>
     </div>

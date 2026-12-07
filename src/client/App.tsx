@@ -212,7 +212,8 @@ function Editor({
     setTab(tabAfterSelect(tab, selectedId, id));
     setSelectedId(id);
   };
-  const [previewId, setPreviewId] = useState<string | null>(null);
+  // The proposal as its review card shows it, with only the ticked parts.
+  const [previewed, setPreviewed] = useState<Proposal | null>(null);
   // Which of the previewed proposal's slides to show; null for the one open,
   // if it touches it.
   const [previewSlideId, setPreviewSlideId] = useState<string | null>(null);
@@ -327,10 +328,11 @@ function Editor({
   );
   // Once decided, a proposal's card goes away without a mouseleave, so only
   // preview it while it's still pending.
-  const previewing = pending.find((p) => p.id === previewId) ?? null;
+  const previewing =
+    previewed && pending.some((p) => p.id === previewed.id) ? previewed : null;
   // Forget it too, or undoing the decision would bring back a preview that
   // nothing is hovering.
-  if (previewId !== null && !previewing) setPreviewId(null);
+  if (previewed !== null && !previewing) setPreviewed(null);
   const shownPending = filterSuggestions(
     deck,
     pending,
@@ -787,7 +789,7 @@ function Editor({
                         : null
                     }
                     onPreview={(p) => {
-                      setPreviewId(p?.id ?? null);
+                      setPreviewed(p);
                       setPreviewSlideId(null);
                     }}
                     onShow={(p, id) => {

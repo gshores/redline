@@ -70,6 +70,184 @@ export interface Proposal {
   revises?: string;
   // The request in the editor that this proposal answers, if any.
   requestId?: string;
+  // Set when a person took only some of its parts (keys from partsOf). The
+  // rest were dropped, not left pending: the taken part changes the deck, so
+  // what's left could be stale at once, and the agent sees it in
+  // list_proposals and wait_for_decision.
+  acceptedParts?: string[];
+}
+
+type Field = keyof ElementFields;
+
+// Properties that only make sense together, so taking part of a suggestion
+// can't leave a box half moved, half resized or half flipped.
+const LINKED: { name: string; fields: Field[] }[] = [
+  { name: "position", fields: ["x", "y"] },
+  { name: "size", fields: ["w", "h"] },
+  { name: "flip", fields: ["flipH", "flipV"] },
+];
+
+function changeGroups(changes: Partial<ElementFields>) {
+  const changed = (Object.keys(changes) as Field[]).filter(
+    (key) => changes[key] !== undefined,
+  );
+  const groups: { name: string; fields: Field[] }[] = [];
+  for (const key of changed) {
+    const linked = LINKED.find((g) => g.fields.includes(key));
+    if (!linked) groups.push({ name: key, fields: [key] });
+    else if (!groups.some((g) => g.name === linked.name))
+      groups.push({
+        name: linked.name,
+        fields: linked.fields.filter((f) => changed.includes(f)),
+      });
+  }
+  return groups;
+}
+
+export function pickChanges(
+  changes: Partial<ElementFields>,
+  fields: Field[],
+): Partial<ElementFields> {
+  return Object.fromEntries(
+    Object.entries(changes).filter(([key]) => fields.includes(key as Field)),
+  );
+}
+
+// A piece of a proposal a person can take or leave: a whole edit, or one
+// group of the changes an update makes to a box.
+export interface Part {
+  // "2" for the whole second edit, "2:position" for part of it.
+  key: string;
+  // What the version name and the history call it.
+  name: string;
+  // Its edit's index in opsOf.
+  edit: number;
+  // For part of an update, the properties it sets.
+  fields?: Field[];
+}
+
+export function partsOf(change: ProposedChange): Part[] {
+  const isSet = change.kind === "changeSet";
+  return opsOf(change).flatMap((op, i) => {
+    const edit = isSet ? `edit ${i + 1}` : "the edit";
+    const groups = op.kind === "updateElement" ? changeGroups(op.changes) : [];
+    if (groups.length === 0) return [{ key: `${i + 1}`, name: edit, edit: i }];
+    return groups.map((g) => ({
+      key: `${i + 1}:${g.name}`,
+      name: !isSet ? g.name : groups.length > 1 ? `${edit} ${g.name}` : edit,
+      edit: i,
+      fields: g.fields,
+    }));
+  });
+}
+
+// The edits cut down to the parts in `take`, with their index in the whole.
+function keptEdits(
+  change: ProposedChange,
+  take: string[],
+): { edit: number; op: ProposalOp }[] {
+  const parts = partsOf(change).filter((part) => take.includes(part.key));
+  return opsOf(change).flatMap((op, edit) => {
+    const mine = parts.filter((part) => part.edit === edit);
+    if (mine.length === 0) return [];
+    const fields = mine.flatMap((part) => part.fields ?? []);
+    const cut: ProposalOp =
+      op.kind === "updateElement"
+        ? { ...op, changes: pickChanges(op.changes, fields) }
+        : op;
+    return [{ edit, op: cut }];
+  });
+}
+
+// The proposal as it would be with only the parts in `take`, for previews.
+export function pickParts(
+  change: ProposedChange,
+  take: string[],
+): ProposedChange {
+  const ops = keptEdits(change, take).map((e) => e.op);
+  return change.kind !== "changeSet" && ops.length === 1
+    ? ops[0]
+    : { kind: "changeSet", ops };
+}
+
+// The edit that adds the slide edit `i` puts something on, or -1.
+function slideEdit(ops: ProposalOp[], i: number): number {
+  const op = ops[i];
+  if (op.kind !== "addElement" && op.kind !== "setBackground") return -1;
+  return ops.findIndex((o) => o.kind === "addSlide" && o.ref === op.slideId);
+}
+
+// Ticks or unticks one part. Ticking an edit that puts something on a slide
+// the set adds ticks that slide too; unticking the slide unticks them.
+export function togglePart(
+  change: ProposedChange,
+  take: string[],
+  key: string,
+): string[] {
+  const parts = partsOf(change);
+  const ops = opsOf(change);
+  const part = parts.find((p) => p.key === key);
+  if (!part) return take;
+  let next: string[];
+  if (!take.includes(key)) {
+    const slide = slideEdit(ops, part.edit);
+    next = [...take, key, ...(slide === -1 ? [] : [`${slide + 1}`])];
+  } else {
+    next = take.filter(
+      (k) =>
+        k !== key &&
+        !parts.some((p) => p.key === k && slideEdit(ops, p.edit) === part.edit),
+    );
+  }
+  return parts.map((p) => p.key).filter((k) => next.includes(k));
+}
+
+// Why these parts can't be taken on their own, or null if they can.
+function partProblem(change: ProposedChange, take: string[]): string | null {
+  const parts = partsOf(change);
+  const unknown = take.find((key) => !parts.some((p) => p.key === key));
+  if (unknown) return `This suggestion has no part "${unknown}".`;
+  if (take.length === 0) return "Pick at least one part to take.";
+  const ops = opsOf(change);
+  const kept = new Set(keptEdits(change, take).map((e) => e.edit));
+  for (const i of kept) {
+    const slide = slideEdit(ops, i);
+    if (slide !== -1 && !kept.has(slide))
+      return `Edit ${i + 1} needs the slide edit ${slide + 1} adds.`;
+  }
+  return null;
+}
+
+// What a partly accepted proposal took and what it left, each edit with its
+// number in the proposal, or null if it wasn't accepted in part.
+export function partialResult(proposal: Proposal) {
+  const { op, acceptedParts } = proposal;
+  if (!acceptedParts) return null;
+  const left = partsOf(op)
+    .map((p) => p.key)
+    .filter((key) => !acceptedParts.includes(key));
+  const listed = (keys: string[]) =>
+    keptEdits(op, keys).map((e) => ({ edit: e.edit + 1, ...e.op }));
+  return { taken: listed(acceptedParts), left: listed(left) };
+}
+
+// "took text; left color, position", for a partly accepted proposal. An edit
+// of a set that was taken or left whole is named once.
+export function partialNote(proposal: Proposal): string | null {
+  const { op, acceptedParts } = proposal;
+  if (!acceptedParts) return null;
+  const parts = partsOf(op);
+  const taken = (p: Part) => acceptedParts.includes(p.key);
+  const names = (side: boolean) =>
+    parts
+      .filter((p) => taken(p) === side)
+      .flatMap((p) => {
+        const edit = parts.filter((q) => q.edit === p.edit);
+        if (edit.some((q) => taken(q) !== side)) return [p.name];
+        return edit[0] === p ? [`edit ${p.edit + 1}`] : [];
+      })
+      .join(", ");
+  return `took ${names(true)}; left ${names(false)}`;
 }
 
 export function proposalsMap(doc: Y.Doc): Y.Map<Proposal> {
@@ -193,11 +371,22 @@ export function latestVersions(proposals: Proposal[]): Proposal[] {
 
 // Why a proposal can't be applied as-is, or null if it can. Every edit in a
 // change set is checked against the deck as the agent read it, before any of
-// them is applied.
-export function staleReason(doc: Y.Doc, op: ProposedChange): string | null {
+// them is applied. With `take`, only the edits with a part taken are checked.
+//
+// An update is held even when the person is only taking changes the other
+// edit didn't touch: the version covers the whole box, so we can't tell which
+// property changed, and the agent wrote all of its changes against the box as
+// it was then.
+export function staleReason(
+  doc: Y.Doc,
+  op: ProposedChange,
+  take?: string[],
+): string | null {
   const ops = opsOf(op);
+  const kept = take && new Set(keptEdits(op, take).map((e) => e.edit));
   const refs = new Set<string>();
   for (const [i, one] of ops.entries()) {
+    if (kept && !kept.has(i)) continue;
     const reason = opStaleReason(doc, one, refs);
     if (reason)
       return ops.length > 1
@@ -274,45 +463,65 @@ function decide(
 
 // Applies a pending proposal to the deck. A stale proposal is held unless the
 // person explicitly chooses to apply it anyway, so nothing is overwritten
-// silently.
+// silently. `take` names the parts to apply (keys from partsOf); leave it out
+// to take the whole proposal.
 export function acceptProposal(
   doc: Y.Doc,
   proposalId: string,
   decidedBy: string,
-  options: { overrideStale?: boolean } = {},
+  options: { overrideStale?: boolean; take?: string[] } = {},
 ): DecisionResult {
   return decide(doc, proposalId, (proposal) => {
-    const stale = staleReason(doc, proposal.op);
-    if (stale && !(options.overrideStale && canOverride(doc, proposal.op)))
+    const { take } = options;
+    const problem = take && partProblem(proposal.op, take);
+    if (problem) return { ok: false, reason: problem };
+    const keys = partsOf(proposal.op).map((p) => p.key);
+    const taken = take && keys.filter((key) => take.includes(key));
+    const part = taken && taken.length < keys.length ? taken : undefined;
+    const stale = staleReason(doc, proposal.op, part);
+    if (
+      stale &&
+      !(options.overrideStale && canOverride(doc, proposal.op, part))
+    )
       return { ok: false, reason: stale };
+    const accepted: Proposal = {
+      ...proposal,
+      status: "accepted",
+      decidedBy,
+      ...(part ? { acceptedParts: part } : {}),
+    };
+    const note = partialNote(accepted);
     // So an accepted suggestion can be undone from the version history.
     saveVersion(
       doc,
-      `Before ${proposal.agent.name}'s suggestion: ${proposal.summary}`,
+      `Before ${proposal.agent.name}'s suggestion: ${proposal.summary}${note ? ` (${note})` : ""}`,
       decidedBy,
       { auto: true },
     );
     applyOps(
       doc,
-      opsOf(proposal.op),
+      part ? keptEdits(proposal.op, part).map((e) => e.op) : opsOf(proposal.op),
       changeBy(doc, decidedBy, {
         proposalId: proposal.id,
         agent: proposal.agent,
       }),
     );
-    proposalsMap(doc).set(proposalId, {
-      ...proposal,
-      status: "accepted",
-      decidedBy,
-    });
+    proposalsMap(doc).set(proposalId, accepted);
     return { ok: true };
   });
 }
 
-// Overriding only makes sense when every target still exists.
-export function canOverride(doc: Y.Doc, op: ProposedChange): boolean {
+// Overriding only makes sense when every target still exists. With `take`,
+// only the edits with a part taken count.
+export function canOverride(
+  doc: Y.Doc,
+  op: ProposedChange,
+  take?: string[],
+): boolean {
+  const kept = take && new Set(keptEdits(op, take).map((e) => e.edit));
   const refs = new Set<string>();
-  return opsOf(op).every((one) => {
+  return opsOf(op).every((one, i) => {
+    if (kept && !kept.has(i)) return true;
     if (one.kind === "addSlide" && one.ref) refs.add(one.ref);
     if (one.kind === "updateElement" || one.kind === "deleteElement")
       return getElement(doc, one.elementId) !== null;

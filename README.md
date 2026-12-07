@@ -191,6 +191,20 @@ once (one slide redesign took an agent 76), while a set still fits in one
 1 MB request and a person can read its card. A bigger restyle goes in one set
 per section.
 
+You don't have to take a suggestion whole. When a card holds more than one
+change (several properties of a box, or several edits in a set), each has a
+checkbox, and the preview shows only the ticked ones. Untick what you don't
+want and **Accept 2 of 3** applies the rest in one transaction, with one saved
+version and one Undo. Position (x and y), size (w and h) and flips go
+together, so a box is never half moved. Ticking an edit that puts something on
+a slide the set adds ticks that slide too. A stale edit in a set can be left
+out instead of applied anyway; a stale box update is still held even if you
+only take changes the other edit didn't touch, because the box's version
+covers the whole box. What you leave is dropped rather than left waiting. The
+history, the box's history, the saved version's name, and `list_proposals` and
+`wait_for_decision` (`taken` and `left`, by edit number) say what was taken
+and what was left, so Claude can propose the rest again if it still matters.
+
 Claude can check its work before anyone decides. `preview_proposal` takes one
 of its pending proposals, or edits it hasn't sent yet (a dry run), and returns
 the SVG of every slide it touches as they'd look once accepted, plus the lint
