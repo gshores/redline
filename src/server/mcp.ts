@@ -6,11 +6,13 @@ import { z } from "zod";
 import {
   type Deck,
   elementVersion,
-  findElement,
   findSlide,
   LINES,
   readDeck,
   SHAPES,
+  type Slide,
+  shownSlides,
+  slideToJSON,
   withDefaults,
   slidesArray,
 } from "../shared/deck";
@@ -24,7 +26,9 @@ import {
   addProposal,
   type Agent,
   type ProposedChange,
+  chainVersions,
   changeSetProblem,
+  deckFinder,
   listProposals,
   onSlide,
   partialResult,
@@ -557,6 +561,7 @@ function pictureProblem(deck: Deck, change: ProposedChange): string | null {
         return `${at}A picture needs the src of a picture already in this deck.`;
     } else if (op.kind === "updateElement") {
       src = op.changes.src;
+      if (src === undefined) continue;
       isPicture = boxes.find((el) => el.id === op.elementId)?.type === "image";
     } else continue;
     if (src === undefined) continue;
@@ -567,14 +572,19 @@ function pictureProblem(deck: Deck, change: ProposedChange): string | null {
   return null;
 }
 
-// Why a proposal can't be queued as it is, or null if it can.
-function proposalProblem(doc: Y.Doc, change: ProposedChange): string | null {
+// Why a proposal can't be queued as it is, or null if it can. `deck` is
+// readDeck(doc).
+function proposalProblem(
+  doc: Y.Doc,
+  deck: Deck,
+  change: ProposedChange,
+): string | null {
   const problem =
     change.kind === "changeSet" ? changeSetProblem(doc, change.ops) : null;
   if (problem) return problem;
   const stale = staleReason(doc, change);
   if (stale) return `${stale} Read the deck again and retry.`;
-  return pictureProblem(readDeck(doc), change);
+  return pictureProblem(deck, change);
 }
 
 // A lint issue as an agent can act on it. A box the proposal adds has no id
@@ -591,20 +601,71 @@ function describeIssue(change: ProposedChange, issue: LintIssue) {
   };
 }
 
+// Whether a slide of the proposed deck is the deck's own slide unchanged.
+// proposedDeck keeps every part of a slide the proposal doesn't touch.
+function sameSlide(before: Slide | undefined, after: Slide) {
+  return (
+    before !== undefined &&
+    before.background === after.background &&
+    before.notes === after.notes &&
+    before.transition === after.transition &&
+    before.animations === after.animations &&
+    before.elements.length === after.elements.length &&
+    before.elements.every((el, i) => el === after.elements[i])
+  );
+}
+
+// The lint issues of the slides `pick` chooses, numbered as in the deck.
+// Lint looks at one slide at a time, with the tables.
+function lintSlides(deck: Deck, pick: (slide: Slide) => boolean) {
+  return deck.slides.flatMap((slide, i) =>
+    pick(slide)
+      ? lintDeck({ ...deck, slides: [slide] }).map((issue) => ({
+          ...issue,
+          slideNumber: i + 1,
+        }))
+      : [],
+  );
+}
+
 // What accepting the proposal would do to the lint results: the warnings it
-// would add and the ones it would clear.
-function lintChange(deck: Deck, change: ProposedChange) {
+// would add and the ones it would clear. Linting the whole deck before and
+// after took most of a proposal's time on a big deck, so only the slides the
+// proposal changes are linted. Warnings are matched by box, kind and message
+// across the whole deck, though, so a slide it leaves alone is linted too
+// when it names a box one of those warnings is about.
+export function lintChange(deck: Deck, change: ProposedChange) {
   const key = (i: LintIssue) => `${i.elementId} ${i.kind} ${i.message}`;
-  const before = lintDeck(deck);
-  const after = lintDeck(proposedDeck(deck, change));
+  const proposed = proposedDeck(deck, change);
+  // proposedDeck builds each slide from the first one with its id. Only a
+  // slide whose id is no other's can have one, but anyone can write ids.
+  const first = new Map<string, Slide>();
+  for (const s of deck.slides) if (!first.has(s.id)) first.set(s.id, s);
+  const changed = new Set(
+    proposed.slides
+      .filter((s) => !sameSlide(first.get(s.id), s))
+      .map((s) => s.id),
+  );
+  const kept = (s: Slide) => first.get(s.id) === s && !changed.has(s.id);
+  const before = lintSlides(deck, (s) => !kept(s));
+  const after = lintSlides(proposed, (s) => changed.has(s.id));
   const had = new Set(before.map(key));
   const has = new Set(after.map(key));
+  const added = after.filter((i) => !had.has(key(i)));
+  const fixed = before.filter((i) => !has.has(key(i)));
+  // An issue on a kept slide is there before and after. It can only name
+  // the slide's own boxes or the boxes its animations are for.
+  const ids = new Set([...added, ...fixed].map((i) => i.elementId));
+  const named = (s: Slide) =>
+    s.elements.some((el) => ids.has(el.id)) ||
+    s.animations.some((step) => ids.has(step.elementId));
+  const both = new Set(lintSlides(deck, (s) => kept(s) && named(s)).map(key));
   return {
-    added: after
-      .filter((i) => !had.has(key(i)))
+    added: added
+      .filter((i) => !both.has(key(i)))
       .map((i) => describeIssue(change, i)),
-    fixed: before
-      .filter((i) => !has.has(key(i)))
+    fixed: fixed
+      .filter((i) => !both.has(key(i)))
       .map((i) => describeIssue(change, i)),
   };
 }
@@ -652,11 +713,12 @@ function error(message: string) {
 function lookAt(doc: Y.Doc, change: ProposedChange): AgentLook {
   const elementIds: string[] = [];
   let slideId: string | undefined;
+  const find = deckFinder(doc);
   for (const op of opsOf(change)) {
-    if (onSlide(op) && !slideId && findSlide(doc, op.slideId))
+    if (onSlide(op) && !slideId && find.hasSlide(op.slideId))
       slideId = op.slideId;
     if (op.kind !== "updateElement" && op.kind !== "deleteElement") continue;
-    const found = findElement(doc, op.elementId);
+    const found = find.box(op.elementId);
     if (!found) continue;
     const boxSlide = found.slide.get("id") as string;
     slideId ??= boxSlide;
@@ -766,30 +828,25 @@ function createMcpServer(
   ) =>
     decks.withDeck(deck, (doc) => {
       show(doc, deck, lookAt(doc, op), requestId);
-      const problem = proposalProblem(doc, op);
+      const now = readDeck(doc);
+      const problem = proposalProblem(doc, now, op);
       if (problem) return error(problem);
+      const all = listProposals(doc);
       // Revising a waiting proposal replaces it, so it adds none.
       if (
         !revises &&
-        listProposals(doc).filter(
-          (p) => p.status === "pending" && p.agent.name === agent.name,
-        ).length >= MAX_PENDING
+        all.filter((p) => p.status === "pending" && p.agent.name === agent.name)
+          .length >= MAX_PENDING
       )
         return error(
           `You have ${MAX_PENDING} proposals waiting in this deck already. wait_for_decision until people decide some, then propose more.`,
         );
-      if (
-        revises &&
-        proposalChain(listProposals(doc), revises).length >= MAX_VERSIONS
-      )
+      if (revises && proposalChain(all, revises).length >= MAX_VERSIONS)
         return error(
           `Revising ${revises} would make more than ${MAX_VERSIONS} versions of one proposal, the most it can have. Propose a new edit instead of revising it again.`,
         );
       const size = JSON.stringify(op).length;
-      if (
-        waitingBytes(listProposals(doc), agent.name) + size >
-        MAX_WAITING_BYTES
-      )
+      if (waitingBytes(all, agent.name) + size > MAX_WAITING_BYTES)
         return error(
           `Your waiting proposals in this deck, with their earlier versions, are near the ${MAX_WAITING_BYTES / 1_000_000} MB they may take up. wait_for_decision until people decide some, then propose more.`,
         );
@@ -797,7 +854,7 @@ function createMcpServer(
         const cant = cantWorkOn(getRequest(doc, requestId), agent);
         if (cant) return error(cant);
       }
-      const lint = lintChange(readDeck(doc), op).added;
+      const lint = lintChange(now, op).added;
       let proposal;
       if (revises) {
         const revised = reviseProposal(
@@ -866,29 +923,32 @@ function createMcpServer(
     },
     ({ deck, slide }) =>
       decks.withDeck(deck, (doc) => {
-        const { slides } = readDeck(doc);
-        if (slide !== undefined && !slides[slide - 1])
+        const shown = shownSlides(doc);
+        if (slide !== undefined && !shown[slide - 1])
           return error(`There is no slide ${slide}.`);
+        // Only the slides in the reply are read.
+        const slides =
+          slide === undefined
+            ? shown.map(slideToJSON)
+            : [slideToJSON(shown[slide - 1])];
         show(doc, deck, {
           activity: "reading",
-          slideId: slide === undefined ? undefined : slides[slide - 1].id,
+          slideId: slide === undefined ? undefined : slides[0].id,
         });
         return json({
-          slideCount: slides.length,
-          slides: slides
-            .map((s, i) => ({
-              number: i + 1,
-              id: s.id,
-              background: s.background,
-              notes: s.notes,
-              transition: s.transition,
-              animations: s.animations,
-              boxes: s.elements.map((el) => ({
-                ...el,
-                version: elementVersion(el),
-              })),
-            }))
-            .filter((s) => slide === undefined || s.number === slide),
+          slideCount: shown.length,
+          slides: slides.map((s, i) => ({
+            number: slide ?? i + 1,
+            id: s.id,
+            background: s.background,
+            notes: s.notes,
+            transition: s.transition,
+            animations: s.animations,
+            boxes: s.elements.map((el) => ({
+              ...el,
+              version: elementVersion(el),
+            })),
+          })),
         });
       }),
   );
@@ -1012,6 +1072,8 @@ function createMcpServer(
       decks.withDeck(deck, (doc) => {
         const all = listProposals(doc);
         const revisedBy = new Map(all.map((p) => [p.revises, p.id]));
+        const versions = chainVersions(all);
+        const find = deckFinder(doc);
         const shown = needsRevision
           ? all.filter(
               (p) =>
@@ -1029,12 +1091,15 @@ function createMcpServer(
             status: p.status,
             decidedBy: p.decidedBy ?? null,
             note: p.note ?? null,
-            version: proposalChain(all, p.id).indexOf(p) + 1,
+            version: versions.get(p),
             revises: p.revises ?? null,
             revisedBy: revisedBy.get(p.id) ?? null,
             ...(p.op.kind === "changeSet" ? { edits: p.op.ops.length } : {}),
             ...partialResult(p),
-            stale: p.status === "pending" ? staleReason(doc, p.op) : null,
+            stale:
+              p.status === "pending"
+                ? staleReason(doc, p.op, undefined, find)
+                : null,
             // So an agent can see exactly what it proposed before revising.
             ...(needsRevision ? { op: p.op } : {}),
           })),
@@ -1432,7 +1497,7 @@ function createMcpServer(
           } else {
             change = editsToChange(edits!);
             if (typeof change === "string") return error(change);
-            const problem = proposalProblem(doc, change);
+            const problem = proposalProblem(doc, shown, change);
             if (problem) return error(problem);
           }
           shown = proposedDeck(shown, change);
@@ -1496,6 +1561,7 @@ function createMcpServer(
           return error("Give either proposalId or edits.");
         let change: ProposedChange | string;
         let stale: string | null = null;
+        const now = readDeck(doc);
         if (proposalId !== undefined) {
           const proposal = getProposal(doc, proposalId);
           if (!proposal) return error("No such proposal.");
@@ -1508,11 +1574,10 @@ function createMcpServer(
         } else {
           change = editsToChange(edits!);
           if (typeof change === "string") return error(change);
-          const problem = proposalProblem(doc, change);
+          const problem = proposalProblem(doc, now, change);
           if (problem) return error(problem);
         }
         show(doc, deck, { ...lookAt(doc, change), activity: "checking" });
-        const now = readDeck(doc);
         const after = proposedDeck(now, change);
         const slides = touchedSlides(now, change).map((t) => ({
           number: t.number,
@@ -1622,6 +1687,12 @@ function createMcpServer(
           if (revoked()) return error(REVOKED);
           const found = await decks.withDeck(deck, (doc) => {
             const all = listProposals(doc);
+            // The first revision of each, as all.find would find it.
+            const revisedBy = new Map<string, string>();
+            for (const q of all)
+              if (q.revises !== undefined && !revisedBy.has(q.revises))
+                revisedBy.set(q.revises, q.id);
+            const find = deckFinder(doc);
             const state = Buffer.from(Y.encodeStateVector(doc)).toString(
               "base64",
             );
@@ -1634,7 +1705,8 @@ function createMcpServer(
               const p = getProposal(doc, id);
               if (p?.status === "pending") {
                 pending.push(id);
-                if (!staleNow.has(id)) staleNow.set(id, staleReason(doc, p.op));
+                if (!staleNow.has(id))
+                  staleNow.set(id, staleReason(doc, p.op, undefined, find));
                 const reason = staleNow.get(id);
                 if (reason) stale.push({ id, reason });
                 continue;
@@ -1646,7 +1718,7 @@ function createMcpServer(
                 decidedBy: p?.decidedBy ?? null,
                 note: p?.note ?? null,
                 ...(p ? partialResult(p) : {}),
-                revisedBy: all.find((q) => q.revises === id)?.id ?? null,
+                revisedBy: revisedBy.get(id) ?? null,
               });
             }
             return { decided, pending, stale };

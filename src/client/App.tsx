@@ -29,10 +29,8 @@ import {
   withDefaults,
 } from "../shared/deck";
 import { readPptx } from "../shared/importPptx";
-import { lintDeck } from "../shared/lint";
 import { markMine, NAME_KEY, MINE_KEY, readMine } from "../shared/mine";
 import { listProposals, type Proposal } from "../shared/proposals";
-import { renderSlideSvg } from "../shared/render";
 import { describeTransition, type Transition } from "../shared/transitions";
 import { type AnimationStep, describeAnimations } from "../shared/animations";
 import { listRequests } from "../shared/requests";
@@ -67,6 +65,7 @@ import {
   workingAgents,
 } from "./sideTabs";
 import { SlideCanvas } from "./SlideCanvas";
+import { slideViews } from "./slideViews";
 import { Slideshow } from "./Slideshow";
 import { TransitionPlayer } from "./TransitionPlayer";
 import {
@@ -205,19 +204,18 @@ function Editor({
   setTab: (tab: SideTab) => void;
 }) {
   const { doc, provider } = connection;
+  const [views] = useState(slideViews);
   // Only worked out again when the document changes, not on every pointer
   // move from someone's presence.
-  const { deck, proposals, versions, issues, thumbnails } = useMemo(() => {
+  const { deck, proposals, issues, thumbnails } = useMemo(() => {
     const deck = readDeck(doc);
     return {
       deck,
       proposals: listProposals(doc),
-      versions: listVersions(doc),
-      issues: lintDeck(deck),
-      thumbnails: deck.slides.map((s) => renderSlideSvg(s)),
+      ...views(deck),
     };
     // `revision` stands in for the document's contents.
-  }, [doc, revision]);
+  }, [doc, revision, views]);
   const requests = useMemo(() => listRequests(doc), [doc, revision]);
   const [slideId, setSlideId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -450,6 +448,13 @@ function Editor({
   const [importNote, setImportNote] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [historyOf, setHistoryOf] = useState<string | null>(null);
+  // Each saved version is unpacked the first time it's listed, which takes a
+  // while on a big deck, so not until they're shown.
+  const showVersions = tab === "versions" || historyOf !== null;
+  const versions = useMemo(
+    () => (showVersions ? listVersions(doc) : []),
+    [doc, revision, showVersions],
+  );
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
 

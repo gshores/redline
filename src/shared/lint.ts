@@ -3,6 +3,7 @@ import {
   type Deck,
   SLIDE_HEIGHT,
   SLIDE_WIDTH,
+  type Slide,
   type SlideElement,
 } from "./deck";
 import { lintAnimations } from "./animationLint";
@@ -41,67 +42,74 @@ function drawnBox(el: SlideElement) {
 }
 
 export function lintDeck(deck: Deck): LintIssue[] {
-  const issues: LintIssue[] = [];
-  deck.slides.forEach((slide, i) => {
-    issues.push(...lintAnimations(slide, i + 1));
-    for (const el of slide.elements) {
-      const at = { slideId: slide.id, slideNumber: i + 1, elementId: el.id };
-      checkLinks(deck, el).forEach((check, linkIndex) => {
-        const { link, expected } = check;
-        const table = deck.tables.find((t) => t.id === link.tableId);
-        const source = `${table?.name ?? "a deleted table"} ${cellName(link.row, link.col)}`;
-        const issue = { ...at, kind: "number" as const, linkIndex };
-        if (expected === null)
-          issues.push({
-            ...issue,
-            message: `A number here is linked to ${source}, which no longer exists.`,
-          });
-        else if (expected === "")
-          issues.push({
-            ...issue,
-            message: `A number here is linked to ${source}, which is empty.`,
-          });
-        else if (check.unsure)
-          issues.push({
-            ...issue,
-            message: `${source} is ${expected}, but it's not clear which of ${check.unsure.map((n) => `"${n.text}"`).join(", ")} should say so.`,
-          });
-        else if (!check.ok)
-          issues.push({
-            ...issue,
-            expected,
-            message: check.wrong
-              ? `"${check.wrong.text}" doesn't match ${source}, which is ${expected}.`
-              : `The number linked to ${source} isn't on the slide; it should be ${expected}.`,
-          });
-        for (const n of check.conflicts)
-          issues.push({
-            ...issue,
-            message: `Also says "${n.text}", but ${source} is ${expected}.`,
-          });
+  return deck.slides.flatMap((slide, i) => lintSlide(deck, slide, i + 1));
+}
+
+// A slide's issues depend only on the slide, its number and the tables its
+// numbers are linked to, never on other slides.
+export function lintSlide(
+  deck: Pick<Deck, "tables">,
+  slide: Slide,
+  number: number,
+): LintIssue[] {
+  const issues = lintAnimations(slide, number);
+  for (const el of slide.elements) {
+    const at = { slideId: slide.id, slideNumber: number, elementId: el.id };
+    checkLinks(deck, el).forEach((check, linkIndex) => {
+      const { link, expected } = check;
+      const table = deck.tables.find((t) => t.id === link.tableId);
+      const source = `${table?.name ?? "a deleted table"} ${cellName(link.row, link.col)}`;
+      const issue = { ...at, kind: "number" as const, linkIndex };
+      if (expected === null)
+        issues.push({
+          ...issue,
+          message: `A number here is linked to ${source}, which no longer exists.`,
+        });
+      else if (expected === "")
+        issues.push({
+          ...issue,
+          message: `A number here is linked to ${source}, which is empty.`,
+        });
+      else if (check.unsure)
+        issues.push({
+          ...issue,
+          message: `${source} is ${expected}, but it's not clear which of ${check.unsure.map((n) => `"${n.text}"`).join(", ")} should say so.`,
+        });
+      else if (!check.ok)
+        issues.push({
+          ...issue,
+          expected,
+          message: check.wrong
+            ? `"${check.wrong.text}" doesn't match ${source}, which is ${expected}.`
+            : `The number linked to ${source} isn't on the slide; it should be ${expected}.`,
+        });
+      for (const n of check.conflicts)
+        issues.push({
+          ...issue,
+          message: `Also says "${n.text}", but ${source} is ${expected}.`,
+        });
+    });
+    const drawn = drawnBox(el);
+    if (
+      drawn.left < 0 ||
+      drawn.top < 0 ||
+      drawn.right > SLIDE_WIDTH ||
+      drawn.bottom > SLIDE_HEIGHT
+    ) {
+      issues.push({
+        ...at,
+        kind: "layout",
+        message: "Box goes past the edge of the slide.",
       });
-      const drawn = drawnBox(el);
-      if (
-        drawn.left < 0 ||
-        drawn.top < 0 ||
-        drawn.right > SLIDE_WIDTH ||
-        drawn.bottom > SLIDE_HEIGHT
-      ) {
-        issues.push({
-          ...at,
-          kind: "layout",
-          message: "Box goes past the edge of the slide.",
-        });
-      }
-      const { lines, height } = layoutText(el);
-      if (lines.length > 0 && height + 2 * TEXT_PADDING > el.h + 1) {
-        issues.push({
-          ...at,
-          kind: "layout",
-          message: "Text doesn't fit in its box.",
-        });
-      }
     }
-  });
+    const { lines, height } = layoutText(el);
+    if (lines.length > 0 && height + 2 * TEXT_PADDING > el.h + 1) {
+      issues.push({
+        ...at,
+        kind: "layout",
+        message: "Text doesn't fit in its box.",
+      });
+    }
+  }
   return issues;
 }

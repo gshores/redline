@@ -1,3 +1,4 @@
+import pako from "pako";
 import type * as Y from "yjs";
 import { changeBy, recordChange } from "./blame";
 import {
@@ -35,8 +36,26 @@ export interface Version {
 // are kept. Versions people name are kept until they delete them.
 export const AUTO_VERSIONS_KEPT = 20;
 
-export function versionsMap(doc: Y.Doc): Y.Map<Version> {
-  return doc.getMap<Version>("versions");
+// A version as it's stored now: its deck as deflated JSON, next to the rest
+// as plain fields. Kept as nested objects, every saved deck was encoded again
+// each time the deck file was stored, and each accept sent a whole copy to
+// every editor. Versions saved before this hold the deck itself, and still
+// read as they always did.
+interface PackedVersion extends Omit<Version, "deck"> {
+  packed: Uint8Array;
+}
+
+// Far more than a deck's JSON takes up, and enough to stop a few bytes that
+// inflate to gigabytes. Decks bigger than this are kept unpacked, as before.
+export const MAX_VERSION_BYTES = 64 * 1024 * 1024;
+
+// Far deeper than a deck nests. JSON can nest deeper than a Yjs update can, so
+// a packed deck could otherwise hold a value that overflows the stack of
+// whatever turns it back into JSON or puts it back into the deck.
+const MAX_DEPTH = 100;
+
+export function versionsMap(doc: Y.Doc): Y.Map<unknown> {
+  return doc.getMap("versions");
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -58,6 +77,24 @@ function isTable(table: unknown): boolean {
   );
 }
 
+function hasVersionFields(value: Record<string, unknown>): boolean {
+  return (
+    typeof value.id === "string" &&
+    typeof value.name === "string" &&
+    typeof value.savedBy === "string" &&
+    isFiniteNumber(value.createdAt) &&
+    typeof value.auto === "boolean"
+  );
+}
+
+function isPacked(value: unknown): value is PackedVersion {
+  return (
+    isObject(value) &&
+    value.packed instanceof Uint8Array &&
+    hasVersionFields(value)
+  );
+}
+
 // Anyone with the deck open can write anything into the shared versions, and
 // one that isn't shaped like a version would otherwise break every accept,
 // restore and save, since each of them reads them all.
@@ -65,11 +102,7 @@ function isVersion(value: unknown): value is Version {
   if (!isObject(value) || !isObject(value.deck)) return false;
   const { slides, tables } = value.deck;
   return (
-    typeof value.id === "string" &&
-    typeof value.name === "string" &&
-    typeof value.savedBy === "string" &&
-    isFiniteNumber(value.createdAt) &&
-    typeof value.auto === "boolean" &&
+    hasVersionFields(value) &&
     Array.isArray(slides) &&
     slides.every(isObject) &&
     Array.isArray(tables) &&
@@ -77,17 +110,77 @@ function isVersion(value: unknown): value is Version {
   );
 }
 
+function pack(version: Version): PackedVersion | Version {
+  const { deck, ...fields } = version;
+  let json: string;
+  try {
+    json = JSON.stringify(deck);
+  } catch {
+    // JSON can't hold a bigint that someone wrote into the deck.
+    return version;
+  }
+  // Reading a packed version refuses one nested this deep, so a box someone
+  // filled with nesting would make every version saved after it unreadable.
+  if (tooDeep(json)) return version;
+  const bytes = new TextEncoder().encode(json);
+  if (bytes.length > MAX_VERSION_BYTES) return version;
+  // The fastest level: an accept waits for it, and the higher ones take three
+  // times as long to save only a quarter more.
+  return { ...fields, packed: pako.deflate(bytes, { level: 1 }) };
+}
+
+function tooDeep(json: string): boolean {
+  let depth = 0;
+  let inString = false;
+  for (let i = 0; i < json.length; i++) {
+    const c = json.charCodeAt(i);
+    if (inString) {
+      if (c === 92) i++;
+      else if (c === 34) inString = false;
+    } else if (c === 34) inString = true;
+    else if (c === 91 || c === 123) {
+      if (++depth > MAX_DEPTH) return true;
+    } else if (c === 93 || c === 125) depth--;
+  }
+  return false;
+}
+
+// The deck a packed version holds, or null if its bytes aren't one.
+function unpackDeck(packed: Uint8Array): unknown {
+  const inflator = new pako.Inflate({ chunkSize: 1 << 18 });
+  const keep = inflator.onData.bind(inflator);
+  let size = 0;
+  inflator.onData = (chunk) => {
+    size += chunk.length;
+    if (size > MAX_VERSION_BYTES) throw new Error("Too big to be a deck");
+    keep(chunk);
+  };
+  try {
+    inflator.push(packed, true);
+    if (inflator.err) return null;
+    const json = new TextDecoder().decode(inflator.result);
+    return tooDeep(json) ? null : JSON.parse(json);
+  } catch {
+    return null;
+  }
+}
+
 // Versions saved before a slide or box field existed read with its default,
 // as the deck does. Each saved version is filled in once, so it keeps one deck
 // object and its strings stay cached below. Versions that have every field
 // are used as they are: a copy of each would double what versions take up.
 // One that isn't a version at all reads as null.
-const filledIn = new WeakMap<Version, Version | null>();
+const filledIn = new WeakMap<object, Version | null>();
 
-function withDefaults(version: Version): Version | null {
-  if (!isObject(version)) return null;
-  let found = filledIn.get(version);
+function withDefaults(saved: unknown): Version | null {
+  if (!isObject(saved)) return null;
+  let found = filledIn.get(saved);
   if (found === undefined) {
+    let version: unknown = saved;
+    if (isPacked(saved)) {
+      const { packed, ...fields } = saved;
+      version = { ...fields, deck: unpackDeck(packed) };
+    }
     found = !isVersion(version)
       ? null
       : version.deck.slides.every(hasAllFields)
@@ -99,9 +192,27 @@ function withDefaults(version: Version): Version | null {
               slides: version.deck.slides.map(slideWithDefaults),
             },
           };
-    filledIn.set(version, found);
+    filledIn.set(saved, found);
   }
   return found;
+}
+
+type VersionFields = Omit<Version, "deck">;
+
+// Each version's name, time and author, without unpacking any deck: saving
+// and accepting only need these, and shouldn't unpack every version to get
+// them. So a packed one counts even if its deck won't unpack, which only a
+// hand-made client could write; it's dropped like any other old version.
+function listFields(doc: Y.Doc): VersionFields[] {
+  return [...versionsMap(doc).values()].filter(
+    (v): v is VersionFields => isPacked(v) || withDefaults(v) !== null,
+  );
+}
+
+function newestFirst<T extends VersionFields>(versions: T[]): T[] {
+  return versions.sort(
+    (a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id),
+  );
 }
 
 // Now, but always later than every version and decision before it, even
@@ -109,7 +220,7 @@ function withDefaults(version: Version): Version | null {
 // report can tell which side of a version each decision falls on.
 export function nextTime(doc: Y.Doc): number {
   let last = 0;
-  for (const v of listVersions(doc)) last = Math.max(last, v.createdAt);
+  for (const v of listFields(doc)) last = Math.max(last, v.createdAt);
   for (const p of doc.getMap<Proposal>("proposals").values())
     if (isObject(p) && isFiniteNumber(p.decidedAt))
       last = Math.max(last, p.decidedAt);
@@ -118,10 +229,9 @@ export function nextTime(doc: Y.Doc): number {
 
 // Newest first.
 export function listVersions(doc: Y.Doc): Version[] {
-  return [...versionsMap(doc).values()]
-    .map(withDefaults)
-    .filter((v) => v !== null)
-    .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
+  return newestFirst(
+    [...versionsMap(doc).values()].map(withDefaults).filter((v) => v !== null),
+  );
 }
 
 export function saveVersion(
@@ -133,16 +243,18 @@ export function saveVersion(
   const id = newId();
   doc.transact(() => {
     const versions = versionsMap(doc);
-    versions.set(id, {
+    versions.set(
       id,
-      name,
-      savedBy,
-      createdAt: nextTime(doc),
-      auto: options.auto ?? false,
-      deck: readDeck(doc),
-    });
-    listVersions(doc)
-      .filter((v) => v.auto)
+      pack({
+        id,
+        name,
+        savedBy,
+        createdAt: nextTime(doc),
+        auto: options.auto ?? false,
+        deck: readDeck(doc),
+      }),
+    );
+    newestFirst(listFields(doc).filter((v) => v.auto))
       .slice(AUTO_VERSIONS_KEPT)
       .forEach((v) => versions.delete(v.id));
   });
@@ -197,8 +309,7 @@ export function restoreVersion(
 ): boolean {
   let restored = false;
   doc.transact(() => {
-    const saved = versionsMap(doc).get(versionId);
-    const version = saved && withDefaults(saved);
+    const version = withDefaults(versionsMap(doc).get(versionId));
     if (!version) return;
     saveVersion(doc, `Before restoring "${version.name}"`, restoredBy, {
       auto: true,
@@ -235,8 +346,7 @@ export function restoreSlide(
 ): boolean {
   let restored = false;
   doc.transact(() => {
-    const saved = versionsMap(doc).get(versionId);
-    const version = saved && withDefaults(saved);
+    const version = withDefaults(versionsMap(doc).get(versionId));
     if (!version) return;
     const then = version.deck.slides.findIndex((s) => s.id === slideId);
     if (then < 0) return;

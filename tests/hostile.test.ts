@@ -1,3 +1,4 @@
+import pako from "pako";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import {
@@ -45,6 +46,10 @@ function demo() {
   >;
   return { doc, elements, box: elements.get(0) };
 }
+
+// A deck as saveVersion stores it.
+const packDeck = (deck: unknown) =>
+  pako.deflate(new TextEncoder().encode(JSON.stringify(deck)));
 
 // Text may say "onerror" (escaped); only a real attribute is a problem.
 const injected = (svg: string) => /onerror="|<image href="x"/.test(svg);
@@ -146,25 +151,30 @@ describe("a hand-made client", () => {
     expect(read.cells[0][0]).toBe("");
   });
 
-  it("can't put markup in a saved version", () => {
-    const { doc } = demo();
-    const id = saveVersion(doc, "v1", "Jordan");
-    const saved = versionsMap(doc).get(id)!;
-    const slide = saved.deck.slides[0];
-    versionsMap(doc).set(id, {
-      ...saved,
-      deck: {
-        ...saved.deck,
+  it("can't put markup in a saved version, packed or as it used to be", () => {
+    for (const packed of [true, false]) {
+      const { doc } = demo();
+      const id = saveVersion(doc, "v1", "Jordan");
+      const { deck, ...fields } = listVersions(doc)[0];
+      const slide = deck.slides[0];
+      const attack = {
+        ...deck,
         slides: [
           {
             ...slide,
             elements: [{ ...slide.elements[0], fontSize: ATTACK as never }],
           },
         ],
-      },
-    });
-    const version = listVersions(doc).find((v) => v.id === id)!;
-    expect(injected(renderSlideSvg(version.deck.slides[0]))).toBe(false);
+      };
+      versionsMap(doc).set(
+        id,
+        packed
+          ? { ...fields, packed: packDeck(attack) }
+          : { ...fields, deck: attack },
+      );
+      const version = listVersions(doc).find((v) => v.id === id)!;
+      expect(injected(renderSlideSvg(version.deck.slides[0]))).toBe(false);
+    }
   });
 
   it("can't put markup in a suggestion's preview", () => {

@@ -9,6 +9,7 @@ import {
 import {
   acceptProposal,
   canOverride,
+  deckFinder,
   latestVersions,
   opsOf,
   type Part,
@@ -18,7 +19,7 @@ import {
   pickParts,
   type Proposal,
   type ProposalOp,
-  proposalChain,
+  chainFinder,
   rejectProposal,
   staleReason,
   togglePart,
@@ -108,7 +109,7 @@ function describePart(
     : `${part.edit + 1}. ${text}`;
 }
 
-function describeOp(
+export function describeOp(
   boxes: Map<string, SlideElement>,
   op: ProposalOp,
   touched: Touched[],
@@ -120,9 +121,13 @@ function describeOp(
   switch (op.kind) {
     case "updateElement": {
       const before = boxes.get(op.elementId);
+      // Agents often resend a field as it is; "h: 220 → 220" read as a change.
       return Object.entries(op.changes).map(([key, value]) => {
-        const old = before?.[key as keyof typeof before];
-        return `${key}: ${JSON.stringify(old)} → ${JSON.stringify(value)}`;
+        const old = JSON.stringify(before?.[key as keyof typeof before]);
+        const next = JSON.stringify(value);
+        return old === next
+          ? `${key}: ${old} (no change)`
+          : `${key}: ${old} → ${next}`;
       });
     }
     case "addElement": {
@@ -393,6 +398,9 @@ export function ReviewPanel(props: Props) {
     .sort((a, b) => groups.indexOf(a.requestId) - groups.indexOf(b.requestId));
   const decided = latest.filter((p) => p.status !== "pending").reverse();
   const boxes = boxesById(deck);
+  // One finder checks every card against the deck as it is now.
+  const find = deckFinder(doc);
+  const chainOf = chainFinder(proposals);
   const shown = filterSuggestions(deck, pending, filter, mine, slideId);
   // The parts a reviewer has ticked, by proposal id. Untouched cards take
   // everything.
@@ -440,8 +448,8 @@ export function ReviewPanel(props: Props) {
       {shown.map((p) => {
         const parts = partsOf(p.op);
         const take = takeOf(p);
-        const stale = staleReason(doc, p.op, take);
-        const chain = proposalChain(proposals, p.id);
+        const stale = staleReason(doc, p.op, take, find);
+        const chain = chainOf(p.id);
         const request = requests.find((r) => r.id === p.requestId);
         const touched = touchedSlides(deck, p.op);
         const isSet = p.op.kind === "changeSet";
@@ -564,7 +572,7 @@ export function ReviewPanel(props: Props) {
         <details>
           <summary>History ({decided.length})</summary>
           {decided.map((p) => {
-            const chain = proposalChain(proposals, p.id);
+            const chain = chainOf(p.id);
             return (
               <div key={p.id} className="decided">
                 <span style={{ color: p.agent.color }}>{p.agent.name}</span>{" "}

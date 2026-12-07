@@ -340,12 +340,78 @@ function boxesOf(slide: Y.Map<unknown>): Y.Map<unknown>[] {
   );
 }
 
+// Reading every box afresh was most of what reading a deck cost, and most
+// boxes don't change between reads, so each box and slide keeps what it last
+// read as, along with the Yjs items its map held. A map holds one item per
+// key, never drops a key, and every set or delete puts in a new item or
+// deletes the old one. So the same items, just as deleted as before, mean the
+// same values, whichever transaction, undo or remote update changed the
+// document, and even partway through a transaction. A value that is itself a
+// Yjs type reads as the field's default whatever it holds, so its insides
+// don't matter.
+type Cached<T> = { items: (Y.Item | null)[]; json: T };
+
+const boxCache = new WeakMap<Y.Map<unknown>, Cached<SlideElement>>();
+const slideCache = new WeakMap<Y.Map<unknown>, Cached<Slide>>();
+
+// Going through the items in order is a few times faster than looking up
+// each key.
+function liveItems(map: Y.Map<unknown>) {
+  return Array.from(map._map.values(), (item) => (item.deleted ? null : item));
+}
+
+function unchanged<T>(
+  map: Y.Map<unknown>,
+  cached: Cached<T> | undefined,
+): cached is Cached<T> {
+  if (!cached || map._map.size !== cached.items.length) return false;
+  let i = 0;
+  for (const item of map._map.values())
+    if ((item.deleted ? null : item) !== cached.items[i++]) return false;
+  return true;
+}
+
 // Fields in a fixed order, so every client reads the same JSON no matter the
 // order the fields arrived in.
-function elementToJSON(el: Y.Map<unknown>): SlideElement {
-  const json: Record<string, unknown> = { id: el.get("id") };
-  for (const key of ELEMENT_KEYS) json[key] = el.get(key);
-  return withDefaults(json as Partial<SlideElement>);
+export function elementToJSON(el: Y.Map<unknown>): SlideElement {
+  const cached = boxCache.get(el);
+  if (unchanged(el, cached)) return cached.json;
+  const raw: Record<string, unknown> = { id: el.get("id") };
+  for (const key of ELEMENT_KEYS) raw[key] = el.get(key);
+  // Callers share what's cached, so none of them may change it. Freezing it
+  // would enforce that, but made rendering and lint half again slower.
+  const json = withDefaults(raw as Partial<SlideElement>);
+  boxCache.set(el, { items: liveItems(el), json });
+  return json;
+}
+
+export function slideToJSON(slide: Y.Map<unknown>): Slide {
+  const list = slide.get("elements");
+  const elements =
+    list instanceof Y.Array
+      ? firstOfEachId(list.toArray().filter((el) => el instanceof Y.Map)).map(
+          elementToJSON,
+        )
+      : [];
+  const cached = slideCache.get(slide);
+  if (
+    unchanged(slide, cached) &&
+    cached.json.elements.length === elements.length &&
+    cached.json.elements.every((el, i) => el === elements[i])
+  )
+    return cached.json;
+  const json = {
+    ...slideWithDefaults({
+      id: slide.get("id") as string,
+      background: slide.get("background") as string,
+      notes: slide.get("notes") as string,
+      transition: slide.get("transition") as Transition,
+      animations: slide.get("animations") as AnimationStep[],
+    }),
+    elements,
+  };
+  slideCache.set(slide, { items: liveItems(slide), json });
+  return json;
 }
 
 // More than anyone would put on a slide, and few enough that a table can't
@@ -386,28 +452,10 @@ function tableToJSON(table: Y.Map<unknown>): SourceTable {
 }
 
 // Skips anything in the document that isn't shaped like a slide, a box or a
-// table, so a bad write can't stop the deck from showing.
+// table, so a bad write can't stop the deck from showing. A slide or box
+// that hasn't changed reads as the same frozen object as last time.
 export function readDeck(doc: Y.Doc): Deck {
-  const slides: Slide[] = [];
-  for (const slide of shownSlides(doc)) {
-    const elements = slide.get("elements");
-    slides.push({
-      ...slideWithDefaults({
-        id: slide.get("id") as string,
-        background: slide.get("background") as string,
-        notes: slide.get("notes") as string,
-        transition: slide.get("transition") as Transition,
-        animations: slide.get("animations") as AnimationStep[],
-      }),
-      elements:
-        elements instanceof Y.Array
-          ? firstOfEachId(
-              elements.toArray().filter((el) => el instanceof Y.Map),
-            ).map(elementToJSON)
-          : [],
-    });
-  }
-  return { slides, tables: readTables(doc) };
+  return { slides: shownSlides(doc).map(slideToJSON), tables: readTables(doc) };
 }
 
 export function readTables(doc: Y.Doc): SourceTable[] {

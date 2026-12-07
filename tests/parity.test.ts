@@ -271,8 +271,26 @@ describe("saved versions", () => {
     const doc = new Y.Doc();
     const slideId = addSlide(doc);
     addElement(doc, slideId, { type: "star" });
-    const id = saveVersion(doc, "Now", "Jordan");
-    expect(listVersions(doc)[0]).toBe(versionsMap(doc).get(id));
+    // As versions were saved before they were packed.
+    const old = {
+      id: "old",
+      name: "Then",
+      savedBy: "Jordan",
+      createdAt: 1,
+      auto: false,
+      deck: readDeck(doc),
+    };
+    versionsMap(doc).set("old", old);
+    expect(listVersions(doc)[0]).toBe(old);
+  });
+
+  it("unpacks each version once", () => {
+    const doc = new Y.Doc();
+    addElement(doc, addSlide(doc), { type: "star" });
+    saveVersion(doc, "Now", "Jordan");
+    const [first] = listVersions(doc);
+    saveVersion(doc, "Later", "Jordan");
+    expect(listVersions(doc)[1]).toBe(first);
   });
 });
 

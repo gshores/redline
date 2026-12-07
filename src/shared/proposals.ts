@@ -4,15 +4,17 @@ import {
   addElement,
   addSlide,
   deleteElement,
+  elementToJSON,
   elementVersion,
   type ElementFields,
   type ElementType,
-  findSlide,
-  getElement,
+  findElement,
   newId,
   setAnimations,
   setBackground,
   setTransition,
+  shownSlides,
+  type SlideElement,
   updateElement,
 } from "./deck";
 import type { AnimationStep } from "./animations";
@@ -372,22 +374,85 @@ export function reviseProposal(
 
 // Every version of the proposal with this id, oldest first.
 export function proposalChain(proposals: Proposal[], id: string): Proposal[] {
+  return chainFinder(proposals)(id);
+}
+
+// proposalChain for many ids, indexing the proposals once rather than once
+// per id, which made a long review list quadratic.
+export function chainFinder(proposals: Proposal[]): (id: string) => Proposal[] {
   const byId = new Map(proposals.map((p) => [p.id, p]));
   const next = new Map<string, Proposal>();
   for (const p of proposals) if (p.revises) next.set(p.revises, p);
-  let first = byId.get(id);
-  if (!first) return [];
-  // The seen set guards against a loop, which no agent can make but a broken
-  // document could hold.
-  const seen = new Set([first.id]);
-  while (first.revises && byId.has(first.revises) && !seen.has(first.revises)) {
-    first = byId.get(first.revises) as Proposal;
-    seen.add(first.id);
+  return (id) => {
+    let first = byId.get(id);
+    if (!first) return [];
+    // The seen set guards against a loop, which no agent can make but a
+    // broken document could hold.
+    const seen = new Set([first.id]);
+    while (
+      first.revises &&
+      byId.has(first.revises) &&
+      !seen.has(first.revises)
+    ) {
+      first = byId.get(first.revises) as Proposal;
+      seen.add(first.id);
+    }
+    const chain = [first];
+    for (
+      let p = next.get(first.id);
+      p && !chain.includes(p);
+      p = next.get(p.id)
+    )
+      chain.push(p);
+    return chain;
+  };
+}
+
+// Each proposal's place in its proposalChain, from 1, or 0 if a broken
+// document leaves it out of its own chain (two revisions of one proposal
+// make a fork, and the chain follows only the later one). The same as
+// proposalChain(proposals, p.id).indexOf(p) + 1 for each, but walking each
+// chain once instead of once per proposal in it, which took seconds on a
+// long session.
+export function chainVersions(proposals: Proposal[]): Map<Proposal, number> {
+  const byId = new Map(proposals.map((p) => [p.id, p]));
+  const next = new Map<string, Proposal>();
+  for (const p of proposals) if (p.revises) next.set(p.revises, p);
+  // The first version, by the id the walk back starts from. Only walks that
+  // end without meeting a loop are kept: inside a loop, where the walk stops
+  // depends on where it started.
+  const firsts = new Map<string, Proposal>();
+  const firstOf = (id: string) => {
+    let first = byId.get(id) as Proposal;
+    const seen = new Set([first.id]);
+    let known: Proposal | undefined;
+    while (first.revises && byId.has(first.revises)) {
+      known = firsts.get(first.revises);
+      if (known || seen.has(first.revises)) break;
+      first = byId.get(first.revises) as Proposal;
+      seen.add(first.id);
+    }
+    if (known || !first.revises || !byId.has(first.revises))
+      for (const walked of seen) firsts.set(walked, known ?? first);
+    return known ?? first;
+  };
+  const chains = new Map<Proposal, Map<Proposal, number>>();
+  const versions = new Map<Proposal, number>();
+  for (const p of proposals) {
+    const first = firstOf(p.id);
+    let places = chains.get(first);
+    if (!places) {
+      places = new Map();
+      let q: Proposal | undefined = first;
+      while (q && !places.has(q)) {
+        places.set(q, places.size);
+        q = next.get(q.id);
+      }
+      chains.set(first, places);
+    }
+    versions.set(p, (places.get(p) ?? -1) + 1);
   }
-  const chain = [first];
-  for (let p = next.get(first.id); p && !chain.includes(p); p = next.get(p.id))
-    chain.push(p);
-  return chain;
+  return versions;
 }
 
 // The proposals no later version replaces, in the order they were made.
@@ -404,17 +469,20 @@ export function latestVersions(proposals: Proposal[]): Proposal[] {
 // edit didn't touch: the version covers the whole box, so we can't tell which
 // property changed, and the agent wrote all of its changes against the box as
 // it was then.
+//
+// To check many proposals against the deck as it is, pass them one finder.
 export function staleReason(
   doc: Y.Doc,
   op: ProposedChange,
   take?: string[],
+  find = deckFinder(doc),
 ): string | null {
   const ops = opsOf(op);
   const kept = take && new Set(keptEdits(op, take).map((e) => e.edit));
   const refs = new Set<string>();
   for (const [i, one] of ops.entries()) {
     if (kept && !kept.has(i)) continue;
-    const reason = opStaleReason(doc, one, refs);
+    const reason = opStaleReason(find, one, refs);
     if (reason)
       return ops.length > 1
         ? `Edit ${i + 1} of ${ops.length}: ${reason}`
@@ -425,14 +493,14 @@ export function staleReason(
 }
 
 function opStaleReason(
-  doc: Y.Doc,
+  find: DeckFinder,
   op: ProposalOp,
   refs: Set<string>,
 ): string | null {
   switch (op.kind) {
     case "updateElement":
     case "deleteElement": {
-      const el = getElement(doc, op.elementId);
+      const el = find.element(op.elementId);
       if (!el) return "The box was deleted after the agent read it.";
       if (elementVersion(el) !== op.baseVersion)
         return "Someone changed the box after the agent read it.";
@@ -442,7 +510,7 @@ function opStaleReason(
     case "setBackground":
     case "setTransition":
     case "setAnimations":
-      return refs.has(op.slideId) || findSlide(doc, op.slideId)
+      return refs.has(op.slideId) || find.hasSlide(op.slideId)
         ? null
         : "The slide was deleted after the agent read it.";
     case "addSlide":
@@ -450,13 +518,69 @@ function opStaleReason(
   }
 }
 
+export type DeckFinder = ReturnType<typeof deckFinder>;
+
+// Finds boxes and slides by id the way findElement and findSlide do, for
+// many edits at once. Those read the deck from the start for each edit, so a
+// change set of 500 edits took a quarter of a second at 1,000 boxes. This reads
+// each slide's boxes once, and only as far as the boxes asked for. It's for
+// the deck as it is: make a new one after the deck changes.
+export function deckFinder(doc: Y.Doc) {
+  let slides: Y.Map<unknown>[] | null = null;
+  let read = 0;
+  const boxes = new Map<
+    unknown,
+    { element: Y.Map<unknown>; slide: Y.Map<unknown> }
+  >();
+  let slideIds: Set<unknown> | null = null;
+  // === never matches NaN, but a Map would.
+  const usable = (id: unknown) => !Number.isNaN(id);
+  let asked = false;
+  // The box's Y.Map and the slide it's on, as findElement finds them.
+  const box = (id: string) => {
+    // A plain search finds one box quicker than filling the map does.
+    if (!asked) {
+      asked = true;
+      const found = findElement(doc, id);
+      return found && { element: found.element, slide: found.slide };
+    }
+    slides ??= shownSlides(doc);
+    while (!boxes.has(id) && read < slides.length) {
+      const slide = slides[read++];
+      const list = slide.get("elements");
+      if (!(list instanceof Y.Array)) continue;
+      for (const element of list.toArray()) {
+        if (!(element instanceof Y.Map)) continue;
+        const elId = element.get("id");
+        if (usable(elId) && !boxes.has(elId))
+          boxes.set(elId, { element, slide });
+      }
+    }
+    return boxes.get(id) ?? null;
+  };
+  return {
+    box,
+    // As getElement reads it.
+    element(id: string): SlideElement | null {
+      const found = box(id);
+      return found ? elementToJSON(found.element) : null;
+    },
+    hasSlide(id: string) {
+      slides ??= shownSlides(doc);
+      slideIds ??= new Set(slides.map((s) => s.get("id")).filter(usable));
+      return slideIds.has(id);
+    },
+  };
+}
+
 // Why an agent's change set can't be queued, or null if it can. A slide one
 // edit adds is named by its `ref`, and only edits after it can use the name.
 export function changeSetProblem(doc: Y.Doc, ops: ProposalOp[]): string | null {
+  const find = deckFinder(doc);
   const refs = new Set<string>();
   for (const [i, op] of ops.entries()) {
     if (op.kind === "addSlide" && op.ref !== undefined) {
-      if (refs.has(op.ref) || findSlide(doc, op.ref))
+      if (refs.has(op.ref) || find.hasSlide(op.ref))
         return `Edit ${i + 1}: the ref "${op.ref}" is already taken.`;
       refs.add(op.ref);
     }
@@ -569,13 +693,14 @@ export function canOverride(
 ): boolean {
   const kept = take && new Set(keptEdits(op, take).map((e) => e.edit));
   const refs = new Set<string>();
+  const find = deckFinder(doc);
   return opsOf(op).every((one, i) => {
     if (kept && !kept.has(i)) return true;
     if (one.kind === "addSlide" && one.ref) refs.add(one.ref);
     if (one.kind === "updateElement" || one.kind === "deleteElement")
-      return getElement(doc, one.elementId) !== null;
+      return find.box(one.elementId) !== null;
     if (onSlide(one))
-      return refs.has(one.slideId) || findSlide(doc, one.slideId) !== null;
+      return refs.has(one.slideId) || find.hasSlide(one.slideId);
     return true;
   });
 }
