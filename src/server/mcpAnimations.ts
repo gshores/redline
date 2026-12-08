@@ -16,7 +16,7 @@ import {
 import type { Slide } from "../shared/deck";
 import { momentAt, slideAtStart, slideMotion } from "../shared/motion";
 import { renderSlideSvg } from "../shared/render";
-import { morphFrame, seedOf, transitionPlan } from "../client/transitionFrames";
+import { morphFrame, seedOf, transitionPlan } from "../shared/transitionFrames";
 
 // What agents read about animations, in tool descriptions and in
 // list_animations.
@@ -79,7 +79,7 @@ export const animationsField = z
     "Every animation step on the slide, in the order they play. An empty list removes them all.",
   );
 
-export type StepInput = z.infer<typeof stepField>;
+type StepInput = z.infer<typeof stepField>;
 
 // The steps an agent asked for, or why they can't be.
 export function animationsFrom(input: StepInput[]): AnimationStep[] | string {
@@ -128,7 +128,7 @@ export function listAnimations() {
   };
 }
 
-const DEFAULT_AT = [0, 25, 50, 75, 100];
+export const DEFAULT_AT = [0, 25, 50, 75, 100];
 
 // What each animated box is doing, in words an agent can check.
 function boxStates(slide: Slide, motion: ReturnType<typeof slideMotion>) {

@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { timeline } from "../shared/animations";
 import type { Slide } from "../shared/deck";
 import { slideAtStart, slideMotion } from "../shared/motion";
 import { renderSlideSvg } from "../shared/render";
 import { AnimationPlayer } from "./AnimationPlayer";
+import { useModal } from "./modal";
 import { isBack, nextIndex, showStep } from "./slideshowKeys";
 import { TransitionPlayer } from "./TransitionPlayer";
 
@@ -31,6 +33,7 @@ export function Slideshow({
   const [done, setDone] = useState(0);
   const [playing, setPlaying] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  useModal(ref);
   // The editor re-renders as the deck changes; full screen is entered once.
   const close = useRef(onClose);
   close.current = onClose;
@@ -99,12 +102,14 @@ export function Slideshow({
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  return (
+  return createPortal(
     <div
       ref={ref}
       className="slideshow"
       role="dialog"
+      aria-modal="true"
       aria-label="Slide show"
+      tabIndex={-1}
       onClick={() => go(nextIndex({ key: "ArrowRight" }, index, slides.length))}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -147,6 +152,7 @@ export function Slideshow({
           )}
         </div>
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }

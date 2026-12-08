@@ -13,6 +13,7 @@ import {
   fingerprint,
   moveElement,
   newId,
+  sameValue,
   setAnimations,
   setBackground,
   setTransition,
@@ -22,8 +23,9 @@ import {
   slideToJSON,
   updateElement,
 } from "./deck";
-import type { AnimationStep } from "./animations";
-import type { Transition } from "./transitions";
+import { type AnimationStep, animationsWithDefaults } from "./animations";
+import { getRequest } from "./requests";
+import { type Transition, transitionWithDefaults } from "./transitions";
 import { nextTime, saveVersion } from "./versions";
 
 export interface Agent {
@@ -143,7 +145,7 @@ export function opsOf(op: ProposedChange): ProposalOp[] {
 
 // "superseded" is a pending proposal its own agent replaced with a revision
 // before anyone decided on it, and "withdrawn" one it took back.
-export type ProposalStatus =
+type ProposalStatus =
   "pending" | "accepted" | "rejected" | "superseded" | "withdrawn";
 
 export interface Proposal {
@@ -286,15 +288,36 @@ export function pickParts(
     : { kind: "changeSet", ops };
 }
 
-// The edit that adds the slide edit `i` puts something on, or -1.
-function slideEdit(ops: ProposalOp[], i: number): number {
+// The edits that add what edit `i` uses: the slide it puts something on, and
+// the boxes it animates, when earlier edits in the set add them.
+function editsUsed(ops: ProposalOp[], i: number): number[] {
   const op = ops[i];
-  if (!onSlide(op)) return -1;
-  return ops.findIndex((o) => o.kind === "addSlide" && o.ref === op.slideId);
+  if (!onSlide(op)) return [];
+  const adds = (kind: "addSlide" | "addElement", ref: unknown) =>
+    ops.findIndex((o) => o.kind === kind && o.ref === ref);
+  const used = [adds("addSlide", op.slideId)];
+  if (op.kind === "setAnimations" && Array.isArray(op.animations))
+    for (const step of op.animations)
+      used.push(adds("addElement", step.elementId));
+  return used.filter((edit) => edit !== -1 && edit !== i);
 }
 
-// Ticks or unticks one part. Ticking an edit that puts something on a slide
-// the set adds ticks that slide too; unticking the slide unticks them.
+// editsUsed, and what those use in turn.
+function allEditsUsed(ops: ProposalOp[], i: number): Set<number> {
+  const used = new Set<number>();
+  const visit = (edit: number) => {
+    for (const next of editsUsed(ops, edit))
+      if (!used.has(next)) {
+        used.add(next);
+        visit(next);
+      }
+  };
+  visit(i);
+  return used;
+}
+
+// Ticks or unticks one part. Ticking an edit ticks the new slides and boxes
+// it uses too; unticking one of those unticks the edits that use it.
 export function togglePart(
   change: ProposedChange,
   take: string[],
@@ -306,13 +329,15 @@ export function togglePart(
   if (!part) return take;
   let next: string[];
   if (!take.includes(key)) {
-    const slide = slideEdit(ops, part.edit);
-    next = [...take, key, ...(slide === -1 ? [] : [`${slide + 1}`])];
+    const used = [...allEditsUsed(ops, part.edit)].map((edit) => `${edit + 1}`);
+    next = [...take, key, ...used];
   } else {
     next = take.filter(
       (k) =>
         k !== key &&
-        !parts.some((p) => p.key === k && slideEdit(ops, p.edit) === part.edit),
+        !parts.some(
+          (p) => p.key === k && allEditsUsed(ops, p.edit).has(part.edit),
+        ),
     );
   }
   return parts.map((p) => p.key).filter((k) => next.includes(k));
@@ -326,11 +351,12 @@ function partProblem(change: ProposedChange, take: string[]): string | null {
   if (take.length === 0) return "Pick at least one part to take.";
   const ops = opsOf(change);
   const kept = new Set(keptEdits(change, take).map((e) => e.edit));
-  for (const i of kept) {
-    const slide = slideEdit(ops, i);
-    if (slide !== -1 && !kept.has(slide))
-      return `Edit ${i + 1} needs the slide edit ${slide + 1} adds.`;
-  }
+  for (const i of kept)
+    for (const used of editsUsed(ops, i))
+      if (!kept.has(used))
+        return ops[used].kind === "addSlide"
+          ? `Edit ${i + 1} needs the slide edit ${used + 1} adds.`
+          : `Edit ${i + 1} animates the box edit ${used + 1} adds.`;
   return null;
 }
 
@@ -370,14 +396,124 @@ export function proposalsMap(doc: Y.Doc): Y.Map<Proposal> {
   return doc.getMap<Proposal>("proposals");
 }
 
+// Each accept, as well as on the proposal itself. A reject, withdraw or
+// revision made on another screen at the same moment writes the same
+// proposal entry, and Yjs keeps one of the two by client id, but the
+// accept's edits are in the deck either way. Kept here, the accept can't be
+// lost, so it wins on every copy of the deck (see withAccept).
+//
+// Each proposal gets a map of its own here when it's made, and each client
+// writes its accept under its own id in that, so two people accepting at
+// once keep both: taking back one (see settleAccepts) can't hide the other.
+export function acceptsMap(doc: Y.Doc): Y.Map<unknown> {
+  return doc.getMap("accepts");
+}
+
+// What an accept adds to a proposal.
+const ACCEPT_KEYS = [
+  "decidedBy",
+  "decidedAt",
+  "acceptedParts",
+  "createdIds",
+  "basis",
+  "undo",
+] as const;
+
+type Accept = Pick<Proposal, (typeof ACCEPT_KEYS)[number]>;
+
+function acceptOf(entry: unknown): Accept | null {
+  if (typeof entry !== "object" || entry === null) return null;
+  const record = entry as Record<string, unknown>;
+  if (typeof record.decidedBy !== "string") return null;
+  return Object.fromEntries(
+    ACCEPT_KEYS.filter((key) => key in record).map((key) => [key, record[key]]),
+  ) as Accept;
+}
+
+// The proposal's accept, or null. Of two, the first by key, so every copy of
+// the deck picks the same one.
+function acceptFor(accepts: Y.Map<unknown>, id: string): Accept | null {
+  const mine = accepts.get(id);
+  if (!(mine instanceof Y.Map)) return null;
+  for (const key of [...mine.keys()].sort()) {
+    const accept = acceptOf(mine.get(key));
+    if (accept) return accept;
+  }
+  return null;
+}
+
+// Two people taking different parts at once both put theirs in the deck,
+// but the proposal's entry keeps one of them, so the parts come from every
+// accept.
+function withAllParts(proposal: Proposal, accepts: Y.Map<unknown>): Proposal {
+  const mine = accepts.get(proposal.id);
+  if (!(mine instanceof Y.Map) || mine.size < 2) return proposal;
+  const taken = [...mine.values()].map(acceptOf).filter((a) => a !== null);
+  if (taken.length < 2) return proposal;
+  const merged: Proposal = { ...proposal };
+  if (taken.some((a) => a.acceptedParts === undefined))
+    delete merged.acceptedParts;
+  else {
+    const keys = new Set(taken.flatMap((a) => a.acceptedParts ?? []));
+    merged.acceptedParts = partsOf(proposal.op)
+      .map((part) => part.key)
+      .filter((key) => keys.has(key));
+  }
+  return merged;
+}
+
+// A new proposal's map in acceptsMap.
+function makeAcceptsFor(doc: Y.Doc, id: string) {
+  const mine = new Y.Map<unknown>();
+  acceptsMap(doc).set(id, mine);
+  return mine;
+}
+
+// What a decision made at the same moment as an accept can leave. Pending is
+// a take back (see settleAccepts) racing a second accept of the same proposal.
+const HIDE_ACCEPTS: string[] = [
+  "pending",
+  "rejected",
+  "withdrawn",
+  "superseded",
+];
+
+// The proposal with its accept, if a concurrent decision hid it. A revision
+// made while the version it revises was being accepted has nothing left to
+// do, and accepting it too would make the change twice.
+function withAccept(proposal: Proposal, accepts: Y.Map<unknown>): Proposal {
+  if (proposal.status === "accepted") return withAllParts(proposal, accepts);
+  if (!HIDE_ACCEPTS.includes(proposal.status)) return proposal;
+  const accept = acceptFor(accepts, proposal.id);
+  if (accept) {
+    const accepted: Proposal = { ...proposal, ...accept, status: "accepted" };
+    delete accepted.note;
+    return withAllParts(accepted, accepts);
+  }
+  if (
+    proposal.status === "pending" &&
+    typeof proposal.revises === "string" &&
+    acceptFor(accepts, proposal.revises)
+  )
+    return {
+      ...proposal,
+      status: "withdrawn",
+      decidedBy: proposal.agent.name,
+      note: "The version it revises was accepted at the same moment.",
+    };
+  return proposal;
+}
+
 export function listProposals(doc: Y.Doc): Proposal[] {
+  const accepts = acceptsMap(doc);
   return [...proposalsMap(doc).values()]
     .filter(wellFormed)
+    .map((p) => withAccept(p, accepts))
     .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
 }
 
-// How an agent suggests a change. It touches the proposal queue and nothing
-// else in the document.
+// How an agent suggests a change. It touches the proposal queue, and the
+// proposal's place in acceptsMap, and nothing else in the document.
 export function addProposal(
   doc: Y.Doc,
   agent: Agent,
@@ -386,7 +522,10 @@ export function addProposal(
   requestId?: string,
 ): Proposal {
   const proposal = newProposal(agent, summary, pinned(doc, op), requestId);
-  doc.transact(() => proposalsMap(doc).set(proposal.id, proposal));
+  doc.transact(() => {
+    proposalsMap(doc).set(proposal.id, proposal);
+    makeAcceptsFor(doc, proposal.id);
+  });
   return proposal;
 }
 
@@ -451,7 +590,7 @@ function newProposal(
   };
 }
 
-export type RevisionResult =
+type RevisionResult =
   { ok: true; proposal: Proposal } | { ok: false; reason: string };
 
 // Adds a new version of one of the agent's own proposals. Revising a pending
@@ -490,6 +629,22 @@ export function reviseProposal(
       result = { ok: false, reason: "It was accepted. Propose a new edit." };
       return;
     }
+    // The request it answers may have been reopened and claimed since.
+    const request =
+      requestId === undefined && old.requestId
+        ? getRequest(doc, old.requestId)
+        : undefined;
+    if (
+      request?.claimedBy &&
+      request.status !== "done" &&
+      request.claimedBy.name !== agent.name
+    ) {
+      result = {
+        ok: false,
+        reason: `${request.claimedBy.name} is already working on the request it answers.`,
+      };
+      return;
+    }
     if (old.status === "pending")
       map.set(revises, { ...old, status: "superseded", decidedBy: agent.name });
     // A revision answers the same request as the version before it.
@@ -503,6 +658,7 @@ export function reviseProposal(
       revises,
     };
     map.set(proposal.id, proposal);
+    makeAcceptsFor(doc, proposal.id);
     result = { ok: true, proposal };
   });
   return result;
@@ -733,13 +889,13 @@ export function changeSetProblem(doc: Y.Doc, ops: ProposalOp[]): string | null {
   const find = deckFinder(doc);
   const refs = new Set<string>();
   for (const [i, op] of ops.entries()) {
-    if (op.kind === "addSlide" && op.ref !== undefined) {
-      if (refs.has(op.ref) || find.hasSlide(op.ref))
-        return `Edit ${i + 1}: the ref "${op.ref}" is already taken.`;
-      refs.add(op.ref);
-    }
-    if (op.kind === "addElement" && op.ref !== undefined) {
-      if (refs.has(op.ref))
+    // On accept a ref stands in for its new slide or box wherever it's
+    // used, so one that's an id in the deck would hide that slide or box.
+    if (
+      (op.kind === "addSlide" || op.kind === "addElement") &&
+      op.ref !== undefined
+    ) {
+      if (refs.has(op.ref) || find.hasSlide(op.ref) || find.box(op.ref))
         return `Edit ${i + 1}: the ref "${op.ref}" is already taken.`;
       refs.add(op.ref);
     }
@@ -830,12 +986,19 @@ export function acceptProposal(
         agent: proposal.agent,
       }),
     );
-    proposalsMap(doc).set(proposalId, {
+    const record: Proposal = {
       ...accepted,
       decidedAt: nextTime(doc),
       ...(createdIds.length ? { createdIds } : {}),
-      ...(Object.keys(basis).length ? { basis, undo } : {}),
-    });
+      basis,
+      undo,
+    };
+    proposalsMap(doc).set(proposalId, record);
+    // Proposals from before acceptsMap have no map of their own yet.
+    const accepts = acceptsMap(doc).get(proposalId);
+    const mine: Y.Map<unknown> =
+      accepts instanceof Y.Map ? accepts : makeAcceptsFor(doc, proposalId);
+    mine.set(`${doc.clientID}`, acceptOf(record));
     return { ok: true };
   });
 }
@@ -1079,18 +1242,14 @@ export function rejectProposal(
 // leave a mix that neither proposal described, like one's text with the
 // other's colour. This keeps the accept that was there first and takes back
 // each later one in `arrived` (proposal ids), putting it back as pending,
-// where it's held as stale. Of two arriving together, the one decided first
-// stays. Returns the ids put back.
+// where it's held as stale. Two versions of one proposal accepted at once
+// would make its change twice, so they count as changing the same thing. Of
+// two arriving together, the one decided first stays.
 //
 // Run it where every accept arrives, on the sync server, so the losing
 // agent is never told its edit went in. See watchAccepts.
-export function settleAccepts(doc: Y.Doc, arrived: Iterable<string>): string[] {
+function settleAccepts(doc: Y.Doc, arrived: Iterable<string>): void {
   const fresh = new Set(arrived);
-  const claims = (p: Proposal) =>
-    Object.entries(p.basis ?? {}).map(
-      ([target, base]) => `${target}
-${base}`,
-    );
   const incoming = [...fresh]
     .map((id) => getProposal(doc, id))
     .filter(isSettled)
@@ -1098,8 +1257,15 @@ ${base}`,
       (a, b) =>
         (a.decidedAt ?? 0) - (b.decidedAt ?? 0) || a.id.localeCompare(b.id),
     );
-  if (incoming.length === 0) return [];
+  if (incoming.length === 0) return;
   const all = listProposals(doc);
+  const chainOf = chainFinder(all);
+  const claims = (p: Proposal) => [
+    ...Object.entries(p.basis ?? {}).map(
+      ([target, base]) => `${target}\n${base}`,
+    ),
+    `versions of ${chainOf(p.id)[0]?.id ?? p.id}`,
+  ];
   const holders = new Map<string, Proposal>();
   for (const p of all)
     if (isSettled(p) && !fresh.has(p.id))
@@ -1109,16 +1275,26 @@ ${base}`,
   // An accept built on one that's taken back loses what it built on, so it's
   // taken back too, newest first, as each undo restores what was before it.
   const takeBackAll = (loser: Proposal, winners: Proposal[]) => {
-    seen.add(loser.id);
-    for (const p of all)
-      if (
-        !seen.has(p.id) &&
-        isSettled(getProposal(doc, p.id)) &&
-        Object.values(p.basis ?? {}).includes(loser.id)
-      )
-        takeBackAll(p, []);
-    takeBack(doc, loser, winners);
-    putBack.push(loser.id);
+    const group: Proposal[] = [];
+    const gather = (taken: Proposal) => {
+      seen.add(taken.id);
+      for (const p of all)
+        if (
+          !seen.has(p.id) &&
+          isSettled(getProposal(doc, p.id)) &&
+          Object.values(p.basis ?? {}).includes(taken.id)
+        )
+          gather(p);
+      group.push(taken);
+    };
+    gather(loser);
+    // Read before any is undone, since each undo writes what the one before
+    // it wrote.
+    const held = new Set(group.flatMap((p) => [...heldBy(doc, p)]));
+    for (const p of group) {
+      takeBack(doc, p, p === loser ? winners : [], held);
+      putBack.push(p.id);
+    }
   };
   doc.transact(() => {
     for (const p of incoming) {
@@ -1141,7 +1317,6 @@ ${base}`,
       }
     }
   });
-  return putBack;
 }
 
 // More than any one proposal can claim, so an entry written to take every
@@ -1160,35 +1335,57 @@ function isSettled(p: Proposal | undefined): p is Proposal {
   );
 }
 
-// Undoes a losing accept, then applies again the winners' edits to what
-// both changed, so the deck is as if only the winners were accepted.
-function takeBack(doc: Y.Doc, loser: Proposal, winners: Proposal[]) {
+// Undoes a losing accept, then applies again what was accepted onto what
+// both changed: each winner's edits and those of the accepts built on it
+// since, in order. Only what is `held` (see heldBy) is changed, so anything
+// written over the loser since, by anyone, stays. The deck is then as if the
+// loser had never been accepted.
+function takeBack(
+  doc: Y.Doc,
+  loser: Proposal,
+  winners: Proposal[],
+  held: Set<string>,
+) {
   const targets = Object.keys(loser.basis ?? {});
   // Worked out first, so an entry that can't be read throws before anything
   // in the deck has changed.
-  const redo = winners.map((winner) => {
-    // Its added slides and boxes kept the ids they got, made from the
-    // proposal's id and the edit's place, so refs to them can be swapped.
-    const edits = takenEdits(winner);
-    const refs = new Map<string, string>();
-    for (const { op, edit } of edits)
-      if ((op.kind === "addSlide" || op.kind === "addElement") && op.ref)
-        refs.set(op.ref, `${winner.id}-${edit}`);
-    return {
-      change: changeBy(doc, winner.decidedBy ?? winner.agent.name, {
-        proposalId: winner.id,
-        agent: winner.agent,
-      }),
-      edits: edits.flatMap(({ op, edit }) => {
-        const one = withRefs(op, refs);
-        const target = targetOf(one);
-        return target && targets.includes(target)
-          ? [{ op: one, id: `${winner.id}-${edit}` }]
-          : [];
-      }),
-    };
+  const holds = (elementId: string, field: string) =>
+    held.has(`box ${elementId}`) || held.has(`${elementId}\n${field}`);
+  const settled = listProposals(doc).filter(
+    (p) => p.id !== loser.id && isSettled(p),
+  );
+  const redo = targets.map((target) => {
+    const chain: Proposal[] = [];
+    let next = winners.find((w) => w.basis?.[target] === loser.basis?.[target]);
+    while (next && !chain.includes(next)) {
+      chain.push(next);
+      const id = next.id;
+      next = settled.find((p) => p.basis?.[target] === id);
+    }
+    const edits = chain.flatMap((p) => {
+      const change = changeBy(doc, p.decidedBy ?? p.agent.name, {
+        proposalId: p.id,
+        agent: p.agent,
+      });
+      return appliedEdits(p)
+        .filter(({ op }) => targetOf(op) === target)
+        .map((edit) => ({ ...edit, change }));
+    });
+    return { target, owner: chain[chain.length - 1], edits };
   });
-  const undos = [...(loser.undo ?? [])].reverse();
+  const undos = (loser.undo ?? [])
+    .flatMap((undo): Undo[] => {
+      if (undo.kind === "restoreElement") return [undo];
+      if (undo.kind !== "updateElement")
+        return held.has(targetOf(undo) ?? "") ? [undo] : [];
+      const changes = Object.fromEntries(
+        Object.entries(undo.changes).filter(([field]) =>
+          holds(undo.elementId, field),
+        ),
+      );
+      return Object.keys(changes).length ? [{ ...undo, changes }] : [];
+    })
+    .reverse();
   for (const id of loser.createdIds ?? []) {
     deleteElement(doc, id);
     deleteSlide(doc, id);
@@ -1199,28 +1396,93 @@ function takeBack(doc: Y.Doc, loser: Proposal, winners: Proposal[]) {
   const restores = undos.filter((undo) => undo.kind === "restoreElement");
   restores.sort((a, b) => a.index - b.index);
   for (const undo of restores) undoOne(doc, undo);
-  for (const { change, edits } of redo)
-    for (const { op, id } of edits) applyOp(doc, op, id, change);
+  for (const { target, edits } of redo)
+    for (const { op, id, change } of edits) {
+      if (op.kind === "updateElement") {
+        const fields = (Object.keys(op.changes) as Field[]).filter((field) =>
+          holds(op.elementId, field),
+        );
+        if (fields.length)
+          applyOp(
+            doc,
+            { ...op, changes: pickChanges(op.changes, fields) },
+            id,
+            change,
+          );
+      } else if (op.kind === "deleteElement" || held.has(target))
+        applyOp(doc, op, id, change);
+    }
   const last = lastAccepted(doc);
-  for (const target of targets) {
+  for (const { target, owner } of redo) {
     if (last.get(target) !== loser.id) continue;
-    const owner = winners.find((w) => w.basis?.[target] !== undefined);
     const before = loser.basis?.[target];
     if (owner) last.set(target, owner.id);
     else if (before) last.set(target, before);
     else last.delete(target);
   }
   const pending: Proposal = { ...loser, status: "pending" };
-  for (const key of [
-    "decidedBy",
-    "decidedAt",
-    "acceptedParts",
-    "createdIds",
-    "basis",
-    "undo",
-  ] as const)
-    delete pending[key];
+  for (const key of ACCEPT_KEYS) delete pending[key];
   proposalsMap(doc).set(loser.id, pending);
+  const accepts = acceptsMap(doc).get(loser.id);
+  if (accepts instanceof Y.Map)
+    for (const key of [...accepts.keys()]) accepts.delete(key);
+}
+
+// The edits an accepted proposal applied, each with the id it gave what it
+// added, and with refs swapped for those ids (see applyOps).
+function appliedEdits(proposal: Proposal) {
+  const edits = takenEdits(proposal);
+  const refs = new Map<string, string>();
+  for (const { op, edit } of edits)
+    if ((op.kind === "addSlide" || op.kind === "addElement") && op.ref)
+      refs.set(op.ref, `${proposal.id}-${edit}`);
+  return edits.map(({ op, edit }) => ({
+    op: withRefs(op, refs),
+    id: `${proposal.id}-${edit}`,
+  }));
+}
+
+// What an accept wrote that the deck still holds: "<box id>\n<field>" for a
+// box's property, "box <id>" for a box it deleted that's still gone, and the
+// target (see targetOf) for a property of a slide.
+function heldBy(doc: Y.Doc, proposal: Proposal): Set<string> {
+  const find = deckFinder(doc);
+  // By key, so a later edit in a set counts over an earlier one.
+  const checks = new Map<string, () => boolean>();
+  for (const { op } of appliedEdits(proposal)) {
+    if (op.kind === "updateElement") {
+      for (const [field, value] of Object.entries(op.changes))
+        if (value !== undefined)
+          checks.set(`${op.elementId}\n${field}`, () =>
+            sameValue(find.box(op.elementId)?.element.get(field), value),
+          );
+    } else if (op.kind === "deleteElement") {
+      checks.set(`box ${op.elementId}`, () => !find.box(op.elementId));
+    } else if (isSlideWide(op)) {
+      checks.set(`${PART_NAMES[op.kind]} ${op.slideId}`, () => {
+        const slide = find.slide(op.slideId);
+        return (
+          slide !== null &&
+          sameValue(slidePart(slideToJSON(slide), op), written(op))
+        );
+      });
+    }
+  }
+  return new Set(
+    [...checks].filter(([, holds]) => holds()).map(([key]) => key),
+  );
+}
+
+// What a slide-wide edit puts on the slide, as slideToJSON reads it back.
+function written(op: SlideWideOp): unknown {
+  switch (op.kind) {
+    case "setBackground":
+      return op.color;
+    case "setTransition":
+      return transitionWithDefaults(op.transition);
+    case "setAnimations":
+      return animationsWithDefaults(op.animations);
+  }
 }
 
 function undoOne(doc: Y.Doc, undo: Undo) {
@@ -1241,16 +1503,29 @@ function undoOne(doc: Y.Doc, undo: Undo) {
 }
 
 // Settles accepts as they arrive at the sync server (see settleAccepts).
+// An accept can arrive only in acceptsMap, when a concurrent write to the
+// proposal itself won.
 export function watchAccepts(doc: Y.Doc): void {
-  proposalsMap(doc).observe((event) => {
+  const settle = (ids: Iterable<string>) => {
     // Any client can write anything into the map, and an entry that isn't
     // shaped like a proposal mustn't stop the server taking updates.
     try {
-      settleAccepts(doc, event.keysChanged);
+      settleAccepts(doc, ids);
     } catch {
-      // Left as it is.
+      // The map stays as it was.
     }
-  });
+  };
+  const accepts = acceptsMap(doc);
+  proposalsMap(doc).observe((event) => settle(event.keysChanged));
+  accepts.observeDeep((events) =>
+    settle(
+      events.flatMap((event) =>
+        event.target === accepts
+          ? [...event.keys.keys()]
+          : event.path.slice(0, 1).map(String),
+      ),
+    ),
+  );
 }
 
 // So an agent can clear away its own suggestion once it's no use, such as
@@ -1296,5 +1571,5 @@ function wellFormed(entry: unknown): entry is Proposal {
 
 export function getProposal(doc: Y.Doc, id: string): Proposal | undefined {
   const entry = proposalsMap(doc).get(id);
-  return wellFormed(entry) ? entry : undefined;
+  return wellFormed(entry) ? withAccept(entry, acceptsMap(doc)) : undefined;
 }

@@ -9,7 +9,7 @@ export interface RequestScope {
   boxIds?: string[];
 }
 
-export type RequestStatus = "open" | "claimed" | "done";
+type RequestStatus = "open" | "claimed" | "done";
 
 // Something a person asked an agent to do from inside the editor. Agents
 // answer with proposals, so a request never changes the deck itself.
@@ -27,7 +27,7 @@ export interface AgentRequest {
   note?: string;
 }
 
-export type RequestResult = { ok: true } | { ok: false; reason: string };
+type RequestResult = { ok: true } | { ok: false; reason: string };
 
 export function requestsMap(doc: Y.Doc): Y.Map<AgentRequest> {
   return doc.getMap<AgentRequest>("requests");

@@ -1,6 +1,6 @@
 // The numbers the bench reports, and how two runs are told apart.
 
-export interface Summary {
+interface Summary {
   median: number;
   p10: number;
   p90: number;
@@ -32,7 +32,7 @@ export function changePercent(base: number, head: number): number {
   return base === 0 ? (head === 0 ? 0 : Infinity) : (head / base - 1) * 100;
 }
 
-export type Verdict = "faster" | "slower" | "within noise";
+type Verdict = "faster" | "slower" | "within noise";
 
 // A change is noise when the two runs' spreads (p10 to p90) overlap: on a
 // busy machine one run can land anywhere in its spread. Changes under 1%

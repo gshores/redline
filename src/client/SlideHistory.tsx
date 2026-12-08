@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type * as Y from "yjs";
 import {
@@ -15,6 +15,7 @@ import type { Proposal } from "../shared/proposals";
 import { renderSlideSvg } from "../shared/render";
 import { restoreSlide, type Version } from "../shared/versions";
 import { NOW, SlideChanges, Svg, when } from "./CompareView";
+import { useModal } from "./modal";
 
 const KIND_TEXT: Record<SlideHistoryEntry["kind"], string> = {
   first: "Oldest version with this slide",
@@ -56,6 +57,8 @@ export function SlideHistory({
     entries.length > 1 ? [entries[1].version.id] : [],
   );
 
+  const dialog = useRef<HTMLDivElement>(null);
+  useModal(dialog);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // The editor's keys listen on the window, and shouldn't change the
@@ -124,9 +127,12 @@ export function SlideHistory({
 
   return createPortal(
     <div
+      ref={dialog}
       className="compare slide-history"
       role="dialog"
+      aria-modal="true"
       aria-label="Slide history"
+      tabIndex={-1}
     >
       <header className="compare-bar">
         <b>

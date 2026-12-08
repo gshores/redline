@@ -17,6 +17,8 @@ export interface Arrival {
   color: string;
   summary: string;
   slides: Touched[];
+  // A new version of an earlier suggestion, such as one rejected with a note.
+  revision: boolean;
 }
 
 // A new key each time an agent acts, so its pulse plays again.
@@ -202,6 +204,7 @@ export function newArrivals(
       color: p.agent.color,
       summary: p.summary,
       slides: touchedSlides(deck, p.op),
+      revision: p.revises !== undefined,
     }));
 }
 
@@ -251,8 +254,9 @@ export function ArrivalNotes({
   onShow: (slideId: string) => void;
   onMore: () => void;
 }) {
-  if (arrivals.length === 0) return null;
   const { shown, more } = arrivalNotes(arrivals);
+  // Kept on the page while empty: screen readers only announce what changes
+  // inside a live region that was already there.
   return (
     <div className="arrivals" aria-live="polite">
       {shown.map((a) => {
@@ -267,7 +271,8 @@ export function ArrivalNotes({
             style={{ borderLeftColor: a.color }}
             onClick={() => go && onShow(go.id)}
           >
-            <strong>{a.name}</strong> suggested
+            <strong>{a.name}</strong>{" "}
+            {a.revision ? "sent a revision" : "suggested"}
             {where ? ` on ${where}` : ""}: {a.summary}
           </button>
         );

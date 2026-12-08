@@ -162,6 +162,52 @@ describe(".pptx export", () => {
     expect(notes).not.toMatch(NOT_XML);
     expect(notes).toContain("say this");
   });
+
+  it("writes font names as text, never as markup", async () => {
+    const doc = new Y.Doc();
+    const slideId = addSlide(doc);
+    const fonts = ["AT&T Sans", 'Evil"/><a:hlinkClick r:id=""/><a:latin x="'];
+    for (const font of fonts)
+      addElement(doc, slideId, { type: "text", text: "Hi", font });
+    const { slides } = await unzip(readDeck(doc));
+    expect(slides[0]).not.toContain("<a:hlinkClick");
+    const typefaces: string[] = [];
+    const visit = (node: XmlNode) => {
+      if (node.name === "a:latin") typefaces.push(node.attrs.typeface);
+      node.children.forEach(visit);
+    };
+    visit(parseXml(slides[0]));
+    expect(typefaces).toEqual(fonts);
+  });
+
+  it("keeps sizes PowerPoint can read, whatever numbers a box holds", async () => {
+    const doc = new Y.Doc();
+    const slideId = addSlide(doc);
+    addElement(doc, slideId, {
+      type: "rect",
+      text: "Big",
+      x: -1e308,
+      y: 1e308,
+      w: 1e308,
+      h: 1e308,
+      fontSize: 1e308,
+      strokeWidth: 1e308,
+      stroke: "#000000",
+      rotation: 1e308,
+    });
+    addElement(doc, slideId, { type: "text", text: "Tiny", fontSize: 5e-324 });
+    const { slides } = await unzip(readDeck(doc));
+    expect(slides[0]).not.toMatch(/Infinity|NaN|e\+/);
+    const sizes = [...slides[0].matchAll(/ sz="(\d+)"/g)].map((m) =>
+      Number(m[1]),
+    );
+    // PowerPoint's font sizes run from 1 pt to 4000 pt, in hundredths.
+    expect(sizes.length).toBeGreaterThan(0);
+    for (const size of sizes) {
+      expect(size).toBeGreaterThanOrEqual(100);
+      expect(size).toBeLessThanOrEqual(400_000);
+    }
+  });
 });
 
 // Characters XML 1.0 doesn't allow anywhere, even escaped.

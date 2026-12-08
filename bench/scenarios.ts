@@ -18,10 +18,10 @@ import type * as ImportModule from "../src/shared/importPptx";
 import type * as LintModule from "../src/shared/lint";
 import type * as MotionModule from "../src/shared/motion";
 import type * as RenderModule from "../src/shared/render";
+import type * as FramesModule from "../src/shared/transitionFrames";
 import type * as TransitionsModule from "../src/shared/transitions";
 import type * as TransitionXmlModule from "../src/shared/transitionXml";
 import type * as XmlModule from "../src/shared/xml";
-import type * as FramesModule from "../src/client/transitionFrames";
 import type * as FuzzModule from "../tests/fuzz";
 import { rng } from "../tests/random";
 import {
@@ -50,7 +50,7 @@ export interface Timed {
 }
 
 // Measured once per run, like a file size.
-export interface Value {
+interface Value {
   value: number;
   unit: string;
 }
@@ -66,7 +66,7 @@ export interface Context {
   cleanup(fn: () => unknown): void;
 }
 
-export interface Scenario {
+interface Scenario {
   group: string;
   name: string;
   measure: (ctx: Context) => Measure | Promise<Measure>;
@@ -612,13 +612,20 @@ const animated = (ctx: Context) =>
     return m.deck.readDeck(animatedDeck(m, { code: false })).slides;
   });
 
+// Older refs keep transitionFrames in src/client, so bench:diff against them
+// still times it.
+const frames = (ctx: Context) =>
+  ctx
+    .load<typeof FramesModule>("src/shared/transitionFrames.ts")
+    .catch(() =>
+      ctx.load<typeof FramesModule>("src/client/transitionFrames.ts"),
+    );
+
 add(
   "transitions",
   "transitions: transitionPlan + 30 frames, every type",
   async (ctx) => {
-    const { transitionPlan } = await ctx.load<typeof FramesModule>(
-      "src/client/transitionFrames.ts",
-    );
+    const { transitionPlan } = await frames(ctx);
     const { TRANSITION_TYPES, defaultTransition } = await ctx.load<
       typeof TransitionsModule
     >("src/shared/transitions.ts");
@@ -638,9 +645,7 @@ add(
   "transitions: morphFrame (40 slides, each pair)",
   async (ctx) => {
     const slides = await animated(ctx);
-    const { morphFrame } = await ctx.load<typeof FramesModule>(
-      "src/client/transitionFrames.ts",
-    );
+    const { morphFrame } = await frames(ctx);
     return {
       run: () => slides.slice(1).map((s, i) => morphFrame(slides[i], s, 0.5)),
     };

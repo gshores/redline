@@ -1,10 +1,17 @@
 import { Hocuspocus } from "@hocuspocus/server";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from "node:fs";
 import type { IncomingMessage, Server } from "node:http";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { WebSocketServer } from "ws";
 import * as Y from "yjs";
+import { addSlide, setDeckTitle } from "../shared/deck";
 import { watchAccepts } from "../shared/proposals";
 import { seedDemoDeck } from "../shared/seed";
 import { writeFileAtomically } from "./files";
@@ -19,9 +26,16 @@ const MAX_DECKS = 500;
 // Far bigger than any edit, even pasting in a whole imported deck, and small
 // enough that one message can't run the server out of memory.
 export const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
+// How soon to try again when a deck couldn't be saved, like when the disk
+// was full. It stays in memory until it is.
+const SAVE_RETRY_MS = 5000;
 
 // Each deck is one Yjs document, saved to its own file.
-export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
+export function createSync(
+  dataDir: string,
+  maxDecks = MAX_DECKS,
+  retryMs = SAVE_RETRY_MS,
+) {
   const deckDir = join(dataDir, "decks");
   mkdirSync(deckDir, { recursive: true });
   const known = new Set(
@@ -39,6 +53,9 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
   // when the call only read it, so without this list_decks would rewrite
   // every deck file and each wait would rewrite one twice a second.
   const changed = new WeakSet<Y.Doc>();
+  // When each deck loaded since the server started last changed. Others
+  // last changed when their file was written.
+  const changedAt = new Map<string, number>();
 
   const hocuspocus = new Hocuspocus({
     quiet: true,
@@ -52,13 +69,31 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
       else {
         seedDemoDeck(document);
         changed.add(document);
+        changedAt.set(documentName, Date.now());
       }
       known.add(documentName);
-      document.on("update", () => changed.add(document));
+      document.on("update", () => {
+        changed.add(document);
+        changedAt.set(documentName, Date.now());
+      });
       watchAccepts(document);
       return document;
     },
-    async onStoreDocument({ document, documentName }) {
+    async onStoreDocument(payload) {
+      try {
+        save(payload.documentName, payload.document);
+      } catch (error) {
+        // Hocuspocus won't store the deck again until it changes again.
+        setTimeout(
+          () => void hocuspocus.storeDocumentHooks(payload.document, payload),
+          retryMs,
+        ).unref();
+        throw error;
+      }
+    },
+    // Hocuspocus unloads a deck once nobody has it open, even when storing
+    // it failed. Saving first means only a saved deck is let go.
+    async beforeUnloadDocument({ document, documentName }) {
       save(documentName, document);
     },
   });
@@ -66,15 +101,26 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
   function save(name: string, document: Y.Doc) {
     if (!changed.has(document)) return;
     changed.delete(document);
-    // A deck file cut short can't be loaded at all, so the deck would be
-    // lost rather than missing its last edits.
-    writeFileAtomically(fileFor(name), Y.encodeStateAsUpdate(document));
+    try {
+      // A deck file cut short can't be loaded at all, so the deck would be
+      // lost rather than missing its last edits.
+      writeFileAtomically(fileFor(name), Y.encodeStateAsUpdate(document));
+    } catch (error) {
+      changed.add(document);
+      throw error;
+    }
   }
 
   // Edits wait up to maxDebounce to be stored, so stopping the server
   // without this loses them, along with suggestions agents were told went in.
+  // One deck that can't be saved doesn't stop the rest.
   function saveAll() {
-    for (const [name, document] of hocuspocus.documents) save(name, document);
+    for (const [name, document] of hocuspocus.documents)
+      try {
+        save(name, document);
+      } catch (error) {
+        console.error(`Couldn't save the deck "${name}":`, error);
+      }
   }
 
   const presence = createAgentPresence();
@@ -90,8 +136,30 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
       presence.hide(document.awareness, tokenId);
   }
 
+  // A new deck with one blank slide. Its id comes from its name, so links
+  // to it read well. Null when there are already too many decks.
+  function createDeck(title: string): string | null {
+    if (known.size >= maxDecks) return null;
+    const base =
+      title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .slice(0, 48)
+        .replace(/^-+|-+$/g, "") || "deck";
+    let id = base;
+    for (let n = 2; reachable(id); n++) id = `${base}-${n}`;
+    const doc = new Y.Doc();
+    doc.transact(() => {
+      setDeckTitle(doc, title);
+      addSlide(doc);
+    });
+    writeFileAtomically(fileFor(id), Y.encodeStateAsUpdate(doc));
+    known.add(id);
+    return id;
+  }
+
   // For agents and export, which may only reach decks people have opened.
-  // Opening a new ?deck= in the editor is how a deck gets made.
+  // People make decks: with New deck, or by opening a new ?deck=.
   const decks: DeckSource = {
     async withDeck(deckId, fn) {
       if (!reachable(deckId))
@@ -112,6 +180,19 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
     },
     deckIds() {
       return [...known].filter(reachable).sort();
+    },
+    has(deckId) {
+      return DECK_ID.test(deckId) && reachable(deckId);
+    },
+    people(deckId) {
+      const states = hocuspocus.documents.get(deckId)?.awareness.getStates();
+      const names = [...(states?.values() ?? [])]
+        .filter((s) => !s.agent && typeof s.user?.name === "string")
+        .map((s) => s.user.name as string);
+      return [...new Set(names)].sort();
+    },
+    changedAt(deckId) {
+      return changedAt.get(deckId) ?? statSync(fileFor(deckId)).mtimeMs;
     },
     showAgent(deckId, tokenId, agent, look) {
       const document = hocuspocus.documents.get(deckId);
@@ -176,5 +257,5 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
       );
     });
 
-  return { hocuspocus, decks, attach, saveAll, forgetAgent };
+  return { hocuspocus, decks, attach, saveAll, forgetAgent, createDeck };
 }

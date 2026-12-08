@@ -1,7 +1,7 @@
 import * as Y from "yjs";
 import { blameMap } from "./blame";
 import { slidesArray, tablesMap } from "./deck";
-import { proposalsMap } from "./proposals";
+import { acceptsMap, proposalsMap } from "./proposals";
 
 // Undo and redo for one person's own edits: their changes to slides and
 // tables, and their accepts and rejects. Changes from other people and agents
@@ -14,7 +14,13 @@ export function createUndoManager(doc: Y.Doc): Y.UndoManager {
   // Quick edits are grouped into one step, but two accepts a moment apart
   // are two decisions, so each one starts and ends a step of its own.
   const manager: Y.UndoManager = new Y.UndoManager(
-    [slidesArray(doc), tablesMap(doc), proposals, blameMap(doc)],
+    [
+      slidesArray(doc),
+      tablesMap(doc),
+      proposals,
+      acceptsMap(doc),
+      blameMap(doc),
+    ],
     {
       trackedOrigins: new Set([null]),
       captureTransaction: (transaction) => {

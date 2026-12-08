@@ -10,6 +10,7 @@ import {
 } from "../src/shared/deck";
 import {
   acceptProposal,
+  acceptsMap,
   listProposals,
   proposalsMap,
   rejectProposal,
@@ -173,8 +174,13 @@ describe("suggestion safety", () => {
   const watch = (doc: Y.Doc) => {
     if (docs.has(doc)) return;
     docs.add(doc);
-    // Agents may only add proposals and mark the requests they work on.
-    const allowed: unknown[] = [proposalsMap(doc), requestsMap(doc)];
+    // Agents may only add proposals and mark the requests they work on. A new
+    // proposal gets an empty map for its accepts too.
+    const allowed: unknown[] = [
+      proposalsMap(doc),
+      acceptsMap(doc),
+      requestsMap(doc),
+    ];
     doc.on("afterTransaction", (tr: Y.Transaction) => {
       const onlyAllowed = [...tr.changed.keys()].every((type) =>
         allowed.includes(type),
@@ -184,8 +190,8 @@ describe("suggestion safety", () => {
   };
   const memory = memoryDecks();
   const decks: DeckSource = {
+    ...memory,
     showAgent: () => {},
-    deckIds: () => memory.deckIds(),
     withDeck: (deckId, fn) =>
       memory.withDeck(deckId, (doc) => {
         watch(doc);

@@ -18,7 +18,7 @@ import {
 type Kind = "money" | "percent" | "count";
 
 // A number as written in a box's text.
-export interface WrittenNumber {
+interface WrittenNumber {
   text: string;
   at: number;
   value: number;
@@ -120,7 +120,7 @@ function within(
 const distance = (n: WrittenNumber, want: WrittenNumber) =>
   Math.abs(Math.log(size(n, want) / size(want, want)));
 
-export interface LinkCheck {
+interface LinkCheck {
   link: NumberLink;
   // The cell's value in the link's format; null if the cell is gone.
   expected: string | null;

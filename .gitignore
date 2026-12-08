@@ -5,3 +5,10 @@ data
 bench/.old
 # Bench output. The runs PERFORMANCE.md quotes are tracked already.
 bench/results/
+# Secrets like REDLINE_PASSCODE.
+.env
+.env.*
+!.env.example
+.claude/worktrees/
+.claude/settings.local.json
+coverage

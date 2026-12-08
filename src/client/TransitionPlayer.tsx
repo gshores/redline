@@ -3,7 +3,7 @@ import type { Slide } from "../shared/deck";
 import { renderSlideSvg } from "../shared/render";
 import type { Transition } from "../shared/transitions";
 import { playCode } from "./playCode";
-import { morphFrame, seedOf, transitionPlan } from "./transitionFrames";
+import { morphFrame, seedOf, transitionPlan } from "../shared/transitionFrames";
 
 // Keyframes per layer; enough that curves and clips look smooth.
 const STEPS = 40;

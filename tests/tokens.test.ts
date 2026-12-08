@@ -128,6 +128,28 @@ describe("agent tokens", () => {
     ).toBe("Claude");
   });
 
+  it("never gives a revoked token's name to a new one", () => {
+    const file = newFile();
+    const sam = addToken(file, "Sam")!;
+    const claude = addToken(file, "Claude")!;
+    const second = addToken(file, "Claude")!;
+    expect(second.saved.name).toBe("Claude 2");
+    removeToken(file, sam.saved.id);
+    removeToken(file, second.saved.id);
+    // Its proposals still go by that name, so a new token would own them.
+    expect(addToken(file, "Sam")).toBeNull();
+    expect(addToken(file, "Claude 2")).toBeNull();
+    // A taken name gets the next number that was never used.
+    expect(addToken(file, "Claude")!.saved.name).toBe("Claude 3");
+    expect(addToken(file, "Sam's Claude")!.saved.name).toBe("Sam's Claude");
+    expect(readTokens(file).map((t) => t.name)).toEqual([
+      "Claude",
+      "Claude 3",
+      "Sam's Claude",
+    ]);
+    expect(claude.saved.name).toBe("Claude");
+  });
+
   it("finds the agent only for its exact token", () => {
     const tokens = saved(CLAUDE, SAM);
     const claude = {
@@ -286,6 +308,16 @@ describe("the token API in the editor", () => {
         method: "DELETE",
       });
       expect(again.status).toBe(404);
+
+      const reused = await fetch(`${base}/api/tokens`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Jordan's Claude" }),
+      });
+      expect(reused.status).toBe(409);
+      expect(await reused.json()).toEqual({
+        error: `"Jordan's Claude" was the name of a token that was revoked, and its suggestions in decks still go by it. Pick another name.`,
+      });
     } finally {
       close();
     }

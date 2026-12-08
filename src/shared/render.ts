@@ -188,7 +188,7 @@ function measurer(
   };
 }
 
-export interface RenderOptions {
+interface RenderOptions {
   // Outline these boxes in the given color (for agent proposals and changes
   // between versions).
   highlights?: Record<string, string>;
@@ -321,7 +321,7 @@ function marker(el: SlideElement, level: number, count: number): string {
   return `${count}.`;
 }
 
-export interface TextLine {
+interface TextLine {
   text: string;
   // How wide the line is drawn, in px, with its bullet or number when that
   // sits in the line.

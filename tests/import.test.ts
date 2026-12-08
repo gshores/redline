@@ -427,4 +427,35 @@ describe(".pptx import", () => {
     );
     expect(slides[0].elements[0].text).toBe("Odd \ufffd one");
   });
+
+  // Found by tests/properties.test.ts: each wrapped line of a list item came
+  // back as an item of its own, with its own bullet, at the top level.
+  it("keeps a wrapped list item one item under one bullet", async () => {
+    const doc = new Y.Doc();
+    const slideId = addSlide(doc);
+    addElement(doc, slideId, {
+      type: "text",
+      w: 200,
+      text: "Intro\n\tRevenue grew strongly this year",
+      list: "bullet",
+    });
+    const deck = readDeck(doc);
+    const back = await readPptx(await exportPptx(deck), fakeSave);
+    const got = back.slides[0].elements[0];
+    expect(got.text).toBe(deck.slides[0].elements[0].text);
+    const lines = (box: SlideElement) =>
+      layoutText(box).lines.map((l) => [l.text, l.marker, l.level]);
+    expect(lines(got)).toEqual(lines(deck.slides[0].elements[0]));
+    expect(lines(got).filter(([, marker]) => marker)).toHaveLength(2);
+  });
+
+  it("joins a line break inside a PowerPoint list item with a space", async () => {
+    const { slides } = await readPptx(
+      await oneSlideDeck(
+        `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Text"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(0, 0, 9525000, 476250)}</p:spPr><p:txBody><a:bodyPr/><a:p><a:pPr><a:buChar char="\u2022"/></a:pPr><a:r><a:t>First </a:t></a:r><a:br/><a:r><a:t>second</a:t></a:r></a:p><a:p><a:r><a:t>Plain</a:t></a:r><a:br/><a:r><a:t>break</a:t></a:r></a:p></p:txBody></p:sp>`,
+      ),
+      fakeSave,
+    );
+    expect(slides[0].elements[0].text).toBe("First second\nPlain\nbreak");
+  });
 });

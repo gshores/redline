@@ -540,6 +540,73 @@ describe("agents and animations", () => {
     expect(result.isError).toBe(true);
   });
 
+  it("draws a pending proposal's animations, and says what it can't draw", async () => {
+    const client = await connectAgent(mcp.url);
+    const deck = "animations-pending";
+    const { slides } = await callJson<ReadDeck>(client, "read_deck", { deck });
+    const [title] = slides[0].boxes;
+    const { proposalId } = await callJson<{ proposalId: string }>(
+      client,
+      "propose_slide_animations",
+      {
+        deck,
+        summary: "Fade the title in",
+        slideId: slides[0].id,
+        animations: [{ boxId: title.id, effect: "fade" }],
+      },
+    );
+    const pending = await frames(client, {
+      deck,
+      slide: 1,
+      proposalId,
+      at: [0, 100],
+    });
+    expect(pending.isError).toBeFalsy();
+    expect(pending.data.steps).toMatchObject([
+      { boxId: title.id, effect: "fade" },
+    ]);
+    expect(pending.data.frames.map((f) => f.boxes[0].shown)).toEqual([
+      false,
+      true,
+    ]);
+    // Drawing it changed nothing.
+    expect(readDeck(decks.docs.get(deck)!).slides[0].animations).toEqual([]);
+
+    const refused = async (args: Record<string, unknown>) => {
+      const result = await client.callTool({
+        name: "render_motion_frames",
+        arguments: { deck, slide: 1, ...args },
+      });
+      expect(result.isError).toBe(true);
+      return (result.content as { text: string }[])[0].text;
+    };
+    const edits = [
+      {
+        kind: "set_animations",
+        slideId: slides[0].id,
+        animations: [{ boxId: title.id, effect: "fade" }],
+      },
+    ];
+    expect(await refused({ proposalId, edits })).toBe(
+      "Give proposalId or edits, not both.",
+    );
+    expect(await refused({ proposalId: "nope" })).toBe("No such proposal.");
+    expect(await refused({ edits: [{ kind: "teleport" }] })).toBeTruthy();
+    expect(
+      await refused({
+        edits: [
+          {
+            kind: "update_box",
+            boxId: title.id,
+            baseVersion: "00000000",
+            changes: { text: "Old" },
+          },
+        ],
+      }),
+    ).toContain("after you read it");
+    expect(await refused({ slide: 99 })).toBe("There is no slide 99.");
+  });
+
   it("lists the effects and draws a slide's transition", async () => {
     const client = await connectAgent(mcp.url);
     const listed = await callJson<{

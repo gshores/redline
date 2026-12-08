@@ -20,7 +20,7 @@ import { child, children, parseXml, type XmlNode } from "./xml";
 const EMU_PER_PX = 9525;
 const PT_PER_PX = 0.75;
 
-export interface ImportedSlide {
+interface ImportedSlide {
   background: string;
   notes: string;
   transition: Transition;
@@ -28,14 +28,14 @@ export interface ImportedSlide {
   elements: SlideElement[];
 }
 
-export interface ImportResult {
+interface ImportResult {
   slides: ImportedSlide[];
   // What Redline has no box for, by kind, with how many were left out.
   skipped: Record<string, number>;
 }
 
 // Stores a picture and gives back its src, or null if it can't be shown.
-export type SaveImage = (bytes: Uint8Array) => Promise<string | null>;
+type SaveImage = (bytes: Uint8Array) => Promise<string | null>;
 
 // One XML file in the .pptx, and where its relationship ids point.
 interface Part {
@@ -410,7 +410,6 @@ function textOf(chain: XmlNode[], ctx: Context) {
               : "",
       )
       .join("");
-    const text = prop("cap") === "all" ? raw.toUpperCase() : raw;
     let list: ListStyle = "none";
     for (const style of [pPr, ...styles]) {
       if (child(style, "a:buNone")) break;
@@ -418,6 +417,12 @@ function textOf(chain: XmlNode[], ctx: Context) {
       if (child(style, "a:buAutoNum")) list = "number";
       if (list !== "none") break;
     }
+    // A line break inside a list item would start a new item here, with its
+    // own bullet and at the top level. Redline's export breaks every wrapped
+    // line, so the item is joined back up and wraps again where it did.
+    const joined =
+      list === "none" ? raw : raw.replace(/[ \t]*\n[ \t]*/g, " ").trim();
+    const text = prop("cap") === "all" ? joined.toUpperCase() : joined;
     lines.push(list === "none" ? text : "\t".repeat(depth) + text);
     if (!text.trim()) continue;
     lists[list] += text.length;
@@ -698,7 +703,6 @@ function backgroundOf(part: Part | undefined, ctx: Context) {
   return fill && fill !== "none" ? fill : undefined;
 }
 
-// The text of a slide's speaker notes.
 async function notesOf(slide: Part, zip: JSZip): Promise<string> {
   const path = relatedPath(slide, "notesSlides/");
   const notes = path ? await loadPart(zip, path) : undefined;

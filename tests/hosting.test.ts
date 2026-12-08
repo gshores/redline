@@ -20,6 +20,7 @@ import {
   publicOrigin,
   sameSite,
 } from "../src/server/hosting";
+import { createApp } from "../src/server/app";
 import { createSync } from "../src/server/sync";
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -281,6 +282,28 @@ describe("WebSocket upgrades", () => {
     const base = await startGated();
     expect(await openCollab(base, undefined, "/elsewhere")).toBe(404);
   });
+
+  it("leaves other upgrades to a server that also listens for them", () => {
+    const dir = mkdtempSync(join(tmpdir(), "redline-hosting-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const server = createServer();
+    createSync(dir).attach(server);
+    // As `npm run dev` adds Vite's WebSocket for reloading.
+    const heard: string[] = [];
+    server.on("upgrade", (req: IncomingMessage) => heard.push(req.url ?? ""));
+    const socket = new PassThrough();
+    const written: string[] = [];
+    socket.on("data", (chunk: Buffer) => written.push(chunk.toString()));
+    server.emit(
+      "upgrade",
+      { url: "/vite", headers: {} },
+      socket,
+      Buffer.alloc(0),
+    );
+    expect(heard).toEqual(["/vite"]);
+    expect(written).toEqual([]);
+    expect(socket.writableEnded).toBe(false);
+  });
 });
 
 describe("other sites", () => {
@@ -303,13 +326,161 @@ describe("other sites", () => {
   });
 
   it("lets only the editor's own pages open live sync", () => {
-    expect(sameSite(request("localhost:4321"))).toBe(true);
-    expect(sameSite(request("localhost:4321", "http://localhost:4321"))).toBe(
+    const local = sameSite("http://localhost:4321");
+    expect(local(request("localhost:4321"))).toBe(true);
+    expect(local(request("localhost:4321", "http://localhost:4321"))).toBe(
       true,
     );
-    expect(sameSite(request("localhost:4321", "https://evil.example"))).toBe(
+    // The same server by another of its names.
+    expect(local(request("127.0.0.1:4321", "http://127.0.0.1:4321"))).toBe(
+      true,
+    );
+    expect(local(request("localhost:4321", "https://evil.example"))).toBe(
       false,
     );
-    expect(sameSite(request("localhost:4321", "null"))).toBe(false);
+    // Another server on this machine is another site.
+    expect(local(request("localhost:4321", "http://localhost:5173"))).toBe(
+      false,
+    );
+    expect(local(request("localhost:4321", "null"))).toBe(false);
+    expect(local(request(undefined, "null"))).toBe(false);
+    // Through a tunnel, which may pass the request on under its own name.
+    const tunneled = sameSite("https://redline.example.com");
+    expect(
+      tunneled(request("localhost:4321", "https://redline.example.com")),
+    ).toBe(true);
+    expect(
+      tunneled(request("localhost:4321", "http://redline.example.com")),
+    ).toBe(false);
+  });
+});
+
+describe("without a passcode", () => {
+  async function startOpen() {
+    const dataDir = mkdtempSync(join(tmpdir(), "redline-open-"));
+    const server = createServer();
+    server.listen(0, "127.0.0.1");
+    await new Promise((resolve) => server.once("listening", resolve));
+    const port = (server.address() as AddressInfo).port;
+    server.close();
+    const app = createApp({ dataDir, origin: `http://localhost:${port}` });
+    app.httpServer.listen(port, "127.0.0.1");
+    await new Promise((resolve) => app.httpServer.once("listening", resolve));
+    cleanups.push(async () => {
+      app.sync.hocuspocus.closeConnections();
+      app.httpServer.closeAllConnections();
+      await new Promise((resolve) => app.httpServer.close(resolve));
+      rmSync(dataDir, { recursive: true, force: true });
+    });
+    return { base: `http://127.0.0.1:${port}`, port };
+  }
+
+  const makeToken = (base: string, headers: Record<string, string> = {}) =>
+    fetch(`${base}/api/tokens`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify({ name: "Jordan's Claude" }),
+    });
+
+  it("lets only the editor's own pages make tokens or store pictures", async () => {
+    const { base, port } = await startOpen();
+    for (const origin of [
+      "https://evil.example",
+      `http://localhost:${port + 1}`,
+      "null",
+    ]) {
+      const made = await makeToken(base, { Origin: origin });
+      expect(made.status, origin).toBe(403);
+      expect(await made.json()).toEqual({
+        error: "Only Redline's own pages can do that.",
+      });
+      const picture = await fetch(`${base}/api/images`, {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "text/plain" },
+        body: new Blob([png]),
+      });
+      expect(picture.status, origin).toBe(403);
+      expect(
+        (
+          await fetch(`${base}/api/tokens/x`, {
+            method: "DELETE",
+            headers: { Origin: origin },
+          })
+        ).status,
+      ).toBe(403);
+    }
+    // The editor itself, by either name, and the public address.
+    expect((await makeToken(base, { Origin: base })).status).toBe(200);
+    expect(
+      (await makeToken(base, { Origin: `http://localhost:${port}` })).status,
+    ).toBe(200);
+    // Scripts and agents send no Origin.
+    expect((await makeToken(base)).status).toBe(200);
+    // Reading is fine from anywhere a browser lets it.
+    expect(
+      (
+        await fetch(`${base}/api/tokens`, {
+          headers: { Origin: "https://evil.example" },
+        })
+      ).status,
+    ).toBe(200);
+  });
+
+  it("makes tokens only from JSON, which other sites can't send unasked", async () => {
+    const { base } = await startOpen();
+    const res = await fetch(`${base}/api/tokens`, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify({ name: "Sneaky" }),
+    });
+    expect(res.status).toBe(415);
+  });
+
+  it("keeps a page on another port of this machine out of live sync", async () => {
+    const { base, port } = await startOpen();
+    const open = (origin: string) =>
+      new Promise<number>((resolve) => {
+        const ws = new WebSocket(`${base.replace("http", "ws")}/collab`, {
+          origin,
+        });
+        ws.on("open", () => {
+          ws.close();
+          resolve(101);
+        });
+        ws.on("unexpected-response", (_req, res) =>
+          resolve(res.statusCode ?? 0),
+        );
+        ws.on("error", () => {});
+      });
+    expect(await open(`http://127.0.0.1:${port + 1}`)).toBe(401);
+    expect(await open(base)).toBe(101);
+  });
+
+  it("answers a request it can't read without a stack trace", async () => {
+    const { base } = await startOpen();
+    const res = await fetch(`${base}/api/tokens`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{not json",
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "Redline couldn't read that request.",
+    });
+  });
+});
+
+const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+describe("idle connections", () => {
+  it("keeps them open longer than a tunnel reuses them", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "redline-keepalive-"));
+    const app = createApp({ dataDir, origin: "http://localhost:4321" });
+    expect(app.httpServer.keepAliveTimeout).toBeGreaterThan(60_000);
+    expect(app.httpServer.headersTimeout).toBeGreaterThan(
+      app.httpServer.keepAliveTimeout,
+    );
+    app.sync.hocuspocus.closeConnections();
+    rmSync(dataDir, { recursive: true, force: true });
   });
 });

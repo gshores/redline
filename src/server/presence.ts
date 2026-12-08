@@ -6,12 +6,14 @@ import {
 import * as Y from "yjs";
 import {
   AGENT_IDLE_MS,
-  AGENT_LISTEN_MS,
   type AgentLook,
   type AgentPresence,
-  isWaiting,
+  fadeMs,
 } from "../shared/presence";
 import type { Agent } from "../shared/proposals";
+
+// Under Yjs awareness's 30 s, after which a state not renewed is dropped.
+const RENEW_MS = AGENT_IDLE_MS;
 
 interface Shown {
   own: Awareness;
@@ -66,9 +68,17 @@ export function createAgentPresence() {
     };
     own.setLocalState(state);
     send(deck, own);
-    const fadeMs = isWaiting(look) ? AGENT_LISTEN_MS : AGENT_IDLE_MS;
-    const timer = setTimeout(() => hide(deck, tokenId), fadeMs);
-    agents.set(tokenId, { own, timer });
+    const until = Date.now() + fadeMs(look);
+    const next = () => setTimeout(tick, Math.min(RENEW_MS, until - Date.now()));
+    const tick = () => {
+      if (Date.now() >= until) return hide(deck, tokenId);
+      // An agent revising stays longer than awareness keeps a state. The
+      // same state again, so its `at` and pulse don't change.
+      own.setLocalState(own.getLocalState());
+      send(deck, own);
+      agents.set(tokenId, { own, timer: next() });
+    };
+    agents.set(tokenId, { own, timer: next() });
   };
 
   return { show, hide };

@@ -11,7 +11,7 @@ import type * as Y from "yjs";
 //   "<box id>:<key>"    the last change to that property since
 //   "history:<box id>"  the latest changes, oldest first
 
-export interface Person {
+interface Person {
   name: string;
   color: string;
 }
@@ -28,7 +28,7 @@ export interface Change {
   note?: string;
 }
 
-export interface HistoryEntry extends Change {
+interface HistoryEntry extends Change {
   // The properties it changed; empty when it made the box.
   keys: string[];
 }
@@ -148,7 +148,7 @@ export function recordCopy(
   addToHistory(doc, toId, { ...change, keys: moved });
 }
 
-export interface BoxBlame {
+interface BoxBlame {
   made?: Change;
   // The last change to each property, or the one that made the box.
   last: Record<string, Change | undefined>;

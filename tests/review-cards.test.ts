@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import {
   heldDetail,
+  NOTE_SHOWN_MS,
+  noteLine,
   rejectHeld,
+  sentBack,
   warningLines,
 } from "../src/client/ReviewPanel";
 import { slideViews } from "../src/client/slideViews";
+import type { Presence } from "../src/client/useDeck";
 import { lintChange } from "../src/server/mcp";
 import {
   addElement,
@@ -19,7 +23,11 @@ import {
   addProposal,
   deckFinder,
   getProposal,
+  latestVersions,
+  listProposals,
   type ProposedChange,
+  rejectProposal,
+  reviseProposal,
   staleReason,
   withdrawProposal,
 } from "../src/shared/proposals";
@@ -281,5 +289,82 @@ describe("clearing away held suggestions", () => {
       reason: "Already withdrawn.",
     });
     expect(JSON.stringify(readDeck(doc))).toBe(before);
+  });
+});
+
+describe("a suggestion rejected with a note", () => {
+  const writerHere = (look: Partial<Presence>): Presence => ({
+    clientId: 7,
+    user: writer,
+    agent: true,
+    ...look,
+  });
+
+  function rejected(note: string) {
+    const doc = demo();
+    const { id } = addProposal(doc, writer, "Shout", { kind: "addSlide" });
+    rejectProposal(doc, id, "Gabe", note);
+    return { doc, p: getProposal(doc, id)! };
+  }
+
+  it("says whether its agent has read the note, is revising, or stopped", () => {
+    const { p } = rejected("Too loud");
+    const heard = new Set<string>();
+    const revising = writerHere({
+      activity: "revising",
+      about: [{ id: p.id, summary: p.summary }],
+    });
+    const states = (peers: Presence[]) =>
+      sentBack([p], peers, heard, p.decidedAt!).map((s) => s.state);
+
+    expect(states([])).toEqual(["unread"]);
+    // Another agent with the same name isn't this one.
+    const namesake = { ...revising, user: { ...writer, color: "#000000" } };
+    expect(states([namesake])).toEqual(["unread"]);
+    expect(states([revising])).toEqual(["revising"]);
+    expect(states([writerHere({ activity: "listening" })])).toEqual([
+      "dropped",
+    ]);
+  });
+
+  it("stays a while, or for as long as its agent works from it", () => {
+    const { p } = rejected("Too loud");
+    const later = p.decidedAt! + NOTE_SHOWN_MS;
+    const revising = writerHere({
+      activity: "revising",
+      about: [{ id: p.id, summary: p.summary }],
+    });
+    expect(sentBack([p], [], new Set(), later - 1)).toHaveLength(1);
+    expect(sentBack([p], [], new Set(), later)).toEqual([]);
+    expect(sentBack([p], [revising], new Set(), later)).toHaveLength(1);
+  });
+
+  it("isn't shown without a note, once revised, or when cleared as held", () => {
+    const { doc, p } = rejected("Too loud");
+    reviseProposal(doc, writer, p.id, "Quieter", { kind: "addSlide" });
+    const bare = addProposal(doc, writer, "Bare", { kind: "addSlide" });
+    rejectProposal(doc, bare.id, "Gabe");
+    const held = addProposal(doc, writer, "Held", { kind: "addSlide" });
+    rejectHeld(doc, [held], "Gabe");
+    const latest = latestVersions(listProposals(doc));
+    expect(latest.map((q) => q.summary).sort()).toEqual([
+      "Bare",
+      "Held",
+      "Quieter",
+    ]);
+    expect(sentBack(latest, [], new Set(), Date.now())).toEqual([]);
+  });
+
+  it("reads as what its agent is doing with whose note", () => {
+    const { p } = rejected("Too loud");
+    expect(noteLine({ proposal: p, state: "unread" }, "Gabe")).toBe(
+      "Waiting for Writer to read your note",
+    );
+    expect(noteLine({ proposal: p, state: "revising" }, "Sam")).toBe(
+      "Writer got Gabe's note · revising…",
+    );
+    expect(noteLine({ proposal: p, state: "dropped" }, "Gabe")).toBe(
+      "Writer read your note but hasn't sent a revision",
+    );
   });
 });

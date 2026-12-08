@@ -18,7 +18,7 @@ import {
   listProposals,
   rejectProposal,
 } from "../src/shared/proposals";
-import { askAgent, listRequests } from "../src/shared/requests";
+import { askAgent, listRequests, reopenRequest } from "../src/shared/requests";
 import {
   callJson,
   CLAUDE,
@@ -179,6 +179,8 @@ describe("MCP server on its own", () => {
       },
     );
     expect(outline).toEqual({
+      deck,
+      title: deck,
       slideCount: 3,
       deckVersion: all.deckVersion,
       slides: all.slides.map((s, i) => ({
@@ -675,6 +677,37 @@ describe("MCP server on its own", () => {
         animations: [{ boxId: typo, effect: "fade" }],
       }),
     ).rejects.toThrow(`Step 1: there's no box "${typo}"`);
+    // A slide's animations can only play its own boxes, ones in the deck or
+    // ones the same set adds.
+    await expect(
+      callJson(client, "propose_slide_animations", {
+        deck,
+        summary: "Other slide's box",
+        slideId: slides[1].id,
+        animations: [{ boxId: box.id, effect: "fade" }],
+      }),
+    ).rejects.toThrow(
+      `Step 1: the box "${box.id}" is on slide 1, not the slide`,
+    );
+    await expect(
+      callJson(client, "propose_change_set", {
+        deck,
+        summary: "Added to the other slide",
+        edits: [
+          {
+            kind: "add_box",
+            slideId: slides[0].id,
+            ref: "new",
+            box: { type: "rect" },
+          },
+          {
+            kind: "set_animations",
+            slideId: slides[1].id,
+            animations: [{ boxId: "new", effect: "fade" }],
+          },
+        ],
+      }),
+    ).rejects.toThrow(`Edit 2 of 2: Step 1: the box "new" is on another slide`);
     expect(listProposals(await openDeck(deck))).toEqual([]);
     await client.close();
   });
@@ -1060,6 +1093,57 @@ describe("requests from the editor over MCP", () => {
     expect(listProposals(doc)).toHaveLength(1);
     await claude.close();
     await sam.close();
+  });
+
+  it("doesn't let a revision answer a request another agent has taken on since", async () => {
+    const claude = await connectAgent(mcp.url);
+    const sam = await connectAgent(mcp.url, SAM.token);
+    await callJson(claude, "read_deck", { deck: "taken-over" });
+    const doc = decks.docs.get("taken-over")!;
+    const { id } = askAgent(doc, "Add a closing slide", {}, "Jordan");
+    const { proposalId } = await callJson<{ proposalId: string }>(
+      claude,
+      "propose_add_slide",
+      { deck: "taken-over", summary: "Closing", requestId: id },
+    );
+    reopenRequest(doc, id, "Jordan");
+    await callJson(sam, "claim_request", { deck: "taken-over", requestId: id });
+    await expect(
+      callJson(claude, "propose_add_slide", {
+        deck: "taken-over",
+        summary: "Closing, again",
+        revises: proposalId,
+      }),
+    ).rejects.toThrow(
+      `Claude (Sam) is working on the request ${proposalId} answers now.`,
+    );
+    expect(listProposals(doc)).toHaveLength(1);
+    await claude.close();
+    await sam.close();
+  });
+
+  it("answers a body that isn't JSON, or is too big, with a JSON-RPC error and no stack", async () => {
+    const post = (body: string) =>
+      fetch(mcp.url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${CLAUDE.token}`,
+        },
+        body,
+      });
+    const broken = await post("{not json");
+    expect(broken.status).toBe(400);
+    expect(await broken.json()).toEqual({
+      jsonrpc: "2.0",
+      error: { code: -32700, message: "Parse error: the body isn't JSON." },
+      id: null,
+    });
+    const big = await post(JSON.stringify({ x: "x".repeat(1_100_000) }));
+    expect(big.status).toBe(413);
+    const text = await big.text();
+    expect(text).toContain("over 1 MB");
+    expect(text).not.toMatch(/at |node_modules/);
   });
 
   it("only hands an agent requests for it or for anyone", async () => {

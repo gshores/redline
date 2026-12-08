@@ -18,7 +18,7 @@ import type { Proposal } from "./proposals";
 import { escapeXml as escape, renderSlideSvg } from "./render";
 import type { Version } from "./versions";
 
-export interface ReportInput {
+interface ReportInput {
   deckName: string;
   from: Version;
   to: Version;

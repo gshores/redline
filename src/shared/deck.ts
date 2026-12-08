@@ -32,7 +32,7 @@ export const SHAPES = [
 ] as const;
 export const LINES = ["line", "arrow"] as const;
 export type ShapeType = (typeof SHAPES)[number];
-export type LineType = (typeof LINES)[number];
+type LineType = (typeof LINES)[number];
 export type ElementType = "text" | "image" | ShapeType | LineType;
 export type ListStyle = "none" | "bullet" | "number";
 export type Align = "left" | "center" | "right";
@@ -101,7 +101,6 @@ export type ElementFields = Omit<SlideElement, "id">;
 export interface Slide {
   id: string;
   background: string;
-  // Speaker notes.
   notes: string;
   // What plays as the slide comes on.
   transition: Transition;
@@ -326,18 +325,29 @@ export function tablesMap(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
   return doc.getMap<Y.Map<unknown>>("tables");
 }
 
+export const MAX_TITLE = 100;
+
+// A deck made before decks had names, or by opening a new ?deck=, goes by
+// its id.
+export function deckTitle(doc: Y.Doc, deckId: string): string {
+  const title = doc.getMap("meta").get("title");
+  return typeof title === "string" && title.trim()
+    ? title.slice(0, MAX_TITLE)
+    : deckId;
+}
+
+export function setDeckTitle(doc: Y.Doc, title: string): void {
+  doc.transact(() =>
+    doc.getMap("meta").set("title", title.trim().slice(0, MAX_TITLE)),
+  );
+}
+
 // Any client can write anything into the document. A slide whose boxes
 // aren't a list reads as having none, so one bad value can't stop edits and
 // accepts everywhere else in the deck, as it can't stop readDeck.
 function elementsOf(slide: Y.Map<unknown>): Y.Array<Y.Map<unknown>> | null {
   const elements = slide.get("elements");
   return elements instanceof Y.Array ? elements : null;
-}
-
-function boxesOf(slide: Y.Map<unknown>): Y.Map<unknown>[] {
-  return (elementsOf(slide)?.toArray() ?? []).filter(
-    (el) => el instanceof Y.Map,
-  );
 }
 
 // Reading every box afresh was most of what reading a deck cost, and most
@@ -388,11 +398,7 @@ export function elementToJSON(el: Y.Map<unknown>): SlideElement {
 export function slideToJSON(slide: Y.Map<unknown>): Slide {
   const list = slide.get("elements");
   const elements =
-    list instanceof Y.Array
-      ? firstOfEachId(list.toArray().filter((el) => el instanceof Y.Map)).map(
-          elementToJSON,
-        )
-      : [];
+    list instanceof Y.Array ? shownIn(list).map(elementToJSON) : [];
   const cached = slideCache.get(slide);
   if (
     unchanged(slide, cached) &&
@@ -479,12 +485,81 @@ function firstOfEachId(items: Y.Map<unknown>[]): Y.Map<unknown>[] {
   });
 }
 
-export function shownSlides(doc: Y.Doc): Y.Map<unknown>[] {
-  return firstOfEachId(
-    slidesArray(doc)
-      .toArray()
-      .filter((slide) => slide instanceof Y.Map),
+// A Yjs map can't be moved, only removed and copied, and an edit someone
+// makes to it meanwhile goes into the removed one and is lost. So a slide or
+// box is moved by its "order" key instead, and lists read sorted by it. Lists
+// nobody has reordered have no keys and read in the list's own order. An
+// entry without a key, such as one added to a keyed list at the same time as
+// someone else's reorder gave it keys, goes right after the entry before it.
+function inOrder(items: Y.Map<unknown>[]): Y.Map<unknown>[] {
+  let last = -Infinity;
+  const keyed = items.map((item) => {
+    const order = item.get("order");
+    if (isFiniteNumber(order)) last = order;
+    return { item, order: last };
+  });
+  // The sort is stable, so ties, as from two people moving boxes into the
+  // same gap at once, keep the list's order, which every client shares.
+  keyed.sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : 0));
+  return keyed.map(({ item }) => item);
+}
+
+export function shownIn(list: Y.Array<Y.Map<unknown>>): Y.Map<unknown>[] {
+  return inOrder(
+    firstOfEachId(list.toArray().filter((item) => item instanceof Y.Map)),
   );
+}
+
+export function shownSlides(doc: Y.Doc): Y.Map<unknown>[] {
+  return shownIn(slidesArray(doc));
+}
+
+const hasOrder = (item: Y.Map<unknown>) => isFiniteNumber(item.get("order"));
+
+// Gives `item`, which is in `list`, the order key that puts it at `index`
+// among the others.
+function placeAt(
+  list: Y.Array<Y.Map<unknown>>,
+  item: Y.Map<unknown>,
+  index: number,
+) {
+  const others = shownIn(list).filter((other) => other !== item);
+  const at = Math.max(0, Math.min(index, others.length));
+  const before = others[at - 1]?.get("order") as number | undefined;
+  const after = others[at]?.get("order") as number | undefined;
+  let order =
+    before === undefined
+      ? after === undefined
+        ? 0
+        : after - 1
+      : after === undefined
+        ? before + 1
+        : (before + after) / 2;
+  // Keys run out when a list has none yet, two entries share one, or a gap
+  // has been halved until no number fits in it.
+  const fits =
+    others.every(hasOrder) &&
+    (before === undefined || order > before) &&
+    (after === undefined || order < after);
+  if (!fits) {
+    others.forEach((other, i) => other.set("order", i));
+    order = at - 0.5;
+  }
+  item.set("order", order);
+}
+
+// Adds a new slide or box at `index` among the shown ones.
+function insertAt(
+  list: Y.Array<Y.Map<unknown>>,
+  item: Y.Map<unknown>,
+  index: number,
+) {
+  if (!shownIn(list).some(hasOrder)) {
+    list.insert(rawIndex(list, Math.max(0, index)), [item]);
+    return;
+  }
+  list.push([item]);
+  placeAt(list, item, index);
 }
 
 function dropRepeats(array: Y.Array<Y.Map<unknown>>) {
@@ -496,9 +571,8 @@ function dropRepeats(array: Y.Array<Y.Map<unknown>>) {
     if (items[i] instanceof Y.Map && !shown.has(items[i])) array.delete(i, 1);
 }
 
-// Deletes the copies nobody sees (see firstOfEachId). Otherwise deleting or
-// moving a slide or box would bring an old copy of it into view, and an
-// index into the deck wouldn't mean the same as it does in readDeck.
+// Deletes the copies nobody sees (see firstOfEachId). Otherwise deleting a
+// slide or box would bring an old copy of it into view.
 export function dropCopies(doc: Y.Doc): void {
   doc.transact(() => {
     dropRepeats(slidesArray(doc));
@@ -520,10 +594,6 @@ function rawIndex<T>(list: Y.Array<T>, shown: number): number {
     seen++;
   }
   return list.length;
-}
-
-function shownIndex<T>(list: Y.Array<T>, raw: number): number {
-  return list.slice(0, raw).filter((item) => item instanceof Y.Map).length;
 }
 
 export function findSlide(doc: Y.Doc, slideId: string) {
@@ -600,11 +670,7 @@ export function addSlide(
     const elements = new Y.Array<Y.Map<unknown>>();
     elements.push((options.elements ?? []).map(elementToYMap));
     slide.set("elements", elements);
-    const index =
-      options.index === undefined
-        ? slides.length
-        : rawIndex(slides, Math.max(0, options.index));
-    slides.insert(index, [slide]);
+    insertAt(slides, slide, options.index ?? slides.length);
     const made = options.note ? editorChange(doc, options.note) : null;
     if (made)
       for (const el of options.elements ?? []) recordMade(doc, el.id, made);
@@ -669,7 +735,7 @@ export function setTransitionEverywhere(
   transition: Transition,
 ): void {
   doc.transact(() => {
-    for (const slide of slidesArray(doc))
+    for (const slide of shownSlides(doc))
       slide.set("transition", transitionWithDefaults(transition));
   });
 }
@@ -715,10 +781,10 @@ export function duplicateSlide(doc: Y.Doc, slideId: string): string | null {
     dropCopies(doc);
     const found = findSlide(doc, slideId);
     if (!found) return;
-    const originals = boxesOf(found.slide).map(elementToJSON);
+    const originals = slideToJSON(found.slide).elements;
     const copies = originals.map((el) => copyElement(el, newId()));
     id = addSlide(doc, {
-      index: found.index + 1,
+      index: shownSlides(doc).indexOf(found.slide) + 1,
       background: found.slide.get("background") as string | undefined,
       notes: found.slide.get("notes") as string | undefined,
       transition: transitionOf(found.slide),
@@ -740,8 +806,6 @@ export function duplicateSlide(doc: Y.Doc, slideId: string): string | null {
   return id;
 }
 
-// A Yjs map can't be put back once it's removed, so a move removes the slide
-// and puts in a copy with the same ids. Suggestions for its boxes still apply.
 export function moveSlide(
   doc: Y.Doc,
   slideId: string,
@@ -749,28 +813,12 @@ export function moveSlide(
 ): boolean {
   let moved = false;
   doc.transact(() => {
-    dropCopies(doc);
     const found = findSlide(doc, slideId);
     if (!found) return;
-    const slides = slidesArray(doc);
-    const count = shownIndex(slides, slides.length);
-    const index = Math.max(0, Math.min(toIndex, count - 1));
-    if (index === shownIndex(slides, found.index)) return;
-    const elements = boxesOf(found.slide).map(elementToJSON);
-    const background = found.slide.get("background") as string | undefined;
-    const notes = found.slide.get("notes") as string | undefined;
-    const transition = transitionOf(found.slide);
-    const animations = animationsOf(found.slide);
-    slides.delete(found.index, 1);
-    addSlide(doc, {
-      id: slideId,
-      index,
-      background,
-      notes,
-      transition,
-      animations,
-      elements,
-    });
+    const shown = shownSlides(doc);
+    const index = Math.max(0, Math.min(toIndex, shown.length - 1));
+    if (index === shown.indexOf(found.slide)) return;
+    placeAt(slidesArray(doc), found.slide, index);
     moved = true;
   });
   return moved;
@@ -811,7 +859,7 @@ export function addElement(
       found.slide.set("elements", elements);
     }
     const el = { ...defaultElement(fields.type), ...fields, id };
-    elements.push([elementToYMap(el)]);
+    insertAt(elements, elementToYMap(el), elements.length);
     if (made) recordMade(doc, id, made);
     added = true;
   });
@@ -850,9 +898,11 @@ export function duplicateElement(doc: Y.Doc, elementId: string): string | null {
     if (!found) return;
     const el = elementToJSON(found.element);
     id = newId();
-    found.elements.push([
+    insertAt(
+      found.elements,
       elementToYMap({ ...copyElement(el, id), x: el.x + 20, y: el.y + 20 }),
-    ]);
+      found.elements.length,
+    );
     const made = editorChange(doc, "Duplicated");
     if (made) recordCopy(doc, el.id, id, ELEMENT_KEYS, ["x", "y"], made);
   });
@@ -860,7 +910,7 @@ export function duplicateElement(doc: Y.Doc, elementId: string): string | null {
 }
 
 // Moves a box in front of or behind others on its slide; the last box is on
-// top. Like moveSlide, it removes the box and puts in a copy with the same id.
+// top.
 export function moveElement(
   doc: Y.Doc,
   elementId: string,
@@ -868,16 +918,12 @@ export function moveElement(
 ): boolean {
   let moved = false;
   doc.transact(() => {
-    dropCopies(doc);
     const found = findElement(doc, elementId);
     if (!found) return;
-    const { elements } = found;
-    const count = shownIndex(elements, elements.length);
-    const index = Math.max(0, Math.min(toIndex, count - 1));
-    if (index === shownIndex(elements, found.index)) return;
-    const el = elementToJSON(found.element);
-    elements.delete(found.index, 1);
-    elements.insert(rawIndex(elements, index), [elementToYMap(el)]);
+    const shown = shownIn(found.elements);
+    const index = Math.max(0, Math.min(toIndex, shown.length - 1));
+    if (index === shown.indexOf(found.element)) return;
+    placeAt(found.elements, found.element, index);
     moved = true;
   });
   return moved;

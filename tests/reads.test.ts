@@ -23,6 +23,7 @@ import {
   setCell,
   setNotes,
   setTransition,
+  shownIn,
   shownSlides,
   type Slide,
   SLIDE_HEIGHT,
@@ -58,16 +59,6 @@ function elementToJSONBefore(el: Y.Map<unknown>): SlideElement {
   return withDefaults(json as Partial<SlideElement>);
 }
 
-function firstOfEachIdBefore(items: Y.Map<unknown>[]): Y.Map<unknown>[] {
-  const seen = new Set<unknown>();
-  return items.filter((item) => {
-    const id = item.get("id");
-    if (seen.has(id)) return false;
-    seen.add(id);
-    return true;
-  });
-}
-
 function readDeckBefore(doc: Y.Doc): Deck {
   const slides: Slide[] = [];
   for (const slide of shownSlides(doc)) {
@@ -82,9 +73,7 @@ function readDeckBefore(doc: Y.Doc): Deck {
       }),
       elements:
         elements instanceof Y.Array
-          ? firstOfEachIdBefore(
-              elements.toArray().filter((el) => el instanceof Y.Map),
-            ).map(elementToJSONBefore)
+          ? shownIn(elements).map(elementToJSONBefore)
           : [],
     });
   }

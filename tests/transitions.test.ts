@@ -1,7 +1,7 @@
 import JSZip from "jszip";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { morphFrame, transitionPlan } from "../src/client/transitionFrames";
+import { morphFrame, transitionPlan } from "../src/shared/transitionFrames";
 import { exportPptx } from "../src/server/export";
 import {
   addElement,
@@ -112,6 +112,19 @@ describe("transitions in the deck", () => {
     ).toBe(true);
     restoreVersion(doc, version, "Jordan");
     expect(byId(a)).toBe("vortex");
+  });
+
+  it("applies a transition to every slide past an entry that isn't one", () => {
+    const doc = new Y.Doc();
+    addSlide(doc);
+    // Any client can write one of these into the list.
+    slidesArray(doc).push(["junk" as never]);
+    addSlide(doc);
+    setTransitionEverywhere(doc, defaultTransition("fade"));
+    expect(readDeck(doc).slides.map((s) => s.transition.type)).toEqual([
+      "fade",
+      "fade",
+    ]);
   });
 
   it("says what a transition is, and what PowerPoint plays for a custom one", () => {

@@ -1,11 +1,9 @@
 import { useEffect, useState } from "react";
 import {
-  AGENT_IDLE_MS,
-  AGENT_LISTEN_MS,
   type AgentInfo,
   type AgentLook,
   agentDoing,
-  isWaiting,
+  fadeMs,
 } from "../shared/presence";
 import type { Proposal } from "../shared/proposals";
 import type { Presence } from "./useDeck";
@@ -14,7 +12,7 @@ import type { Presence } from "./useDeck";
 const REFRESH_MS = 15_000;
 const PANEL_ID = "agents-panel";
 
-export interface AgentRow {
+interface AgentRow {
   name: string;
   color: string;
   state: "working" | "listening" | "waiting" | "idle" | "never";
@@ -31,14 +29,19 @@ export interface AgentRow {
   waiting: number;
 }
 
+export function ago(at: number, now: number): string {
+  const minutes = Math.floor((now - at) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} h ago`;
+  return `${Math.floor(hours / 24)} days ago`;
+}
+
 export function lastActive(lastUsedAt: number | null, now: number): string {
   if (lastUsedAt === null) return "never used";
-  const minutes = Math.floor((now - lastUsedAt) / 60_000);
-  if (minutes < 1) return "active just now";
-  if (minutes < 60) return `last active ${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 48) return `last active ${hours} h ago`;
-  return `last active ${Math.floor(hours / 24)} days ago`;
+  const when = ago(lastUsedAt, now);
+  return when === "just now" ? "active just now" : `last active ${when}`;
 }
 
 // "3 agents working", or how many are working, listening and waiting.
@@ -109,13 +112,12 @@ export function agentRows(
       };
     }
     const { look, lastUsedAt } = agent;
-    const fadeMs = look && isWaiting(look) ? AGENT_LISTEN_MS : AGENT_IDLE_MS;
     if (
       look &&
       agent.deckId &&
       agent.deckId !== deckId &&
       lastUsedAt !== null &&
-      now - lastUsedAt < fadeMs
+      now - lastUsedAt < fadeMs(look)
     )
       return {
         ...base,
@@ -217,7 +219,18 @@ export function AgentsPanel({
               onClick={() => slideId && onShow(slideId)}
             >
               <span className="agent-dot" style={{ background: row.color }} />
-              <span className="agent-name">{row.name}</span>
+              {slideId ? (
+                // A button so the keyboard reaches it; its click goes on to
+                // the row.
+                <button
+                  className="row-button agent-name"
+                  aria-label={`${row.name}: go to the slide it's on`}
+                >
+                  {row.name}
+                </button>
+              ) : (
+                <span className="agent-name">{row.name}</span>
+              )}
               {row.waiting > 0 && (
                 <span
                   className="agent-waiting"
@@ -226,7 +239,8 @@ export function AgentsPanel({
                   {row.waiting}
                 </span>
               )}
-              <span className="agent-doing">
+              {/* In full, since a long one is cut short. */}
+              <span className="agent-doing" title={row.text}>
                 {row.text}
                 {row.deckId && (
                   <>

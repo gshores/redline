@@ -155,6 +155,14 @@ describe("change sets", () => {
     expect(
       changeSetProblem(doc, [{ kind: "addSlide", ref: before.slides[0].id }]),
     ).toMatch(/already taken/);
+    // A box's ref names it for animations, so two boxes can't share one.
+    const slideId = before.slides[0].id;
+    expect(
+      changeSetProblem(doc, [
+        { kind: "addElement", slideId, element: box, ref: "badge" },
+        { kind: "addElement", slideId, element: box, ref: "badge" },
+      ]),
+    ).toMatch(/^Edit 2: the ref "badge" is already taken/);
     expect(
       staleReason(doc, {
         kind: "changeSet",

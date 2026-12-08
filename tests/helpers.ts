@@ -32,23 +32,40 @@ export function saved(...agents: (typeof CLAUDE)[]): AgentToken[] {
   }));
 }
 
-export interface Shown {
+interface Shown {
   deckId: string;
   agent: string;
   look: AgentLook;
 }
 
+// Decks in memory, starting with "demo", which a person has open, so tools
+// that leave out `deck` use it. `open` says who has each deck open. Unlike
+// real ones, any deck with a plain id can be opened, and is made then.
 export function memoryDecks(): DeckSource & {
   docs: Map<string, Y.Doc>;
   shown: Shown[];
+  open: Map<string, string[]>;
 } {
-  const docs = new Map<string, Y.Doc>();
+  const demo = new Y.Doc();
+  seedDemoDeck(demo);
+  const docs = new Map([["demo", demo]]);
   const shown: Shown[] = [];
+  const open = new Map([["demo", ["Pat"]]]);
   return {
     docs,
     shown,
+    open,
     deckIds() {
       return [...docs.keys()].sort();
+    },
+    has(deckId) {
+      return /^[a-z0-9-]{1,64}$/.test(deckId);
+    },
+    people(deckId) {
+      return open.get(deckId) ?? [];
+    },
+    changedAt() {
+      return 0;
     },
     showAgent(deckId, _tokenId, agent, look) {
       shown.push({ deckId, agent: agent.name, look });
@@ -73,6 +90,8 @@ export async function startMcpOnly(
   const app = express();
   app.use(mcpRouter(tokens, decks));
   const server = app.listen(0);
+  // Like the real server, so a slow test doesn't drop an agent's connection.
+  server.keepAliveTimeout = 65_000;
   await new Promise((resolve) => server.once("listening", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
   return { url, close: () => new Promise((r) => server.close(r)) };

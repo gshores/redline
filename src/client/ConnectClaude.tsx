@@ -3,9 +3,19 @@ import type { AgentInfo } from "../shared/presence";
 import { lastActive } from "./AgentsPanel";
 import { dismisses } from "./dismiss";
 
+// How to name the deck to Claude. Its id too, as two decks may share a name.
+function deckName(title: string, deckId: string) {
+  return title === deckId ? `"${deckId}"` : `"${title}" (id ${deckId})`;
+}
+
+// What to tell Claude so it works on this deck.
+export function workOnPrompt(title: string, deckId: string) {
+  return `Work on the Redline deck ${deckName(title, deckId)}.`;
+}
+
 // What to tell Claude so it keeps answering requests from the Ask Claude panel.
-function askLoopPrompt(deckId: string) {
-  return `Watch the Redline deck "${deckId}" for requests: call wait_for_request, claim_request the one you get, read the deck, propose edits with its requestId, then finish_request with a short note. Repeat until I stop you.`;
+export function askLoopPrompt(title: string, deckId: string) {
+  return `Watch the Redline deck ${deckName(title, deckId)} for requests: call wait_for_request, claim_request the one you get, read the deck, propose edits with its requestId, then finish_request with a short note. Repeat until I stop you.`;
 }
 
 function CopyLine({ text }: { text: string }) {
@@ -23,10 +33,11 @@ function CopyLine({ text }: { text: string }) {
 export function ConnectClaude(props: {
   me: string;
   deckId: string;
+  deckTitle: string;
   mine: string[];
   onMine: (name: string, mine: boolean) => void;
 }) {
-  const { me, deckId, mine, onMine } = props;
+  const { me, deckId, deckTitle, mine, onMine } = props;
   const [open, setOpen] = useState(false);
   const [command, setCommand] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -153,10 +164,17 @@ export function ConnectClaude(props: {
               </>
             )}
           </section>
+          <section>
+            <h4>Point it at this deck</h4>
+            <p className="hint">
+              Once it's connected, start with this, then say what you want:
+            </p>
+            <CopyLine text={workOnPrompt(deckTitle, deckId)} />
+          </section>
           <details>
             <summary>Have it answer Ask Claude requests</summary>
             <p className="hint">Tell it this, and it keeps watching:</p>
-            <CopyLine text={askLoopPrompt(deckId)} />
+            <CopyLine text={askLoopPrompt(deckTitle, deckId)} />
           </details>
           {connected.length > 0 && (
             <section>

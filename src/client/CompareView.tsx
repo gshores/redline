@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   currentVersion,
@@ -19,6 +19,7 @@ import { cellName, type Deck } from "../shared/deck";
 import type { Proposal } from "../shared/proposals";
 import { renderSlideSvg } from "../shared/render";
 import type { Version } from "../shared/versions";
+import { useModal } from "./modal";
 
 export const NOW = "now";
 
@@ -42,7 +43,7 @@ export function Svg({ svg, className }: { svg: string; className?: string }) {
   );
 }
 
-export function Suggestions({ list }: { list: Proposal[] | undefined }) {
+function Suggestions({ list }: { list: Proposal[] | undefined }) {
   return (list ?? []).map((p) => (
     <div key={p.id} className="compare-by">
       Suggested by <b style={{ color: p.agent.color }}>{p.agent.name}</b>: “
@@ -160,16 +161,21 @@ export function CompareView({
     if (next) setSlideId(next.id);
   };
 
+  const dialog = useRef<HTMLDivElement>(null);
+  useModal(dialog);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // The editor's keys (nudge, delete, undo) listen on the window, and
       // shouldn't change the deck hidden behind the comparison.
       e.stopPropagation();
       if (e.target instanceof HTMLSelectElement) return;
+      // Space on a button or checkbox presses it.
+      const onControl = (e.target as Element).closest("button, a, input");
       if (e.key === "Escape") onClose();
       else if (e.key === "ArrowRight" || e.key === "ArrowDown") step(1);
       else if (e.key === "ArrowLeft" || e.key === "ArrowUp") step(-1);
-      else if (e.key === " " && !sideBySide) setShowAfter(!showAfter);
+      else if (e.key === " " && !sideBySide && !onControl)
+        setShowAfter(!showAfter);
       else return;
       e.preventDefault();
     };
@@ -210,7 +216,14 @@ export function CompareView({
   };
 
   return createPortal(
-    <div className="compare" role="dialog" aria-label="Compare versions">
+    <div
+      ref={dialog}
+      className="compare"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Compare versions"
+      tabIndex={-1}
+    >
       <header className="compare-bar">
         <label>
           From

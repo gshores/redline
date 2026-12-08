@@ -426,13 +426,15 @@ describe("agent speed-ups keep the same results", () => {
 function changeSetProblemBefore(doc: Y.Doc, ops: ProposalOp[]) {
   const refs = new Set<string>();
   for (const [i, op] of ops.entries()) {
-    if (op.kind === "addSlide" && op.ref !== undefined) {
-      if (refs.has(op.ref) || findSlide(doc, op.ref))
-        return `Edit ${i + 1}: the ref "${op.ref}" is already taken.`;
-      refs.add(op.ref);
-    }
-    if (op.kind === "addElement" && op.ref !== undefined) {
-      if (refs.has(op.ref))
+    if (
+      (op.kind === "addSlide" || op.kind === "addElement") &&
+      op.ref !== undefined
+    ) {
+      if (
+        refs.has(op.ref) ||
+        findSlide(doc, op.ref) ||
+        findElement(doc, op.ref)
+      )
         return `Edit ${i + 1}: the ref "${op.ref}" is already taken.`;
       refs.add(op.ref);
     }

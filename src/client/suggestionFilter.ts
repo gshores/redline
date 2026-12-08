@@ -3,7 +3,7 @@ import type { Proposal } from "../shared/proposals";
 import { touchedSlides } from "../shared/preview";
 
 // Whose suggestions to show: everyone's, my own agents', or one agent's.
-export type Whose = "all" | "mine" | { agent: string };
+type Whose = "all" | "mine" | { agent: string };
 
 export interface SuggestionFilter {
   whose: Whose;

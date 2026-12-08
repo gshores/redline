@@ -10,7 +10,7 @@ import { listVersions } from "../shared/versions";
 import { exportPptx } from "./export";
 import { knownHost, passcodeGate, sameSite } from "./hosting";
 import { createImages } from "./images";
-import { mcpRouter } from "./mcp";
+import { listDecks, mcpRouter } from "./mcp";
 import { oauthRouter, resourceMetadataUrl } from "./oauth";
 import { createSync, DECK_ID } from "./sync";
 import { createLastUsed, readTokens, tokenRouter } from "./tokens";
@@ -43,6 +43,10 @@ export function createApp({ dataDir, origin, passcode }: AppOptions) {
   // Behind a tunnel or proxy on this machine, so rate limits see who's asking.
   app.set("trust proxy", "loopback");
   const httpServer = createServer(app);
+  // Node closes idle connections after 5 s, but tunnels and agents reuse them
+  // for longer, so a request can land on a socket that's just closing.
+  httpServer.keepAliveTimeout = 65_000;
+  httpServer.headersTimeout = 66_000;
   const sync = createSync(dataDir);
   const images = createImages(dataDir);
   const gate = passcode
@@ -51,6 +55,7 @@ export function createApp({ dataDir, origin, passcode }: AppOptions) {
   const signIn = appsCanSignIn(origin);
   const lastUsed = createLastUsed(tokensFile);
   const forUs = knownHost(origin);
+  const fromUs = sameSite(origin);
 
   // So no other site can frame the editor, the passcode page or the page
   // that allows an app, and trick someone into clicking.
@@ -61,6 +66,13 @@ export function createApp({ dataDir, origin, passcode }: AppOptions) {
   app.use((req, res, next) => {
     if (forUs(req)) return next();
     res.status(403).send("Redline doesn't answer to that address.");
+  });
+  // Without a passcode, any page the person visits could otherwise make
+  // tokens or fill the disk with pictures.
+  app.use("/api", (req, res, next) => {
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method) || fromUs(req))
+      return next();
+    res.status(403).json({ error: "Only Redline's own pages can do that." });
   });
   if (gate) app.use(gate.router);
   if (signIn)
@@ -102,6 +114,23 @@ export function createApp({ dataDir, origin, passcode }: AppOptions) {
         .withDeck(deckId, (doc) => releaseAbandoned(doc, lastActive))
         .catch(() => {});
   }, CLAIM_CHECK_MS).unref();
+
+  app.get("/api/decks", async (_req, res) => {
+    res.json(await listDecks(sync.decks));
+  });
+  app.post("/api/decks", express.json(), (req, res) => {
+    const title: unknown = req.body?.title;
+    if (typeof title !== "string" || !title.trim()) {
+      res.status(400).json({ error: "Give the deck a name." });
+      return;
+    }
+    const id = sync.createDeck(title);
+    if (!id) {
+      res.status(507).json({ error: "There's no room for more decks." });
+      return;
+    }
+    res.json({ id });
+  });
 
   app.get("/api/decks/:deck/export.pptx", async (req, res) => {
     const deckId = req.params.deck;
@@ -155,9 +184,29 @@ export function createApp({ dataDir, origin, passcode }: AppOptions) {
     res.type("html").attachment(`${deckId}-review.html`).send(html);
   });
 
+  // Express's own error page shows a stack trace with this machine's paths
+  // unless NODE_ENV is production, which `npm start` doesn't set.
+  app.use(
+    (
+      err: { status?: unknown },
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction,
+    ) => {
+      if (res.headersSent) return next(err);
+      const status = typeof err?.status === "number" ? err.status : 500;
+      res.status(status).json({
+        error:
+          status < 500
+            ? "Redline couldn't read that request."
+            : "Something went wrong in Redline.",
+      });
+    },
+  );
+
   sync.attach(
     httpServer,
-    (req) => forUs(req) && sameSite(req) && (gate?.signedIn(req) ?? true),
+    (req) => forUs(req) && fromUs(req) && (gate?.signedIn(req) ?? true),
   );
   return { app, httpServer, sync, tokensFile, gated: gate !== null, signIn };
 }

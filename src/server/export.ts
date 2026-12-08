@@ -5,6 +5,7 @@ import {
   type ElementType,
   isLine,
   type Slide,
+  type SlideElement,
 } from "../shared/deck";
 import { cornerRadius, layoutText, TEXT_PADDING } from "../shared/render";
 import { type ShapeTarget, timingXml } from "../shared/animationXml";
@@ -16,6 +17,49 @@ const PX_PER_INCH = 96;
 const PT_PER_PX = 0.75;
 
 const inches = (px: number) => px / PX_PER_INCH;
+
+// The most a box may hold, far past any slide. PowerPoint refuses a file
+// with sizes past what its format holds, like Infinity, and the editor
+// can't draw them either.
+export const MAX_PX = 100_000;
+export const MAX_FONT_SIZE = 1000;
+export const MAX_STROKE_WIDTH = 1000;
+
+function clamp(n: number, min: number, max: number) {
+  return Number.isNaN(n) ? min : Math.min(max, Math.max(min, n));
+}
+
+// Agents can only propose numbers within the limits above, but people and
+// imported files can write any.
+function exportable(el: SlideElement): SlideElement {
+  return {
+    ...el,
+    x: clamp(el.x, -MAX_PX, MAX_PX),
+    y: clamp(el.y, -MAX_PX, MAX_PX),
+    w: clamp(el.w, 0, MAX_PX),
+    h: clamp(el.h, 0, MAX_PX),
+    // PowerPoint's smallest font is 1 pt.
+    fontSize: clamp(el.fontSize, 1 / PT_PER_PX, MAX_FONT_SIZE),
+    strokeWidth: clamp(el.strokeWidth, 0, MAX_STROKE_WIDTH),
+    radius: clamp(el.radius, 0, MAX_PX),
+    rotation: Number.isFinite(el.rotation) ? el.rotation % 360 : 0,
+  };
+}
+
+// pptxgenjs writes a font's name into the XML as it is.
+function escapeXml(text: string) {
+  return text.replace(
+    /[&<>"']/g,
+    (c) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&apos;",
+      })[c]!,
+  );
+}
 
 // pptxgenjs takes "RRGGBB" only.
 function hex(color: string): string | undefined {
@@ -157,7 +201,8 @@ export async function exportPptx(
     if (background && background !== "FFFFFF")
       out.background = { color: background };
     if (slide.notes) out.addNotes(xmlSafe(slide.notes));
-    for (const [i, el] of slide.elements.entries()) {
+    for (const [i, box] of slide.elements.entries()) {
+      const el = exportable(box);
       const fill = el.fill === "none" ? undefined : hex(el.fill);
       const stroke = el.stroke === "none" ? undefined : hex(el.stroke);
       const transparency =
@@ -250,7 +295,7 @@ export async function exportPptx(
             : undefined,
         line,
         color: hex(el.color) ?? "000000",
-        fontFace: el.font,
+        fontFace: escapeXml(xmlSafe(el.font)),
         fontSize: el.fontSize * PT_PER_PX,
         bold: el.bold,
         italic: el.italic,

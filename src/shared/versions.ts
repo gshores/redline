@@ -5,6 +5,7 @@ import {
   addSlide,
   addTable,
   type Deck,
+  deleteSlide,
   dropCopies,
   ELEMENT_KEYS,
   hasAllFields,
@@ -372,7 +373,7 @@ export function restoreSlide(
       restoredBy,
       { auto: true },
     );
-    if (now >= 0) slidesArray(doc).delete(now, 1);
+    deleteSlide(doc, slideId);
     putSlide(doc, slide, index);
     creditRestore(
       doc,

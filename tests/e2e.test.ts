@@ -513,6 +513,52 @@ describe("a group making a deck together", () => {
       client.callTool({ name: "read_deck", arguments: { deck: "trip" } }),
     ).rejects.toThrow();
   });
+
+  it("asks for another name when an app signs in again under a revoked one", async () => {
+    const { base } = await startRedline();
+    const { browser } = await signIn(base);
+    await connectApp(base, browser, "Sam's Claude");
+    const listed = (await (await browser("/api/tokens")).json()) as {
+      id: string;
+    }[];
+    await browser(`/api/tokens/${listed[0].id}`, { method: "DELETE" });
+
+    const signing = appSignIn();
+    const url = new URL(`${base}/mcp`);
+    const transport = new StreamableHTTPClientTransport(url, {
+      authProvider: signing.provider,
+    });
+    await expect(
+      new Client({ name: "app", version: "1.0.0" }).connect(transport),
+    ).rejects.toThrow(/Unauthorized/);
+    const sentTo = signing.sentTo()!;
+    const page = await (await browser(sentTo.pathname + sentTo.search)).text();
+    const allow = (html: string, name: string) =>
+      browser("/oauth/allow", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          request: html.match(/name="request" value="([^"]+)"/)![1],
+          allow: "yes",
+          name,
+        }),
+      });
+    const refused = await allow(page, "Sam's Claude");
+    expect(refused.status).toBe(200);
+    const again = await refused.text();
+    expect(again).toContain(
+      "&#34;Sam&#39;s Claude&#34; was the name of a token that was revoked",
+    );
+    const allowed = await allow(again, "Sam's new Claude");
+    expect(allowed.status).toBe(302);
+    await transport.finishAuth(
+      new URL(allowed.headers.get("location")!).searchParams.get("code")!,
+    );
+    const names = (await (await browser("/api/tokens")).json()) as {
+      name: string;
+    }[];
+    expect(names.map((t) => t.name)).toEqual(["Sam's new Claude"]);
+  });
 });
 
 // Sends the path exactly as written; fetch would tidy away `%2e%2e`.
@@ -543,6 +589,47 @@ describe("the passcode", () => {
       "/token/",
     ])
       expect([path, await rawGet(redline.base, path)]).toEqual([path, 401]);
+  });
+
+  it("keeps the list of decks, and making one, to people signed in", async () => {
+    const { base } = await startRedline();
+    expect((await fetch(`${base}/api/decks`)).status).toBe(401);
+  });
+});
+
+describe("switching decks in the editor", () => {
+  it("makes a named deck, which an agent can then name too", async () => {
+    const { base } = await startRedline();
+    const { browser, cookie } = await signIn(base);
+    await openDeck(base, cookie);
+    const make = (title: unknown) =>
+      browser("/api/decks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title }),
+      });
+
+    expect((await make("  ")).status).toBe(400);
+    const made = (await (await make("Board Update")).json()) as { id: string };
+    expect(made.id).toBe("board-update");
+
+    const listed = (await (await browser("/api/decks")).json()) as {
+      deck: string;
+      title: string;
+      slides: number;
+    }[];
+    expect(listed.map((d) => [d.deck, d.title, d.slides])).toEqual([
+      ["board-update", "Board Update", 1],
+      ["trip", "trip", 3],
+    ]);
+
+    const { client } = await connectApp(base, browser, "Sam's Claude");
+    const read = await callJson<{ deck: string; title: string }>(
+      client,
+      "read_deck",
+      { deck: "board update", outline: true },
+    );
+    expect(read).toMatchObject({ deck: "board-update", title: "Board Update" });
   });
 });
 

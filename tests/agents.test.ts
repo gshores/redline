@@ -273,6 +273,7 @@ describe("suggestions arriving", () => {
     color: "#000000",
     summary: id,
     slides: [],
+    revision: false,
   });
 
   it("shows each agent's newest note, two at most, and counts the rest", () => {
@@ -314,6 +315,7 @@ describe("suggestions arriving", () => {
         color: SAM.color,
         summary: "Shorter title",
         slides: [{ id: deck.slides[1].id, number: 2, isNew: false }],
+        revision: false,
       },
     ]);
     expect(newArrivals(seen, listProposals(doc), deck)).toEqual([]);

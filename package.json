@@ -4,13 +4,15 @@
   "scripts": {
     "dev": "tsx watch --clear-screen=false src/server/index.ts",
     "build": "vite build",
-    "start": "vite build && tsx src/server/index.ts --production",
+    "start": "npm run build && tsx src/server/index.ts --production",
     "test": "vitest run",
     "test:fuzz": "vitest run --mode fuzz --silent=false tests/convergence.test.ts",
     "bench": "node --expose-gc --import tsx bench/bench.ts",
     "bench:compare": "tsx bench/compare.ts",
     "bench:diff": "tsx bench/diff.ts",
-    "lint": "prettier --check . && eslint . && tsc"
+    "lint": "prettier --check . && eslint . && tsc",
+    "coverage": "vitest run --coverage --testTimeout=120000",
+    "test:browser": "vitest run --mode browser"
   },
   "license": "MIT",
   "description": "Live slide editor where agents only propose edits",
@@ -37,7 +39,9 @@
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.3.0",
+    "@vitest/coverage-v8": "5.1.2",
     "eslint": "^10.16.0",
+    "fast-check": "4.11.0",
     "globals": "^17.14.0",
     "prettier": "^3.10.1",
     "tsx": "^4.23.15",

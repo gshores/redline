@@ -7,6 +7,7 @@ import {
   getElement,
   readDeck,
   setCell,
+  slidesArray,
   updateElement,
 } from "../src/shared/deck";
 import {
@@ -258,6 +259,19 @@ describe("restoreSlide", () => {
     expect(listVersions(doc)[0].deck.slides[1].elements[0].text).toBe(
       "Changed",
     );
+  });
+
+  it("replaces the right slide when the list holds an entry that isn't one", () => {
+    const { doc } = demo();
+    const [first, second] = readDeck(doc).slides;
+    const id = saveVersion(doc, "Start", "Jordan");
+    updateElement(doc, second.elements[0].id, { text: "Changed" });
+    // Any client can write one of these into the list.
+    slidesArray(doc).insert(0, ["junk" as never]);
+    expect(restoreSlide(doc, id, second.id, "Sam")).toBe(true);
+    const slides = readDeck(doc).slides;
+    expect(slides[0]).toEqual(first);
+    expect(slides[1]).toEqual(second);
   });
 
   it("is one transaction, live for everyone", () => {

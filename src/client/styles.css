@@ -136,9 +136,21 @@ input[type="color"] {
 
 button:focus-visible,
 a.button:focus-visible,
-.thumb:focus-visible {
+.step-row:focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: 2px;
+}
+
+/* Inside the image: outside, it would hide in the open slide's blue outline. */
+.thumb-image:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
+}
+
+/* Dialogs take focus as they open, without a ring around the whole page. */
+.compare:focus,
+.slideshow:focus {
+  outline: none;
 }
 
 .app {
@@ -186,19 +198,69 @@ header {
   display: block;
 }
 
-.deck-name {
+.deck-menu {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
-  color: var(--muted);
-  font-size: 13px;
+  min-width: 0;
 }
 
-.deck-name::before {
+.deck-menu::before {
   content: "";
   width: 1px;
   height: 18px;
   background: var(--line-strong);
+}
+
+.deck-button {
+  gap: 6px;
+  max-width: 280px;
+  border-color: transparent;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.deck-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deck-menu .popover {
+  left: 10px;
+  right: auto;
+  width: 360px;
+}
+
+.deck-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.deck-list a {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  color: inherit;
+  text-decoration: none;
+}
+
+.deck-list a:hover {
+  background: #f3f4f6;
+}
+
+.deck-list a[aria-current="page"] {
+  background: #eff6ff;
+  box-shadow: inset 3px 0 0 var(--blue);
+}
+
+.deck-list .deck-title {
+  font-weight: 500;
 }
 
 /* Who's here, people and agents, is the live heart of Redline: this strip
@@ -275,7 +337,8 @@ header {
 }
 
 .person.agent.listening::before,
-.person.agent.waiting::before {
+.person.agent.waiting::before,
+.person.agent.revising::before {
   content: "";
   width: 7px;
   height: 7px;
@@ -292,7 +355,8 @@ header {
 }
 
 .agent-dot.listening,
-.agent-dot.waiting {
+.agent-dot.waiting,
+.agent-dot.revising {
   animation: breathe 1.6s ease-in-out infinite;
 }
 
@@ -967,6 +1031,8 @@ input.me {
   font-weight: 600;
   text-align: center;
   border-radius: 999px;
+  height: 16px;
+  border: 0;
   padding: 0 5px;
   box-shadow: 0 0 0 2px #fff;
   cursor: pointer;
@@ -1033,6 +1099,8 @@ input.me {
   font-weight: 700;
   text-align: center;
   line-height: 16px;
+  border: 0;
+  padding: 0;
   box-shadow: 0 0 0 2px #fff;
   cursor: pointer;
 }
@@ -1192,6 +1260,7 @@ button.slide-menu-button {
   padding: 32px 40px;
   overflow: hidden;
   background: var(--canvas);
+  position: relative;
 }
 
 .stage {
@@ -1331,6 +1400,21 @@ button.status-issues:hover {
   cursor: move;
 }
 
+/* Dashed, as the box's selection outline is solid. --px keeps it the same
+   width however small the slide is drawn. */
+.hit:focus-visible {
+  outline: calc(2px * var(--px)) dashed var(--blue);
+  outline-offset: calc(4px * var(--px));
+}
+
+/* A drag on a touch screen moves the box, not the page. */
+.hit,
+.handle,
+.resize,
+.rotate-handle {
+  touch-action: none;
+}
+
 .selection {
   position: absolute;
   border: 2px solid var(--blue);
@@ -1397,7 +1481,8 @@ button.status-issues:hover {
 }
 
 .agent-look.reading .peer-selection,
-.agent-look.checking .peer-selection {
+.agent-look.checking .peer-selection,
+.agent-look.revising .peer-selection {
   border-style: dashed;
 }
 
@@ -1408,10 +1493,6 @@ button.status-issues:hover {
   to {
     box-shadow: 0 0 0 16px transparent;
   }
-}
-
-.canvas-area {
-  position: relative;
 }
 
 /* Suggestions that just came in, and the slide each landed on. */
@@ -1827,6 +1908,61 @@ button.swatch.on {
   margin: 6px 0;
 }
 
+/* A suggestion rejected with a note, folded down to the note and what its
+   agent is doing with it, until the revision takes its place. */
+.sent-back {
+  border: 1px solid var(--line);
+  border-left: 4px solid;
+  border-radius: var(--radius);
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  background: var(--subtle);
+  font-size: 12px;
+}
+
+.sent-back .who {
+  font-weight: 600;
+}
+
+.sent-back .summary {
+  color: #374151;
+}
+
+.note-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.sent-back.unread .note-status,
+.sent-back.dropped .note-status {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.note-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+/* The revision that answers a note, as it takes the note's place. */
+.proposal.answers-note {
+  animation: answers-note 2s ease-out;
+}
+
+@keyframes answers-note {
+  from {
+    background: #eff6ff;
+    box-shadow: 0 0 0 3px #bfdbfe;
+  }
+}
+
 .reject-note {
   display: flex;
   flex: 1;
@@ -1946,19 +2082,6 @@ button.swatch.on {
   font-size: 12px;
   color: var(--muted);
   margin: 0 0 8px;
-}
-
-button.link {
-  border: 0;
-  background: none;
-  padding: 0;
-  color: var(--blue);
-  font: inherit;
-  cursor: pointer;
-}
-
-button.link:hover {
-  text-decoration: underline;
 }
 
 .request {
@@ -2216,6 +2339,7 @@ button.link:hover {
 }
 
 .version-name {
+  display: block;
   font-size: 13px;
   font-weight: 600;
   word-break: break-word;
@@ -2227,6 +2351,7 @@ button.link:hover {
 }
 
 .version-meta {
+  display: block;
   font-size: 11px;
   color: var(--muted);
 }
@@ -2321,7 +2446,7 @@ button.link:hover {
   align-items: center;
   justify-content: center;
   border: 1.5px dashed #9ca3af;
-  color: #9ca3af;
+  color: var(--muted);
   text-align: center;
   overflow: hidden;
 }
@@ -2473,12 +2598,14 @@ button.link {
   padding: 0;
   border: 0;
   background: none;
+  font: inherit;
   font-size: 12px;
   font-weight: 600;
   color: var(--blue);
   justify-content: flex-start;
   text-align: left;
   white-space: normal;
+  cursor: pointer;
 }
 
 button.link:hover {
@@ -2516,8 +2643,12 @@ button.link:hover {
   .live-strip .person.agent,
   .person.agent.listening::before,
   .person.agent.waiting::before,
+  .person.agent.revising::before,
   .agent-dot.listening,
   .agent-dot.waiting,
+  .agent-dot.revising,
+  .note-dot,
+  .proposal.answers-note,
   .thumb .who.agent,
   .thumb.landed,
   .agent-look .peer-selection,
@@ -3051,4 +3182,26 @@ button.animation-mark:hover {
 .crashed pre {
   white-space: pre-wrap;
   color: #64748b;
+}
+
+/* What clicking a row does, as a button so the keyboard reaches it too. It
+   looks like the text it holds. Last, to win over ".issue button". */
+button.row-button,
+button.version-head {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: inherit;
+  font-weight: inherit;
+  text-align: left;
+  white-space: normal;
+}
+
+button.row-button.agent-name {
+  white-space: nowrap;
 }

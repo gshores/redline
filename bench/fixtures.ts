@@ -11,7 +11,7 @@ import { rng, type Rng } from "../tests/random";
 // Imports a file of the code being timed, by its path from the repo root.
 export type Load = <T>(path: string) => Promise<T>;
 
-export interface Model {
+interface Model {
   deck: typeof DeckModule;
   links: typeof LinksModule;
   proposals: typeof ProposalsModule;
@@ -59,7 +59,7 @@ export function pinned<T>(seed: number, build: () => T): T {
 
 // Fixtures are built by client 1 and copies edited by client 2: Yjs would
 // pick a new random id for a copy still using the one it was built with.
-export function newDoc(clientID = 1): Y.Doc {
+function newDoc(clientID = 1): Y.Doc {
   const doc = new Y.Doc();
   doc.clientID = clientID;
   return doc;
@@ -156,7 +156,7 @@ function updateOp(m: Model, doc: Y.Doc, r: Rng, text: string) {
 
 // What an agent writes for a transition of its own: a few KB of drawing
 // code, which every saved version of the deck copies.
-export const CODE_SOURCE =
+const CODE_SOURCE =
   "function frame(t, scene) {\n  const ctx = scene.ctx;\n  ctx.drawImage(scene.from, 0, 0);\n" +
   Array.from(
     { length: 40 },

@@ -23,4 +23,19 @@ describe("a review card's lines", () => {
       `x: ${box.x} → ${box.x + 10}`,
     ]);
   });
+
+  it("says the box is gone rather than reading undefined", () => {
+    const doc = new Y.Doc();
+    seedDemoDeck(doc);
+    const deck = readDeck(doc);
+    const op = {
+      kind: "updateElement",
+      elementId: "gone",
+      baseVersion: "",
+      changes: { x: 120 },
+    } as ProposalOp;
+    expect(describeOp(new Map(), op, [], 0, deck, [op])).toEqual([
+      "Changes a box that's been deleted",
+    ]);
+  });
 });

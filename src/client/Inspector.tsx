@@ -252,6 +252,7 @@ export function SlideSettings({
               style={{ background: color }}
               title={color}
               aria-label={`Background ${color}`}
+              aria-pressed={slide.background === color}
               onClick={() => setBackground(doc, slide.id, color)}
             />
           ))}
@@ -259,6 +260,7 @@ export function SlideSettings({
             type="color"
             value={slide.background}
             title="Any color"
+            aria-label="Background, any color"
             onChange={(e) => setBackground(doc, slide.id, e.target.value)}
           />
         </span>

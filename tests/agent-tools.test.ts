@@ -406,7 +406,10 @@ describe("agent tools", () => {
     const found = await callJson<{ deck: string }[]>(client, "list_decks");
     expect(found.find((d) => d.deck === "busy")).toEqual({
       deck: "busy",
+      title: "busy",
       slides: 3,
+      people: [],
+      changedAt: new Date(0).toISOString(),
       openRequests: 1,
       pendingProposals: 2,
       yourPendingProposals: 1,
@@ -415,9 +418,9 @@ describe("agent tools", () => {
       openRequests: 0,
       pendingProposals: 0,
     });
-    expect(found.map((d) => d.deck)).toEqual(
-      [...found.map((d) => d.deck)].sort(),
-    );
+    expect(found.find((d) => d.deck === "demo")).toMatchObject({
+      people: ["Pat"],
+    });
   });
 
   it("waits for a person to accept or reject its proposals", async () => {

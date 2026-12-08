@@ -1,10 +1,10 @@
-import type { Slide, SlideElement } from "../shared/deck";
+import type { Slide, SlideElement } from "./deck";
 import {
   defaultTransition,
   morphPairs,
   type Transition,
   type TransitionType,
-} from "../shared/transitions";
+} from "./transitions";
 
 // How a transition plays, as layers stacked on a black stage: each draws
 // the old slide, the new one or plain white, and has a transform, clip
@@ -17,7 +17,7 @@ import {
 // spirit but not frame for frame. The exported file names the transition,
 // and PowerPoint plays its own.
 
-export interface Layer {
+interface Layer {
   show: "from" | "to" | "white";
   // transform-origin, fixed for the whole transition.
   origin: string;
@@ -33,7 +33,7 @@ export interface Frame {
   zIndex: number;
 }
 
-export interface Plan {
+interface Plan {
   layers: Layer[];
   frame: (t: number) => Frame[];
 }

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
+import { animationsWithDefaults } from "../src/shared/animations";
 import { blameOf } from "../src/shared/blame";
 import {
   addElement,
@@ -288,6 +289,8 @@ describe("taking part of a change set", () => {
       "3",
       "4",
     ]);
+    // A part it doesn't have, from a card drawn before a revision, is ignored.
+    expect(togglePart(p.op, withoutSlide, "9")).toBe(withoutSlide);
   });
 
   it("lets a person leave out a stale edit instead of overriding it", () => {
@@ -303,6 +306,36 @@ describe("taking part of a change set", () => {
     expect(listVersions(doc)[0].name).toBe(
       "Before Claude's suggestion: Tidy up (took edit 1, edit 3, edit 4; left edit 2)",
     );
+  });
+
+  it("won't animate a box it isn't taking", () => {
+    const { doc, slideId } = deckWithBox();
+    const p = addProposal(doc, claude, "Chart", {
+      kind: "changeSet",
+      ops: [
+        {
+          kind: "addElement",
+          slideId,
+          ref: "chart",
+          element: { type: "text", text: "Chart" },
+        },
+        {
+          kind: "setAnimations",
+          slideId,
+          animations: animationsWithDefaults([
+            { elementId: "chart", effect: "fade" },
+          ]),
+        },
+      ],
+    });
+    expect(acceptProposal(doc, p.id, "Jordan", { take: ["2"] })).toEqual({
+      ok: false,
+      reason: "Edit 2 animates the box edit 1 adds.",
+    });
+    expect(readDeck(doc).slides[0].animations).toEqual([]);
+    // Ticking the animation ticks the box; unticking the box unticks it.
+    expect(togglePart(p.op, [], "2")).toEqual(["1", "2"]);
+    expect(togglePart(p.op, ["1", "2"], "1")).toEqual([]);
   });
 
   it("previews only the ticked parts", () => {

@@ -27,6 +27,7 @@ import {
   renderSlideSvg,
   TEXT_PADDING,
 } from "../shared/render";
+import { NAMES } from "./Inspector";
 import { inkOn, peerKey } from "./LiveActivity";
 import { onOthersPresence, type Presence, presenceLabel } from "./useDeck";
 
@@ -70,6 +71,14 @@ function turn(
 }
 
 const center = (el: SlideElement) => [el.x + el.w / 2, el.y + el.h / 2];
+
+const hasText = (el: SlideElement) => el.type !== "image" && !isLine(el.type);
+
+// What a screen reader calls a box: its kind and the start of its text.
+export function boxLabel(el: SlideElement): string {
+  const line = el.text.split("\n")[0].slice(0, 60);
+  return line ? `${NAMES[el.type]}: ${line}` : NAMES[el.type];
+}
 
 // A line's two ends where they show on the slide, rotation included.
 function ends(el: SlideElement) {
@@ -123,6 +132,7 @@ export function SlideCanvas(props: Props) {
   const [scale, setScale] = useState(1);
   const [editingId, setEditingId] = useState<string | null>(null);
   const drag = useRef<Drag | null>(null);
+  const hits = useRef(new Map<string, HTMLDivElement>());
   const [, onPresence] = useReducer((n: number) => n + 1, 0);
   const { awareness } = props;
   useEffect(
@@ -255,8 +265,13 @@ export function SlideCanvas(props: Props) {
           }}
           onPointerMove={onPointerMove}
           onPointerUp={() => (drag.current = null)}
+          // A touch the browser takes over as a scroll ends the drag too, or
+          // the box would follow the pointer the next time it moved.
+          onPointerCancel={() => (drag.current = null)}
+          onLostPointerCapture={() => (drag.current = null)}
           onPointerLeave={() => props.onPointer(null)}
           onPointerDown={() => {
+            drag.current = null;
             props.onSelect(null);
             setEditingId(null);
           }}
@@ -265,12 +280,28 @@ export function SlideCanvas(props: Props) {
           {slide.elements.map((el) => (
             <div
               key={el.id}
+              ref={(node) => {
+                if (node) hits.current.set(el.id, node);
+                else hits.current.delete(el.id);
+              }}
               className={`hit${isEmpty(el) ? " empty" : ""}`}
               style={placed(el)}
+              // Tab goes through the boxes and selects each, so the ribbon,
+              // the Format tab and the editor's keys work without a mouse.
+              tabIndex={0}
+              role="button"
+              aria-label={boxLabel(el)}
+              aria-pressed={el.id === selectedId}
+              onFocus={() => props.onSelect(el.id)}
+              onKeyDown={(e) => {
+                if ((e.key === "Enter" || e.key === "F2") && hasText(el)) {
+                  // Or the Enter would land in the text as a new line.
+                  e.preventDefault();
+                  setEditingId(el.id);
+                }
+              }}
               onPointerDown={(e) => startDrag(e, el.id, "move")}
-              onDoubleClick={() =>
-                el.type !== "image" && !isLine(el.type) && setEditingId(el.id)
-              }
+              onDoubleClick={() => hasText(el) && setEditingId(el.id)}
             >
               {isEmpty(el) && (
                 <span style={{ fontSize: Math.min(el.fontSize, 28) }}>
@@ -384,7 +415,10 @@ export function SlideCanvas(props: Props) {
             <TextEditor
               el={editing}
               onChange={(text) => updateElement(doc, editing.id, { text })}
-              onDone={() => setEditingId(null)}
+              onDone={(escaped) => {
+                setEditingId(null);
+                if (escaped) hits.current.get(editing.id)?.focus();
+              }}
             />
           )}
         </div>
@@ -403,12 +437,14 @@ function TextEditor({
 }: {
   el: SlideElement;
   onChange: (text: string) => void;
-  onDone: () => void;
+  // Escaped, rather than clicked away from, which leaves focus where it went.
+  onDone: (escaped: boolean) => void;
 }) {
   const step = el.list === "none" ? 0 : el.fontSize * LIST_INDENT;
   return (
     <textarea
       className="text-editor"
+      aria-label="Text of the box"
       autoFocus
       value={el.text}
       style={{
@@ -429,9 +465,9 @@ function TextEditor({
       }}
       onPointerDown={(e) => e.stopPropagation()}
       onChange={(e) => onChange(e.target.value)}
-      onBlur={onDone}
+      onBlur={() => onDone(false)}
       onKeyDown={(e) => {
-        if (e.key === "Escape") onDone();
+        if (e.key === "Escape") onDone(true);
         if (e.key === "Tab" && el.list !== "none") {
           e.preventDefault();
           const box = e.currentTarget;

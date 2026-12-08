@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import express from "express";
 import type { AgentInfo, AgentLook } from "../shared/presence";
 import type { Agent } from "../shared/proposals";
@@ -74,6 +74,30 @@ function freeName(name: string, taken: Set<string>) {
   return `${name} ${n}`;
 }
 
+// Proposals and requests stay in decks after their token is revoked, and
+// say whose they are by name alone. So a revoked token's name is never given
+// out again: a new token by that name would take over its work.
+function retiredFile(tokensFile: string) {
+  return join(dirname(tokensFile), "retired-names.json");
+}
+
+function retiredNames(tokensFile: string): Set<string> {
+  const file = retiredFile(tokensFile);
+  return new Set(
+    existsSync(file)
+      ? (JSON.parse(readFileSync(file, "utf8")) as string[])
+      : [],
+  );
+}
+
+export function nameRetired(tokensFile: string, name: string) {
+  return retiredNames(tokensFile).has(name);
+}
+
+export function retiredMessage(name: string) {
+  return `"${name}" was the name of a token that was revoked, and its suggestions in decks still go by it. Pick another name.`;
+}
+
 function writeTokens(file: string, tokens: AgentToken[]) {
   mkdirSync(dirname(file), { recursive: true });
   // Written often, to note when each token was last used, and a broken file
@@ -95,17 +119,18 @@ export function agentName(typed: unknown, fallback: string) {
 }
 
 // Returns the token itself alongside what's saved, or null when there are
-// already MAX_TOKENS.
+// already MAX_TOKENS or the name was a revoked token's.
 export function addToken(
   file: string,
   name: string,
 ): { token: string; saved: AgentToken } | null {
   const tokens = readTokens(file);
-  if (tokens.length >= MAX_TOKENS) return null;
+  const retired = retiredNames(file);
+  if (tokens.length >= MAX_TOKENS || retired.has(name)) return null;
   const token = `rl_${randomBytes(24).toString("base64url")}`;
   const saved: AgentToken = {
     id: newTokenId(),
-    name: freeName(name, new Set(tokens.map((t) => t.name))),
+    name: freeName(name, new Set([...tokens.map((t) => t.name), ...retired])),
     color: leastUsedColor(tokens),
     hash: hashToken(token),
     createdAt: Date.now(),
@@ -116,9 +141,15 @@ export function addToken(
 
 export function removeToken(file: string, id: string): boolean {
   const tokens = readTokens(file);
-  const kept = tokens.filter((t) => t.id !== id);
-  if (kept.length === tokens.length) return false;
-  writeTokens(file, kept);
+  const gone = tokens.find((t) => t.id === id);
+  if (!gone) return false;
+  // Retired first, so a failed write can't free a name that has work left.
+  const retired = retiredNames(file).add(gone.name);
+  writeFileAtomically(retiredFile(file), JSON.stringify([...retired]));
+  writeTokens(
+    file,
+    tokens.filter((t) => t !== gone),
+  );
   return true;
 }
 
@@ -205,7 +236,17 @@ export function tokenRouter(
     res.json(readTokens(file).map(lastUsed.info));
   });
   router.post("/api/tokens", express.json(), (req, res) => {
+    // Another site's page can send a form or plain text without asking
+    // first, but not JSON, so this holds even where there's no passcode.
+    if (!req.is("application/json")) {
+      res.status(415).json({ error: "Send the name as JSON." });
+      return;
+    }
     const name = agentName(req.body?.name, "Claude");
+    if (nameRetired(file, name)) {
+      res.status(409).json({ error: retiredMessage(name) });
+      return;
+    }
     const added = addToken(file, name);
     if (!added) {
       res.status(409).json({

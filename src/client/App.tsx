@@ -12,6 +12,7 @@ import {
   addElement,
   addSlide,
   addSlides,
+  deckTitle,
   defaultElement,
   deleteElement,
   deleteSlide,
@@ -22,6 +23,7 @@ import {
   moveSlide,
   newId,
   readDeck,
+  setDeckTitle,
   setNotes,
   shownSlides,
   type Slide,
@@ -38,6 +40,7 @@ import { createUndoManager } from "../shared/undo";
 import { listVersionFields, listVersions } from "../shared/versions";
 import { AgentsPanel, showAgentsPanel } from "./AgentsPanel";
 import { ConnectClaude } from "./ConnectClaude";
+import { DeckMenu } from "./DeckMenu";
 import { AnimationBadges, AnimationPane, startOf } from "./AnimationPane";
 import { AnimationPlayer } from "./AnimationPlayer";
 import { BoxHistory } from "./BoxHistory";
@@ -75,6 +78,7 @@ import {
   type SuggestionFilter,
 } from "./suggestionFilter";
 import { TablesPanel } from "./TablesPanel";
+import { isForTheBox, slideAfterKey } from "./editorKeys";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { type Connection, type Person, useDeck } from "./useDeck";
 import { VersionsPanel } from "./VersionsPanel";
@@ -95,6 +99,7 @@ function loadMe(): Person {
 export function App() {
   const deckId = new URLSearchParams(location.search).get("deck") ?? "demo";
   const { connection, peers, revision, online } = useDeck(deckId);
+  const title = connection ? deckTitle(connection.doc, deckId) : deckId;
   const [me, setMe] = useState(loadMe);
   const [mine, setMine] = useState(() => readMine(localStorage));
   // Opens on Claude, where suggestions wait; picking a box brings up Format.
@@ -111,6 +116,10 @@ export function App() {
     [me],
   );
 
+  useEffect(() => {
+    document.title = `${title} · Redline`;
+  }, [title]);
+
   // Allowing an app in another tab marks it as mine there.
   useEffect(() => {
     const onStorage = (e: StorageEvent) =>
@@ -121,19 +130,28 @@ export function App() {
 
   return (
     <div className="app">
-      {connection && !online && (
-        <div className="offline" role="status">
-          Offline, reconnecting. Your changes are kept in this tab.
-        </div>
-      )}
+      {/* There before it has anything to say: screen readers only announce
+          changes to a status that's already on the page. */}
+      <div
+        className={connection && !online ? "offline" : undefined}
+        role="status"
+      >
+        {connection &&
+          !online &&
+          "Offline, reconnecting. Your changes are kept in this tab."}
+      </div>
       <header>
         <div className="brand">
           <img src="/logo.svg" alt="" width={26} height={26} />
           <strong>Redline</strong>
         </div>
-        <span className="deck-name" title="Deck">
-          {deckId}
-        </span>
+        <DeckMenu
+          deckId={deckId}
+          title={title}
+          onRename={
+            connection ? (name) => setDeckTitle(connection.doc, name) : null
+          }
+        />
         <div className="people">
           <LiveStrip
             onShowAgents={showAgents}
@@ -158,6 +176,7 @@ export function App() {
         <ConnectClaude
           me={me.name}
           deckId={deckId}
+          deckTitle={title}
           mine={mine}
           onMine={(name, isMine) =>
             setMine(markMine(localStorage, name, isMine))
@@ -307,6 +326,9 @@ function Editor({
 
   // The slide the slide show is on, while it's open.
   const [presenting, setPresenting] = useState<number | null>(null);
+  // With no slides there's no show to close, and while it's open the editor's
+  // keys are off, so they'd stay off.
+  if (presenting !== null && deck.slides.length === 0) setPresenting(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -326,6 +348,7 @@ function Editor({
         else undo?.undo();
         return;
       }
+      if (!isForTheBox(e.target as HTMLElement)) return;
       if (e.key === "Escape") setSelectedId(null);
       // Only a box on the open slide: after going to another slide, Delete
       // mustn't remove a box nobody can see.
@@ -447,6 +470,14 @@ function Editor({
   const pptxInput = useRef<HTMLInputElement>(null);
   const [importNote, setImportNote] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  // Picking from the menu or Escape puts focus back on its button rather than
+  // dropping it to the top of the page with the menu. History then gives it
+  // back there too when it closes.
+  const closeMenu = () => {
+    setMenuOpen(false);
+    menuButton.current?.focus();
+  };
   const [historyOf, setHistoryOf] = useState<string | null>(null);
   // Each saved version is unpacked the first time it's read, which takes a
   // while on a big deck, so not until they're shown: the Versions tab unpacks
@@ -468,7 +499,7 @@ function Editor({
   useEffect(() => {
     if (!menuOpen) return;
     const close = () => setMenuOpen(false);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeMenu();
     window.addEventListener("click", close);
     window.addEventListener("keydown", onKey);
     return () => {
@@ -517,7 +548,6 @@ function Editor({
     }
   };
 
-  // Pasting a picture puts it on the slide.
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       if ((e.target as HTMLElement).closest("input, textarea")) return;
@@ -651,8 +681,30 @@ function Editor({
                   }}
                 >
                   <span className="number">{i + 1}</span>
+                  {/* Not a <button>: Firefox won't start a drag on one, and
+                      the image is what people drag. Only the open slide is a
+                      Tab stop; the arrow keys go through the rest. */}
                   <div
                     className="thumb-image"
+                    role="button"
+                    tabIndex={current ? 0 : -1}
+                    aria-label={`Slide ${i + 1}`}
+                    aria-current={current}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSlideId(s.id);
+                        return;
+                      }
+                      const to = slideAfterKey(e.key, i, deck.slides.length);
+                      if (to === null) return;
+                      e.preventDefault();
+                      setSlideId(deck.slides[to].id);
+                      const thumbs = e.currentTarget
+                        .closest(".slide-list")
+                        ?.querySelectorAll<HTMLElement>(".thumb-image");
+                      thumbs?.[to]?.focus();
+                    }}
                     dangerouslySetInnerHTML={{ __html: thumbnails[i] }}
                   />
                   {s.transition.type !== "none" && (
@@ -684,27 +736,30 @@ function Editor({
                     </button>
                   )}
                   {flagged.length > 0 && (
-                    <span
+                    <button
                       className="flag"
                       onClick={() => setTab("checks")}
                       title={flagged.map((x) => x.message).join("\n")}
+                      aria-label={`${flagged.length} check${flagged.length === 1 ? "" : "s"} on slide ${i + 1}`}
                     >
                       !
-                    </span>
+                    </button>
                   )}
                   {waiting.length > 0 && (
-                    <span
+                    <button
                       className="badge"
                       style={{ background: waiting[0].agent.color }}
                       title="Suggestions waiting"
+                      aria-label={`${waiting.length} suggestion${waiting.length === 1 ? "" : "s"} waiting on slide ${i + 1}`}
                       onClick={() => setTab("claude")}
                     >
                       {waiting.length}
-                    </span>
+                    </button>
                   )}
                   <OnSlide peers={here} />
                   {current && (
                     <button
+                      ref={menuButton}
                       className="slide-menu-button"
                       title="Slide actions"
                       aria-label="Slide actions"
@@ -720,14 +775,12 @@ function Editor({
                   {current && menuOpen && (
                     <div
                       className="menu"
-                      role="menu"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setMenuOpen(false);
+                        closeMenu();
                       }}
                     >
                       <button
-                        role="menuitem"
                         disabled={i === 0}
                         onClick={() => {
                           moveSlide(doc, s.id, i - 1);
@@ -737,7 +790,6 @@ function Editor({
                         <Icon name="up" /> Move up
                       </button>
                       <button
-                        role="menuitem"
                         disabled={i === deck.slides.length - 1}
                         onClick={() => {
                           moveSlide(doc, s.id, i + 1);
@@ -746,17 +798,13 @@ function Editor({
                       >
                         <Icon name="down" /> Move down
                       </button>
-                      <button role="menuitem" onClick={duplicateCurrent}>
+                      <button onClick={duplicateCurrent}>
                         <Icon name="copy" /> Duplicate
                       </button>
-                      <button
-                        role="menuitem"
-                        onClick={() => setHistoryOf(s.id)}
-                      >
+                      <button onClick={() => setHistoryOf(s.id)}>
                         <Icon name="history" /> History
                       </button>
                       <button
-                        role="menuitem"
                         className="danger"
                         disabled={deck.slides.length === 1}
                         onClick={deleteCurrent}
@@ -911,6 +959,7 @@ function Editor({
                     deck={deck}
                     proposals={proposals}
                     requests={requests}
+                    peers={peers}
                     me={me.name}
                     mine={mine}
                     slideId={slide?.id ?? null}
@@ -1015,7 +1064,9 @@ function Editor({
         {importNote && <span className="status-note">{importNote}</span>}
         <span className="status-spacer" />
         <span>
-          {selected ? "Double-click to edit its text" : "F5 to present"}
+          {selected
+            ? "Double-click or press Enter to edit its text"
+            : "F5 to present"}
         </span>
       </footer>
     </>

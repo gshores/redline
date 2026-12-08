@@ -37,14 +37,27 @@ export function knownHost(origin: string) {
   };
 }
 
-// Browsers say which page opens a WebSocket. Another site's page may not
-// use the editor's connection, even without a passcode to stop it.
-export function sameSite(req: IncomingMessage) {
-  const from = req.headers.origin;
-  return (
-    from === undefined ||
-    hostnameOf(from) === hostnameOf(`http://${req.headers.host ?? ""}`)
-  );
+// Browsers say which page sent a request or opened a WebSocket. Another
+// site's page may not use the editor's connection or change anything, even
+// without a passcode to stop it, and that includes a page on this machine at
+// another port. The editor's own pages come from the address the request
+// went to, or the public one when a tunnel or proxy passes it on. Agents and
+// apps aren't browsers and send no Origin.
+export function sameSite(origin: string) {
+  return (req: IncomingMessage) => {
+    const from = req.headers.origin;
+    if (from === undefined || from === origin) return true;
+    const host = hostOf(from);
+    return host !== "" && host === req.headers.host?.toLowerCase();
+  };
+}
+
+function hostOf(url: string) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
 }
 
 function hostnameOf(url: string) {

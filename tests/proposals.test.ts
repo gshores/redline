@@ -12,9 +12,11 @@ import {
   readDeck,
   updateElement,
 } from "../src/shared/deck";
+import { animationsWithDefaults } from "../src/shared/animations";
 import {
   acceptProposal,
   addProposal,
+  changeSetProblem,
   latestVersions,
   listProposals,
   type Proposal,
@@ -24,6 +26,7 @@ import {
   reviseProposal,
   staleReason,
 } from "../src/shared/proposals";
+import { askAgent, claimRequest, reopenRequest } from "../src/shared/requests";
 
 const claude = { name: "Claude", color: "#f97316" };
 
@@ -146,6 +149,40 @@ describe("proposals", () => {
       "text",
       "rect",
     ]);
+  });
+
+  it("refuses a ref in a change set that's already an id in the deck", () => {
+    const { doc, slideId, boxId } = deckWithTitle();
+    const other = addSlide(doc);
+    expect(
+      changeSetProblem(doc, [
+        {
+          kind: "addElement",
+          slideId,
+          ref: other,
+          element: { type: "rect" },
+        },
+        { kind: "setBackground", slideId: other, color: "#ff0000" },
+      ]),
+    ).toBe(`Edit 1: the ref "${other}" is already taken.`);
+    expect(
+      changeSetProblem(doc, [
+        { kind: "addSlide", ref: boxId },
+        {
+          kind: "setAnimations",
+          slideId,
+          animations: animationsWithDefaults([
+            { elementId: boxId, effect: "fade" },
+          ]),
+        },
+      ]),
+    ).toBe(`Edit 1: the ref "${boxId}" is already taken.`);
+    expect(
+      changeSetProblem(doc, [
+        { kind: "addElement", slideId, ref: "a", element: { type: "rect" } },
+        { kind: "addSlide", ref: "a" },
+      ]),
+    ).toBe('Edit 2: the ref "a" is already taken.');
   });
 
   it("refuses a proposal that doesn't exist", () => {
@@ -362,6 +399,29 @@ describe("rejecting with a note and revising", () => {
     acceptProposal(doc, v2.id, "Jordan");
     expect(() => revise(doc, v2.id, "Again")).toThrow(/accepted/);
     expect(listProposals(doc)).toHaveLength(2);
+  });
+
+  it("won't take over a request someone else claimed since", () => {
+    const { doc, boxId, version } = deckWithTitle();
+    const { id } = askAgent(doc, "Shorter title", {}, "Jordan");
+    claimRequest(doc, id, claude);
+    const v1 = addProposal(
+      doc,
+      claude,
+      "Long",
+      rename(boxId, version, "Long"),
+      id,
+    );
+    rejectProposal(doc, v1.id, "Jordan");
+    reopenRequest(doc, id, "Jordan");
+    claimRequest(doc, id, sam);
+    expect(() => revise(doc, v1.id, "Short")).toThrow(
+      "Claude (Sam) is already working on the request it answers.",
+    );
+    // Sam's own proposals answer it as before.
+    const s1 = addProposal(doc, sam, "Sam's", rename(boxId, version, "S"), id);
+    rejectProposal(doc, s1.id, "Jordan");
+    expect(revise(doc, s1.id, "Short", sam).requestId).toBe(id);
   });
 
   it("orders a chain oldest first from any of its versions", () => {

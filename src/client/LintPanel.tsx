@@ -28,8 +28,12 @@ export function LintPanel({
           className={`issue ${issue.kind}`}
           onClick={() => onShow(issue)}
         >
-          <span className="where">Slide {issue.slideNumber}</span>{" "}
-          {issue.message}
+          {/* A button so the keyboard reaches it; its click goes on to the
+              row. */}
+          <button className="row-button">
+            <span className="where">Slide {issue.slideNumber}</span>{" "}
+            {issue.message}
+          </button>
           {issue.kind === "number" &&
             issue.expected &&
             issue.linkIndex !== undefined && (

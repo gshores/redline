@@ -20,6 +20,7 @@ import {
   getProposal,
   listProposals,
 } from "../src/shared/proposals";
+import { listDecks } from "../src/server/mcp";
 import { createSync } from "../src/server/sync";
 import { CLAUDE, connectAgent, startMcpOnly, until } from "./helpers";
 
@@ -203,5 +204,74 @@ describe("decks agents can reach", () => {
     expect(JSON.stringify(result.content)).toContain("no deck called");
     expect(existsSync(join(dir, "decks", "ghost.ydoc"))).toBe(false);
     await expect(sync.decks.withDeck("ghost", () => null)).rejects.toThrow();
+  });
+
+  it("makes a named deck, and lists decks with who has each open, the one changed last first", async () => {
+    const { sync, url } = await startSync(tempDir());
+    const later = () => new Promise((r) => setTimeout(r, 20));
+    expect(sync.createDeck("Q3 Review!")).toBe("q3-review");
+    await later();
+    expect(sync.createDeck("Q3 review")).toBe("q3-review-2");
+    const made = await sync.decks.withDeck("q3-review", readDeck);
+    expect(made.slides).toHaveLength(1);
+    expect(made.slides[0].elements).toEqual([]);
+
+    await later();
+    const { provider } = await openEditor(url);
+    provider.setAwarenessField("user", { name: "Riley", color: "#2563eb" });
+    await until(() => sync.decks.people("demo").length > 0);
+
+    const found = await listDecks(sync.decks);
+    expect(found.map((d) => [d.deck, d.title, d.people])).toEqual([
+      ["demo", "demo", ["Riley"]],
+      ["q3-review-2", "Q3 review", []],
+      ["q3-review", "Q3 Review!", []],
+    ]);
+  });
+
+  it("finds the deck an agent means by id, title or who's in it, and won't guess", async () => {
+    const { sync, url } = await startSync(tempDir());
+    sync.createDeck("Board Update");
+    sync.createDeck("Q3 Review");
+    const { provider } = await openEditor(url);
+    provider.setAwarenessField("user", { name: "Riley", color: "#2563eb" });
+    await until(() => sync.decks.people("demo").length > 0);
+    const { url: mcpUrl, close } = await startMcpOnly(sync.decks);
+    cleanups.push(close);
+    const agent = await connectAgent(mcpUrl);
+    cleanups.push(() => agent.close());
+    const read = async (args: Record<string, unknown>) => {
+      const result = await agent.callTool({
+        name: "read_deck",
+        arguments: args,
+      });
+      const text = (result.content as { text: string }[])[0].text;
+      return result.isError
+        ? text
+        : (JSON.parse(text) as { deck: string }).deck;
+    };
+
+    expect(await read({ deck: "q3-review" })).toBe("q3-review");
+    expect(await read({ deck: " board UPDATE " })).toBe("board-update");
+    // Left out, it's the one deck a person has open.
+    expect(await read({})).toBe("demo");
+    expect(await read({ deck: "q3-reveiw" })).toContain(
+      'Did you mean "Q3 Review" (id q3-review)?',
+    );
+    expect(await read({ deck: "Q3 Reveiw" })).toContain(
+      'Did you mean "Q3 Review" (id q3-review)?',
+    );
+
+    sync.createDeck("Q3 Review");
+    expect(await read({ deck: "q3 review" })).toContain(
+      '2 decks are called "q3 review"',
+    );
+
+    // With nobody in any deck, there's no one deck to pick.
+    provider.destroy();
+    await until(() => sync.decks.people("demo").length === 0);
+    const refused = await read({});
+    expect(refused).toContain("Say which deck");
+    expect(refused).toContain('"Board Update" (id board-update)');
   });
 });

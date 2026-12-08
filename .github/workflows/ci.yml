@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # package.json names no engine, so this follows the current LTS.
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      # More seeds than `npm test` runs, still only a few minutes. The full
+      # 1,000 seeds of 10,000 operations is `npm run test:fuzz` with no
+      # settings, which takes far longer than a push should.
+      - name: Short fuzz run
+        run: npm run test:fuzz
+        env:
+          FUZZ_SEEDS: "100"
+          FUZZ_OPS: "2000"
+      - run: npm run coverage
+      # ubuntu-latest comes with Google Chrome.
+      - name: Browser tests
+        run: npm run test:browser

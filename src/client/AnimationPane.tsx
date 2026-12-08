@@ -81,7 +81,7 @@ function EffectPicker({
   onHover: (effect: EffectType) => void;
 }) {
   return (
-    <div className="effect-picker" role="menu">
+    <div className="effect-picker">
       {CLASSES.map(({ cls, label }) => (
         <div key={cls} className={`effect-group ${cls}`}>
           <h5>{label}</h5>
@@ -90,7 +90,6 @@ function EffectPicker({
               (effect) => (
                 <button
                   key={effect}
-                  role="menuitem"
                   className={cls}
                   onMouseEnter={() => onHover(effect)}
                   onFocus={() => onHover(effect)}
@@ -243,11 +242,21 @@ export function AnimationPane({
                   setDropAt(null);
                 }}
               >
+                {/* Not a <button>: Firefox won't start a drag on one, and
+                    the row is what people drag. */}
                 <div
                   className="step-row"
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={open}
                   onClick={() => {
                     setOpenId(open ? null : step.id);
                     if (el) onSelect(el.id);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" && e.key !== " ") return;
+                    e.preventDefault();
+                    e.currentTarget.click();
                   }}
                 >
                   <span

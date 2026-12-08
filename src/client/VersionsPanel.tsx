@@ -125,16 +125,17 @@ export function VersionsPanel({
           const diff = version && versionDifferences(version.deck, deck);
           return (
             <div key={v.id} className={`version${v.auto ? " auto" : ""}`}>
-              <div
+              <button
                 className="version-head"
+                aria-expanded={open}
                 onClick={() => setOpenId(open ? null : v.id)}
               >
-                <div className="version-name">{v.name}</div>
-                <div className="version-meta">
+                <span className="version-name">{v.name}</span>
+                <span className="version-meta">
                   {v.savedBy} · {when(v.createdAt)}
                   {diff && ` · ${diff.summary}`}
-                </div>
-              </div>
+                </span>
+              </button>
               {open && version && diff && (
                 <>
                   <div className="version-slides">
@@ -166,7 +167,13 @@ export function VersionsPanel({
                     </button>
                     <button
                       className="danger"
-                      onClick={() => deleteVersion(doc, v.id)}
+                      onClick={() =>
+                        // Undo doesn't bring a version back, and it's gone
+                        // for everyone.
+                        confirm(
+                          `Delete "${v.name}" for everyone? This can't be undone.`,
+                        ) && deleteVersion(doc, v.id)
+                      }
                     >
                       Delete
                     </button>

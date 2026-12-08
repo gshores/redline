@@ -1,6 +1,6 @@
 // Command lines of `npm run bench` and `npm run bench:diff`.
 
-export interface BenchArgs {
+interface BenchArgs {
   label: string;
   // The folder holding the src/ to time; the working copy unless given.
   root: string | null;
@@ -10,7 +10,7 @@ export interface BenchArgs {
   out: string | null;
 }
 
-export interface DiffArgs {
+interface DiffArgs {
   base: string;
   // null for the working copy.
   head: string | null;

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type * as Y from "yjs";
 import { blameOf } from "../shared/blame";
 import {
@@ -12,6 +13,7 @@ import type { LintIssue } from "../shared/lint";
 import {
   acceptProposal,
   canOverride,
+  type DecisionResult,
   type DeckFinder,
   deckFinder,
   latestVersions,
@@ -50,12 +52,15 @@ import {
   type SuggestionFilter,
   whoseCounts,
 } from "./suggestionFilter";
+import type { Presence } from "./useDeck";
 
 interface Props {
   doc: Y.Doc;
   deck: Deck;
   proposals: Proposal[];
   requests: AgentRequest[];
+  // Everyone else here, to tell what each agent is doing with a note.
+  peers: Presence[];
   me: string;
   mine: string[];
   // The slide that's open, for the "this slide" filter.
@@ -156,6 +161,59 @@ export function rejectHeld(doc: Y.Doc, held: Proposal[], me: string): void {
   });
 }
 
+// How long a note stays in view while nobody is seen working from it.
+export const NOTE_SHOWN_MS = 3 * 60_000;
+
+// A suggestion rejected with a note and not revised yet. "unread": its agent
+// hasn't been seen with the note. "revising": it's working from it now.
+// "dropped": it had the note and stopped without sending a revision.
+export interface SentBack {
+  proposal: Proposal;
+  state: "unread" | "revising" | "dropped";
+}
+
+// What each agent is doing with the notes people rejected its suggestions
+// with, so whoever wrote one sees it picked up and worked on until the
+// revision comes. Notes left on held suggestions cleared in bulk get none.
+// `heard` holds the ones seen being revised, and gains those being revised
+// now.
+export function sentBack(
+  latest: Proposal[],
+  peers: Presence[],
+  heard: Set<string>,
+  now: number,
+): SentBack[] {
+  const found: SentBack[] = [];
+  for (const p of latest) {
+    if (p.status !== "rejected" || !p.note || p.note === HELD_NOTE) continue;
+    const revising = peers.some(
+      (peer) =>
+        peer.agent &&
+        peer.activity === "revising" &&
+        // Name and color, since two agents can share a name.
+        peer.user?.name === p.agent.name &&
+        peer.user.color === p.agent.color &&
+        peer.about?.some((a) => a.id === p.id),
+    );
+    if (revising) heard.add(p.id);
+    else if (now - (p.decidedAt ?? 0) >= NOTE_SHOWN_MS) continue;
+    found.push({
+      proposal: p,
+      state: revising ? "revising" : heard.has(p.id) ? "dropped" : "unread",
+    });
+  }
+  return found;
+}
+
+export function noteLine({ proposal: p, state }: SentBack, me: string): string {
+  const agent = p.agent.name;
+  const whose = p.decidedBy === me ? "your" : `${p.decidedBy}'s`;
+  if (state === "revising") return `${agent} got ${whose} note · revising…`;
+  if (state === "dropped")
+    return `${agent} read ${whose} note but hasn't sent a revision`;
+  return `Waiting for ${agent} to read ${whose} note`;
+}
+
 // The first box with each id, as getElement finds it, read once per render
 // instead of searching the document once per suggestion.
 function boxesById(deck: Deck) {
@@ -210,9 +268,10 @@ export function describeOp(
   switch (op.kind) {
     case "updateElement": {
       const before = boxes.get(op.elementId);
+      if (!before) return ["Changes a box that's been deleted"];
       // Agents often resend a field as it is; "h: 220 → 220" read as a change.
       return Object.entries(op.changes).map(([key, value]) => {
-        const old = JSON.stringify(before?.[key as keyof typeof before]);
+        const old = JSON.stringify(before[key as keyof typeof before]);
         const next = JSON.stringify(value);
         return old === next
           ? `${key}: ${old} (no change)`
@@ -364,7 +423,13 @@ function PlayTransitions({
 function RejectButton({ onReject }: { onReject: (note: string) => void }) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
-  if (!open) return <button onClick={() => setOpen(true)}>Reject</button>;
+  const button = useRef<HTMLButtonElement>(null);
+  if (!open)
+    return (
+      <button ref={button} onClick={() => setOpen(true)}>
+        Reject
+      </button>
+    );
   return (
     <span className="reject-note">
       <input
@@ -375,7 +440,11 @@ function RejectButton({ onReject }: { onReject: (note: string) => void }) {
         onChange={(e) => setNote(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter") onReject(note);
-          if (e.key === "Escape") setOpen(false);
+          if (e.key === "Escape") {
+            // Back on the button, not the top of the page.
+            flushSync(() => setOpen(false));
+            button.current?.focus();
+          }
         }}
       />
       <button onClick={() => onReject(note)}>Reject</button>
@@ -486,6 +555,21 @@ export function ReviewPanel(props: Props) {
     .filter((p) => p.status === "pending")
     .sort((a, b) => groups.indexOf(a.requestId) - groups.indexOf(b.requestId));
   const decided = latest.filter((p) => p.status !== "pending").reverse();
+  const heard = useRef(new Set<string>());
+  const notes = sentBack(latest, props.peers, heard.current, Date.now());
+  // Each note shown waiting here, so the revision that answers it can be
+  // picked out when it takes the note's place.
+  const sentBackShown = useRef(new Set<string>());
+  for (const { proposal } of notes) sentBackShown.current.add(proposal.id);
+  // Notes nobody is working from leave after a while, with or without
+  // anything else here changing.
+  const [, recheck] = useReducer((n: number) => n + 1, 0);
+  const anyNotes = notes.length > 0;
+  useEffect(() => {
+    if (!anyNotes) return;
+    const timer = setInterval(recheck, 15_000);
+    return () => clearInterval(timer);
+  }, [anyNotes]);
   const boxes = boxesById(deck);
   // One finder checks every card against the deck as it is now.
   const find = deckFinder(doc);
@@ -522,12 +606,32 @@ export function ReviewPanel(props: Props) {
       rejectHeld(doc, held, me);
   };
 
+  // A decided card goes away with the focused button in it, so focus moves
+  // on to the card that takes its place, or the heading once none are left,
+  // instead of dropping to the top of the page.
+  const panel = useRef<HTMLElement>(null);
+  const focusCard = useRef<number | null>(null);
+  const movedOn = (result: DecisionResult, index: number) => {
+    if (result.ok) focusCard.current = index;
+  };
+  useEffect(() => {
+    const index = focusCard.current;
+    if (index === null) return;
+    focusCard.current = null;
+    const cards = panel.current?.querySelectorAll(".proposal") ?? [];
+    const card = cards[Math.min(index, cards.length - 1)];
+    (
+      card?.querySelector<HTMLElement>(".actions button:enabled") ??
+      panel.current?.querySelector("h3")
+    )?.focus();
+  });
+
   return (
-    <section className="panel review">
-      <h3>
+    <section className="panel review" ref={panel}>
+      <h3 tabIndex={-1}>
         Suggestions <span className="count">{pending.length}</span>
       </h3>
-      {pending.length === 0 && (
+      {pending.length === 0 && notes.length === 0 && (
         <p className="hint">
           Nothing waiting. Suggestions from Claude show up here.
         </p>
@@ -555,7 +659,7 @@ export function ReviewPanel(props: Props) {
           </button>
         </p>
       )}
-      {shown.map((p) => {
+      {shown.map((p, index) => {
         const parts = partsOf(p.op);
         const take = takeOf(p);
         const stale = staleOf.get(p.id);
@@ -570,13 +674,27 @@ export function ReviewPanel(props: Props) {
           toTake,
           toTake === p.op ? touched : undefined,
         );
+        const answersNote = sentBackShown.current.has(chain.at(-2)?.id ?? "");
         return (
           <div
             key={p.id}
-            className={`proposal${stale ? " stale" : ""}`}
+            className={`proposal${stale ? " stale" : ""}${answersNote ? " answers-note" : ""}`}
             style={{ borderLeftColor: p.agent.color }}
             onMouseEnter={() => props.onPreview(ticked(p))}
             onMouseLeave={() => props.onPreview(null)}
+            // Tabbing into a card previews it as hovering does, so nobody
+            // accepts a change they haven't seen. Leaving it by Tab, or a
+            // click outside it, takes the preview away again. Focus from a
+            // click, or moved on after a decision made with the mouse,
+            // isn't visible and leaves the preview to the mouse.
+            onFocus={(e) =>
+              e.target.matches(":focus-visible") && props.onPreview(ticked(p))
+            }
+            onBlur={(e) => {
+              const card = e.currentTarget;
+              if (!card.contains(e.relatedTarget) && !card.matches(":hover"))
+                props.onPreview(null);
+            }}
             onClick={() => props.onShow(ticked(p))}
           >
             <div className="who" style={{ color: p.agent.color }}>
@@ -677,7 +795,9 @@ export function ReviewPanel(props: Props) {
                 <button
                   className="accept"
                   disabled={take?.length === 0}
-                  onClick={() => acceptProposal(doc, p.id, me, { take })}
+                  onClick={() =>
+                    movedOn(acceptProposal(doc, p.id, me, { take }), index)
+                  }
                 >
                   Accept{count}
                 </button>
@@ -686,23 +806,57 @@ export function ReviewPanel(props: Props) {
                 <button
                   disabled={take?.length === 0}
                   onClick={() =>
-                    acceptProposal(doc, p.id, me, {
-                      overrideStale: true,
-                      take,
-                    })
+                    movedOn(
+                      acceptProposal(doc, p.id, me, {
+                        overrideStale: true,
+                        take,
+                      }),
+                      index,
+                    )
                   }
                 >
                   Apply{count} anyway
                 </button>
               )}
               <RejectButton
-                onReject={(note) => rejectProposal(doc, p.id, me, note)}
+                onReject={(note) =>
+                  movedOn(rejectProposal(doc, p.id, me, note), index)
+                }
               />
             </div>
             <EarlierVersions chain={chain} />
           </div>
         );
       })}
+      {/* Kept on the page while empty: screen readers only announce what
+          changes inside a live region that was already there. */}
+      <div className="sent-back-list" aria-live="polite">
+        {notes.map((note) => {
+          const p = note.proposal;
+          return (
+            <div
+              key={p.id}
+              className={`sent-back ${note.state}`}
+              style={{ borderLeftColor: p.agent.color }}
+            >
+              <div className="who" style={{ color: p.agent.color }}>
+                {p.agent.name} <VersionTag chain={chainOf(p.id)} />
+              </div>
+              <div className="summary">{p.summary}</div>
+              <div className="outcome">{outcome(p)}</div>
+              <div className="note-status">
+                {note.state === "revising" && (
+                  <span
+                    className="note-dot"
+                    style={{ background: p.agent.color }}
+                  />
+                )}
+                {noteLine(note, me)}
+              </div>
+            </div>
+          );
+        })}
+      </div>
       {decided.length > 0 && (
         <details>
           <summary>History ({decided.length})</summary>

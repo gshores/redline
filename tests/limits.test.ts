@@ -15,6 +15,9 @@ import { WebSocket } from "ws";
 import { writeFileAtomically } from "../src/server/files";
 import { createImages } from "../src/server/images";
 import {
+  agentBytes,
+  MAX_AGENT_PROPOSALS,
+  MAX_DRAWN_TEXT,
   MAX_PENDING,
   MAX_SUMMARY,
   MAX_TEXT,
@@ -30,9 +33,11 @@ import {
   addProposal,
   listProposals,
   reviseProposal,
+  withdrawProposal,
 } from "../src/shared/proposals";
 import { seedDemoDeck } from "../src/shared/seed";
 import {
+  CLAUDE,
   callJson,
   connectAgent,
   memoryDecks,
@@ -42,6 +47,10 @@ import {
 
 // One person in the editor shouldn't be able to fill the server's disk or
 // memory for everyone else.
+
+// The agents behind the test tokens, as they go into a deck.
+const asClaude = { name: CLAUDE.name, color: CLAUDE.color };
+const asSam = { name: SAM.name, color: SAM.color };
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -159,7 +168,8 @@ describe("agent limits", () => {
       "demo",
       (doc) => readDeck(doc).slides[0].id,
     );
-    return { claude, sam, slideId };
+    const doc = decks.docs.get("demo")!;
+    return { claude, sam, slideId, doc };
   }
 
   it("refuses a summary or box text too long to keep", async () => {
@@ -210,6 +220,105 @@ describe("agent limits", () => {
     await callJson(sam, "propose_slide_background", {
       ...background,
       summary: "Sam's",
+    });
+  });
+
+  it("doesn't let revising a withdrawn proposal get past the waiting limit", async () => {
+    const { claude, slideId, doc } = await startAgent();
+    const op = { kind: "setBackground" as const, slideId, color: "#ffffff" };
+    const withdrawn = addProposal(doc, asClaude, "Withdrawn", op);
+    withdrawProposal(doc, withdrawn.id, asClaude);
+    for (let i = 0; i < MAX_PENDING; i++)
+      addProposal(doc, asClaude, `Background ${i}`, op);
+    // It would add a waiting proposal without replacing one.
+    await expect(
+      callJson(claude, "propose_slide_background", {
+        slideId,
+        color: "#000000",
+        summary: "Revived",
+        revises: withdrawn.id,
+      }),
+    ).rejects.toThrow(/proposals waiting/);
+  });
+
+  it("counts withdrawn and decided proposals toward what an agent may leave in a deck", async () => {
+    const { claude, sam, slideId, doc } = await startAgent();
+    const op = { kind: "setBackground" as const, slideId, color: "#ffffff" };
+    doc.transact(() => {
+      for (let i = 0; i < MAX_AGENT_PROPOSALS; i++) {
+        const p = addProposal(doc, asClaude, `Background ${i}`, op);
+        withdrawProposal(doc, p.id, asClaude);
+      }
+    });
+    const background = { slideId, color: "#ffffff", summary: "One more" };
+    await expect(
+      callJson(claude, "propose_slide_background", background),
+    ).rejects.toThrow(/made 5000 proposals in this deck/);
+    // Other agents have their own.
+    await callJson(sam, "propose_slide_background", background);
+  });
+
+  it("measures every proposal an agent made, whatever became of it", () => {
+    const doc = new Y.Doc();
+    seedDemoDeck(doc);
+    const slideId = readDeck(doc).slides[0].id;
+    const op = { kind: "setBackground" as const, slideId, color: "#ffffff" };
+    const first = addProposal(doc, asClaude, "1", op);
+    const size = JSON.stringify(first.op).length;
+    withdrawProposal(doc, first.id, asClaude);
+    const second = addProposal(doc, asClaude, "2", op);
+    acceptProposal(doc, second.id, "Riley");
+    addProposal(doc, asClaude, "3", op);
+    addProposal(doc, asSam, "Sam's", op);
+    expect(agentBytes(listProposals(doc), CLAUDE.name)).toBe(3 * size);
+  });
+
+  it("refuses to draw more text than one reply may hold", async () => {
+    const { claude, slideId } = await startAgent();
+    // A narrow box breaks every letter onto a line of its own.
+    const text = "ab ".repeat(600).slice(0, 1800);
+    const edits = Array.from({ length: 60 }, () => ({
+      kind: "add_box",
+      slideId,
+      box: { type: "text", text, w: 1, h: 10 },
+    }));
+    expect(60 * text.length).toBeGreaterThan(MAX_DRAWN_TEXT);
+    await expect(
+      callJson(claude, "preview_proposal", { edits }),
+    ).rejects.toThrow(/more than the 100000 one reply may/);
+    await expect(
+      callJson(claude, "render_motion_frames", { slide: 1, edits }),
+    ).rejects.toThrow(/more than the 100000 one reply may/);
+    // Fewer moments of fewer boxes are fine.
+    await callJson(claude, "render_motion_frames", {
+      slide: 1,
+      edits: edits.slice(0, 10),
+      at: [0, 100],
+    });
+  });
+
+  it("refuses box numbers the renderer and the export can't hold", async () => {
+    const { claude, slideId } = await startAgent();
+    const box = { slideId, type: "rect", summary: "Add a box" };
+    for (const wrong of [
+      { x: -1e308 },
+      { w: 1e308 },
+      { fontSize: 1e308 },
+      { fontSize: 5e-324 },
+      { strokeWidth: 1e308 },
+      { font: 'Evil"/><a:hlinkClick r:id=""/>' },
+      { font: "x".repeat(61) },
+    ])
+      await expect(
+        callJson(claude, "propose_add_box", { ...box, ...wrong }),
+      ).rejects.toThrow(/Too (big|small)|Invalid/);
+    await callJson(claude, "propose_add_box", {
+      ...box,
+      x: -500,
+      w: 2000,
+      fontSize: 200,
+      strokeWidth: 20,
+      font: "Segoe UI Semibold",
     });
   });
 
@@ -275,6 +384,40 @@ describe("agent limits", () => {
     await callJson(sam, "wait_for_request", { seconds: 0 });
     await Promise.all(waits);
     await callJson(claude, "wait_for_request", { seconds: 0 });
+  });
+
+  it("stops a wait the agent cancels, and frees its place", async () => {
+    const { claude } = await startAgent();
+    const stops = Array.from(
+      { length: MAX_WAITS },
+      () => new AbortController(),
+    );
+    const waits = stops.map((stop) =>
+      claude
+        .callTool(
+          { name: "wait_for_deck_change", arguments: { seconds: 40 } },
+          undefined,
+          { signal: stop.signal },
+        )
+        .catch(() => "cancelled"),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await expect(
+      callJson(claude, "wait_for_request", { seconds: 0 }),
+    ).rejects.toThrow(/already waiting/);
+    for (const stop of stops) stop.abort();
+    expect(await Promise.all(waits)).toEqual(stops.map(() => "cancelled"));
+    // Well before the 40 s are up.
+    const started = Date.now();
+    for (;;) {
+      const result = await claude.callTool({
+        name: "wait_for_request",
+        arguments: { seconds: 0 },
+      });
+      if (!result.isError) break;
+      expect(Date.now() - started).toBeLessThan(3000);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
   });
 });
 

@@ -3,7 +3,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["node_modules", "dist", "data", "bench/.old", ".claude"] },
+  { ignores: ["dist", "data", "coverage", "bench/.old", ".claude"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

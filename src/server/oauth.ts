@@ -21,8 +21,10 @@ import {
   agentName,
   findAgent,
   hashToken,
+  nameRetired,
   readTokens,
   removeToken,
+  retiredMessage,
 } from "./tokens";
 
 // Lets apps like Claude and ChatGPT connect by signing in through the
@@ -167,7 +169,9 @@ export function oauthRouter(
       const added = addToken(tokensFile, found.name);
       if (!added)
         throw new InvalidGrantError(
-          "There are too many tokens. Revoke one in Connect Claude first.",
+          nameRetired(tokensFile, found.name)
+            ? retiredMessage(found.name)
+            : "There are too many tokens. Revoke one in Connect Claude first.",
         );
       writeClients(
         readClients().map((c) =>
@@ -271,12 +275,31 @@ export function oauthRouter(
         res.redirect(back.href);
         return;
       }
+      const name = agentName(req.body?.name, client.client_name || "Claude");
+      if (nameRetired(tokensFile, name)) {
+        const again = secret();
+        remember(pending, again, {
+          ...asked,
+          expires: Date.now() + PENDING_MS,
+        });
+        res
+          .type("html")
+          .send(
+            allowPage(
+              again,
+              client.client_name,
+              back.host,
+              retiredMessage(name),
+            ),
+          );
+        return;
+      }
       const code = secret();
       remember(codes, code, {
         clientId: client.client_id,
         challenge: params.codeChallenge,
         redirectUri: params.redirectUri,
-        name: agentName(req.body?.name, client.client_name || "Claude"),
+        name,
         expires: Date.now() + PENDING_MS,
       });
       back.searchParams.set("code", code);
@@ -322,6 +345,7 @@ function allowPage(
   request: string,
   clientName: string | undefined,
   returnsTo: string,
+  problem?: string,
 ) {
   const app = clientName ?? "An app";
   const warning = KNOWN_HOSTS.has(new URL(`http://${returnsTo}`).hostname)
@@ -335,6 +359,7 @@ function allowPage(
   <label for="name">Its suggestions show under this name</label>
   <input id="name" name="name" value="${escapeHtml(app)}" maxlength="40" data-fallback="${escapeHtml(clientName || "Claude")}">
   <input type="hidden" name="request" value="${escapeHtml(request)}">
+  ${problem ? `<p class="wrong">${escapeHtml(problem)}</p>` : ""}
   <button type="submit" name="allow" value="yes">Allow</button>
   <button type="submit" name="allow" value="no" class="secondary">Cancel</button>
 </form>

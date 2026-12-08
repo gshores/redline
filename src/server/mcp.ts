@@ -5,6 +5,7 @@ import * as Y from "yjs";
 import { z } from "zod";
 import {
   type Deck,
+  deckTitle,
   elementVersion,
   findSlide,
   getCell,
@@ -23,9 +24,12 @@ import {
 } from "../shared/deck";
 import { type LintIssue, lintDeck } from "../shared/lint";
 import {
+  type AboutProposal,
   type AgentLook,
+  isWaiting,
   LISTEN_REFRESH_MS,
   type OnRequest,
+  REVISE_MS,
 } from "../shared/presence";
 import {
   addProposal,
@@ -66,6 +70,7 @@ import {
   getRequest,
 } from "../shared/requests";
 import { TRANSITION_TYPES, TRANSITIONS } from "../shared/transitions";
+import { MAX_FONT_SIZE, MAX_PX, MAX_STROKE_WIDTH } from "./export";
 import { IMAGE_SRC } from "./images";
 import {
   ANIMATIONS_GUIDE,
@@ -73,6 +78,7 @@ import {
   animationsField,
   animationsFrom,
   atField,
+  DEFAULT_AT,
   listAnimations,
   transitionFrames,
 } from "./mcpAnimations";
@@ -87,10 +93,31 @@ import {
 } from "./mcpTransitions";
 import { type AgentToken, findAgent, type NoteUse } from "./tokens";
 
+// The JSON-RPC id of an agent's call.
+type CallId = string | number;
+
+interface Wait {
+  signal: AbortSignal;
+  done: () => void;
+}
+
+// The rejections with a note an agent was told of and hasn't revised yet,
+// and when it stops showing as revising them if it does nothing more.
+interface Notes {
+  about: AboutProposal[];
+  until: number;
+}
+
 export interface DeckSource {
   withDeck<T>(deckId: string, fn: (doc: Y.Doc) => T): Promise<T>;
   // Every deck withDeck can open.
   deckIds(): string[];
+  // Whether withDeck can open this one.
+  has(deckId: string): boolean;
+  // The names of the people who have the deck open in the editor now.
+  people(deckId: string): string[];
+  // When the deck last changed, in ms since 1970.
+  changedAt(deckId: string): number;
   // Shows people in the editor where an agent is looking. Never a deck change.
   showAgent(
     deckId: string,
@@ -100,11 +127,116 @@ export interface DeckSource {
   ): void;
 }
 
-const deckId = z
-  .string()
-  .regex(/^[a-z0-9-]{1,64}$/)
-  .default("demo")
-  .describe('Deck id, from the editor URL (?deck=...). Defaults to "demo".');
+// Each deck with its name, size and who has it open, the one changed last
+// first. `more` adds what else a caller wants to know of each.
+export async function listDecks(
+  decks: DeckSource,
+  more: (doc: Y.Doc) => Record<string, number> = () => ({}),
+) {
+  const found = [];
+  for (const id of decks.deckIds())
+    found.push(
+      await decks.withDeck(id, (doc) => ({
+        deck: id,
+        title: deckTitle(doc, id),
+        slides: slidesArray(doc).length,
+        people: decks.people(id),
+        changedAt: new Date(decks.changedAt(id)).toISOString(),
+        ...more(doc),
+      })),
+    );
+  return found.sort(
+    (a, b) =>
+      b.changedAt.localeCompare(a.changedAt) || a.deck.localeCompare(b.deck),
+  );
+}
+
+type DeckSummary = Awaited<ReturnType<typeof listDecks>>[number];
+
+// Enough to choose from without the message running on for pages.
+const DECKS_SHOWN = 20;
+
+function deckLine(d: DeckSummary): string {
+  const name =
+    d.title === d.deck ? `"${d.deck}"` : `"${d.title}" (id ${d.deck})`;
+  return d.people.length ? `${name}, open now by ${d.people.join(", ")}` : name;
+}
+
+function deckLines(all: DeckSummary[]): string {
+  const more = all.length - DECKS_SHOWN;
+  return (
+    all.slice(0, DECKS_SHOWN).map(deckLine).join("; ") +
+    (more > 0 ? `; and ${more} more, which list_decks lists` : "")
+  );
+}
+
+// The id of the deck an agent means, given its id or its title in any case.
+// Left out, it's the deck people have open, if they have just one open, or
+// the only deck there is. Anything less sure is refused with the decks to
+// choose from, so an agent never proposes to a deck it only guessed at.
+async function findDeck(
+  decks: DeckSource,
+  given: string | undefined,
+): Promise<string | { problem: string }> {
+  const ids = decks.deckIds();
+  if (given === undefined) {
+    const open = ids.filter((id) => decks.people(id).length > 0);
+    if (open.length === 1) return open[0];
+    if (ids.length === 1) return ids[0];
+    if (ids.length === 0)
+      return {
+        problem:
+          "There are no decks yet. Ask a person to make one in the Redline editor.",
+      };
+    const all = await listDecks(decks);
+    const why = open.length
+      ? `people have ${open.length} decks open`
+      : "nobody has a deck open";
+    return {
+      problem: `Say which deck: ${why}, so there's no one deck to pick. The decks, the one changed last first: ${deckLines(all)}.`,
+    };
+  }
+  if (decks.has(given)) return given;
+  const all = await listDecks(decks);
+  const wanted = given.trim().toLowerCase();
+  const named = all.filter(
+    (d) => d.deck === wanted || d.title.trim().toLowerCase() === wanted,
+  );
+  if (named.length === 1) return named[0].deck;
+  if (named.length > 1)
+    return {
+      problem: `${named.length} decks are called "${given}": ${deckLines(named)}. Give the id of the one you mean.`,
+    };
+  const near = all.filter(
+    (d) =>
+      isCloseTo(wanted, d.deck) || isCloseTo(wanted, d.title.toLowerCase()),
+  );
+  return {
+    problem:
+      `There's no deck called "${shownId(given)}".` +
+      (near.length
+        ? ` Did you mean ${near.slice(0, 3).map(deckLine).join(" or ")}?`
+        : "") +
+      ` The decks, the one changed last first: ${deckLines(all) || "none yet"}.`,
+  };
+}
+
+// Tools take the deck as an id or a title, or not at all, and get its id.
+function deckArg(decks: DeckSource) {
+  return z
+    .string()
+    .max(1000)
+    .optional()
+    .transform(async (given, ctx) => {
+      const found = await findDeck(decks, given);
+      if (typeof found === "string") return found;
+      ctx.addIssue({ code: "custom", message: found.problem });
+      return z.NEVER;
+    })
+    .describe(
+      "The deck: its id or its title, as list_decks shows them. Leave it out to use the deck people have open, when they have just one open.",
+    );
+}
 
 // Every proposal stays in the deck file for good, so text that size is
 // loaded and synced to everyone each time the deck opens.
@@ -138,14 +270,25 @@ const linkField = z.strictObject({
 
 const boxFields = {
   text: z.string().max(MAX_TEXT).optional(),
-  x: z.number().optional().describe("Left edge in px; slide is 960 wide."),
-  y: z.number().optional().describe("Top edge in px; slide is 540 tall."),
+  x: z
+    .number()
+    .min(-MAX_PX)
+    .max(MAX_PX)
+    .optional()
+    .describe("Left edge in px; slide is 960 wide."),
+  y: z
+    .number()
+    .min(-MAX_PX)
+    .max(MAX_PX)
+    .optional()
+    .describe("Top edge in px; slide is 540 tall."),
   w: z
     .number()
     .min(0)
+    .max(MAX_PX)
     .optional()
     .describe("Width in px. Only lines can be 0 wide or tall."),
-  h: z.number().min(0).optional(),
+  h: z.number().min(0).max(MAX_PX).optional(),
   fill: z
     .string()
     .regex(/^(#[0-9a-fA-F]{6}|none)$/)
@@ -156,11 +299,14 @@ const boxFields = {
     .regex(/^#[0-9a-fA-F]{6}$/)
     .optional()
     .describe('Text color, hex like "#1f2937".'),
-  fontSize: z.number().positive().optional(),
+  fontSize: z.number().min(1).max(MAX_FONT_SIZE).optional(),
+  // Letters, digits and the punctuation real font names use. The export
+  // writes the name into PowerPoint's XML.
   font: z
     .string()
     .min(1)
     .max(60)
+    .regex(/^[\p{L}\p{N}][\p{L}\p{N} .,'&()+_-]*$/u)
     .optional()
     .describe('Font name, like "Arial" or "Georgia".'),
   bold: z.boolean().optional(),
@@ -175,10 +321,16 @@ const boxFields = {
     .regex(/^(#[0-9a-fA-F]{6}|none)$/)
     .optional()
     .describe('Border color, hex like "#111827", or "none".'),
-  strokeWidth: z.number().min(0).optional().describe("Border width in px."),
+  strokeWidth: z
+    .number()
+    .min(0)
+    .max(MAX_STROKE_WIDTH)
+    .optional()
+    .describe("Border width in px."),
   radius: z
     .number()
     .min(0)
+    .max(MAX_PX)
     .optional()
     .describe("Corner radius in px, for rectangles."),
   underline: z.boolean().optional(),
@@ -263,6 +415,11 @@ export const MAX_VERSIONS = 30;
 // may take up in a deck file. Ample for real work; it stops the caps above
 // multiplying into gigabytes.
 export const MAX_WAITING_BYTES = 50_000_000;
+// Nothing is ever taken out of a deck, so withdrawn, rejected and earlier
+// versions count too: else proposing and withdrawing in a loop could grow a
+// deck until nobody can open it. Far more than an agent makes on one deck.
+export const MAX_AGENT_PROPOSALS = 5000;
+export const MAX_AGENT_BYTES = 100_000_000;
 // Each wait reads the deck twice a second for up to 55 s. An agent needs one
 // or two at a time; without a cap one token could start thousands.
 export const MAX_WAITS = 4;
@@ -540,17 +697,19 @@ function shownId(id: string): string {
   return id.length > MAX_ID ? `${id.slice(0, MAX_ID)}…` : id;
 }
 
-// Ids a mistyped one may have meant: a letter or two off, or cut short.
+// Whether a mistyped id may have meant `other`: a letter or two off, or cut
+// short.
+function isCloseTo(id: string, other: string): boolean {
+  return (
+    id.length <= MAX_ID &&
+    ((id.length >= 4 && other.startsWith(id)) ||
+      (Math.abs(other.length - id.length) <= 2 &&
+        editDistance(id, other) <= (id.length > 5 ? 2 : 1)))
+  );
+}
+
 function closeTo(id: string, ids: Iterable<string>): string {
-  if (id.length > MAX_ID) return "";
-  const close = [...ids]
-    .filter(
-      (other) =>
-        (id.length >= 4 && other.startsWith(id)) ||
-        (Math.abs(other.length - id.length) <= 2 &&
-          editDistance(id, other) <= (id.length > 5 ? 2 : 1)),
-    )
-    .slice(0, 3);
+  const close = [...ids].filter((other) => isCloseTo(id, other)).slice(0, 3);
   return close.length
     ? ` Did you mean ${close.map((c) => `"${c}"`).join(" or ")}?`
     : "";
@@ -562,13 +721,19 @@ function closeTo(id: string, ids: Iterable<string>): string {
 // what changed.
 function targetProblem(deck: Deck, change: ProposedChange): string | null {
   const ops = opsOf(change);
-  const boxes = new Map<string, { el: SlideElement; slide: number }>();
+  const boxes = new Map<
+    string,
+    { el: SlideElement; slide: number; slideId: string }
+  >();
   deck.slides.forEach((s, i) => {
     for (const el of s.elements)
-      if (!boxes.has(el.id)) boxes.set(el.id, { el, slide: i + 1 });
+      if (!boxes.has(el.id))
+        boxes.set(el.id, { el, slide: i + 1, slideId: s.id });
   });
   const slideIds = new Set(deck.slides.map((s) => s.id));
   const refs = new Set<string>();
+  // The slide each box an earlier edit adds goes on.
+  const addedTo = new Map<string, string>();
   const noBox = (id: string) =>
     `no box "${shownId(id)}" on any slide of this deck.${closeTo(id, boxes.keys())}`;
   for (const [i, op] of ops.entries()) {
@@ -583,11 +748,18 @@ function targetProblem(deck: Deck, change: ProposedChange): string | null {
     if (onSlide(op) && !slideIds.has(op.slideId) && !refs.has(op.slideId))
       return `${at}There's no slide "${shownId(op.slideId)}" in this deck.${closeTo(op.slideId, slideIds)}`;
     if (op.kind === "setAnimations")
-      for (const [j, step] of op.animations.entries())
-        if (!boxes.has(step.elementId) && !refs.has(step.elementId))
+      for (const [j, step] of op.animations.entries()) {
+        const found = boxes.get(step.elementId);
+        const slideId = found?.slideId ?? addedTo.get(step.elementId);
+        if (slideId === undefined && !refs.has(step.elementId))
           return `${at}Step ${j + 1}: there's ${noBox(step.elementId)}`;
+        // A slide's animations only play its own boxes.
+        if (slideId !== undefined && slideId !== op.slideId)
+          return `${at}Step ${j + 1}: the box "${shownId(step.elementId)}" is on ${found ? `slide ${found.slide}` : "another slide"}, not the slide these animations are for. Animate a box on that slide instead.`;
+      }
     if ((op.kind === "addSlide" || op.kind === "addElement") && op.ref)
       refs.add(op.ref);
+    if (op.kind === "addElement" && op.ref) addedTo.set(op.ref, op.slideId);
   }
   return null;
 }
@@ -689,6 +861,22 @@ export function lintChange(deck: Deck, change: ProposedChange) {
       .filter((i) => !both.has(key(i)))
       .map((i) => describeIssue(change, i)),
   };
+}
+
+// Text is drawn about one SVG element a letter in a narrow box, so a dry
+// run under the 1 MB request limit drew 20 MB or more and held up the server
+// for a second. Far more text than real slides hold.
+export const MAX_DRAWN_TEXT = 100_000;
+
+// Why drawing these slides, this many times each, would be too much, or
+// null if it's fine.
+function tooMuchToDraw(slides: Slide[], times = 1): string | null {
+  let letters = 0;
+  for (const slide of slides)
+    for (const el of slide.elements) letters += el.text.length * times;
+  return letters > MAX_DRAWN_TEXT
+    ? `That would draw ${letters} letters of text, more than the ${MAX_DRAWN_TEXT} one reply may. Preview fewer edits at once, or ask for fewer moments.`
+    : null;
 }
 
 // How often wait_for_request and wait_for_decision look for news.
@@ -881,8 +1069,25 @@ function lookAt(doc: Y.Doc, change: ProposedChange): AgentLook {
   };
 }
 
-// The request an agent is on: the one it names, or else the last one it
-// claimed and hasn't finished.
+// Proposals never change what they propose, so each is measured once.
+const opSizes = new WeakMap<ProposedChange, number>();
+function opSize(op: ProposedChange) {
+  let size = opSizes.get(op);
+  if (size === undefined) {
+    size = JSON.stringify(op).length;
+    opSizes.set(op, size);
+  }
+  return size;
+}
+
+// The size of everything this agent has proposed in a deck, decided or not.
+export function agentBytes(proposals: Proposal[], agentName: string): number {
+  let bytes = 0;
+  for (const p of proposals)
+    if (p.agent.name === agentName) bytes += opSize(p.op);
+  return bytes;
+}
+
 // The size of every version along each of this agent's waiting proposals.
 export function waitingBytes(proposals: Proposal[], agentName: string): number {
   const byId = new Map(proposals.map((p) => [p.id, p]));
@@ -896,12 +1101,14 @@ export function waitingBytes(proposals: Proposal[], agentName: string): number {
       p = p.revises ? byId.get(p.revises) : undefined
     ) {
       seen.add(p.id);
-      bytes += JSON.stringify(p.op).length;
+      bytes += opSize(p.op);
     }
   }
   return bytes;
 }
 
+// The request an agent is on: the one it names, or else the last one it
+// claimed and hasn't finished.
 function onRequest(
   doc: Y.Doc,
   agent: Agent,
@@ -936,24 +1143,41 @@ function createMcpServer(
   decks: DeckSource,
   noteUse: (deckId: string, look: AgentLook) => void,
   revoked: () => boolean,
-  // Counts a wait, or says no with null; call what it returns once done.
-  startWait: () => (() => void) | null,
+  // Counts a wait, or says no with null. Its signal says when the agent
+  // cancelled it; call done once it's over.
+  startWait: (call: CallId) => Wait | null,
+  // The notes this agent is revising from, by deck. Kept across calls,
+  // since each call gets its own server.
+  notes: Map<string, Notes>,
 ): McpServer {
-  const server = new McpServer({ name: "redline", version: "0.1.0" });
+  const server = new McpServer(
+    { name: "redline", version: "0.1.0" },
+    {
+      instructions:
+        "Redline is a slide editor where you propose edits and people accept or reject them. It holds several decks. Every tool takes `deck`: a deck's id or its title. list_decks lists them, the one changed last first, with who has each open now. Leave `deck` out to work on the deck people have open, when they have just one open; when the person names a deck, pass its name as they said it.",
+    },
+  );
+  const deckId = deckArg(decks);
 
-  // Runs a wait, unless this token already has too many going.
-  const counted = async <T>(wait: () => Promise<T>) => {
-    const done = startWait();
-    if (!done) return error(TOO_MANY_WAITS);
+  // Runs a wait, unless this token already has too many going. It's told to
+  // stop when the agent cancels it or goes away.
+  const counted = async <T>(
+    call: { signal: AbortSignal; requestId: CallId },
+    wait: (signal: AbortSignal) => Promise<T>,
+  ) => {
+    const started = startWait(call.requestId);
+    if (!started) return error(TOO_MANY_WAITS);
     try {
-      return await wait();
+      return await wait(AbortSignal.any([call.signal, started.signal]));
     } finally {
-      done();
+      started.done();
     }
   };
 
   // Shows people where the agent is looking and, unless it is only
-  // listening, the request it's on.
+  // listening, the request it's on. While it has notes to revise from, its
+  // reading and checking show as revising, so people see their note being
+  // worked on through the whole gap before the revision comes.
   const show = (
     doc: Y.Doc,
     deck: string,
@@ -964,9 +1188,38 @@ function createMcpServer(
       look.activity === "listening"
         ? undefined
         : onRequest(doc, agent, requestId);
-    const shown = request ? { ...look, request } : look;
+    let shown = request ? { ...look, request } : look;
+    const got = notes.get(deck);
+    if (got && (isWaiting(look) || Date.now() >= got.until)) notes.delete(deck);
+    else if (got && look.activity !== "proposing") {
+      shown = { ...shown, activity: "revising", about: got.about };
+      got.until = Date.now() + REVISE_MS;
+    }
     decks.showAgent(deck, tokenId, agent, shown);
     noteUse(deck, shown);
+  };
+
+  // The agent has just been told of these decisions. Those rejected with a
+  // note and not revised yet are what it's revising from now.
+  const heard = (doc: Y.Doc, deck: string, decided: Proposal[]) => {
+    const noted = decided.filter((p) => p.status === "rejected" && p.note);
+    if (noted.length === 0) return;
+    const revised = new Set(listProposals(doc).map((q) => q.revises));
+    const fresh = noted.filter((p) => !revised.has(p.id));
+    if (fresh.length === 0) return;
+    const before = (notes.get(deck)?.about ?? []).filter(
+      (a) => !fresh.some((p) => p.id === a.id),
+    );
+    notes.set(deck, {
+      about: [
+        ...before,
+        // Enough to recognize it by; it goes to every editor.
+        ...fresh.map((p) => ({ id: p.id, summary: p.summary.slice(0, 120) })),
+      ],
+      until: Date.now() + REVISE_MS,
+    });
+    // Where the first one was, until the agent reads something else.
+    show(doc, deck, { ...lookAt(doc, fresh[0].op), activity: "revising" });
   };
 
   const propose = (
@@ -982,11 +1235,18 @@ function createMcpServer(
       const problem = proposalProblem(doc, now, op);
       if (problem) return error(problem);
       const all = listProposals(doc);
-      // Revising a waiting proposal replaces it, so it adds none.
+      const mine = all.filter((p) => p.agent.name === agent.name);
+      if (mine.length >= MAX_AGENT_PROPOSALS)
+        return error(
+          `You have made ${MAX_AGENT_PROPOSALS} proposals in this deck, counting withdrawn, rejected and earlier versions, the most one agent may. Each stays in the deck for good. Nothing more can be proposed with this token here.`,
+        );
+      const revised =
+        revises === undefined ? undefined : getProposal(doc, revises);
+      // Revising a waiting proposal replaces it, so it adds none. Revising a
+      // withdrawn or rejected one adds one.
       if (
-        !revises &&
-        all.filter((p) => p.status === "pending" && p.agent.name === agent.name)
-          .length >= MAX_PENDING
+        revised?.status !== "pending" &&
+        mine.filter((p) => p.status === "pending").length >= MAX_PENDING
       )
         return error(
           `You have ${MAX_PENDING} proposals waiting in this deck already. wait_for_decision until people decide some, then propose more.`,
@@ -1000,24 +1260,40 @@ function createMcpServer(
         return error(
           `Your waiting proposals in this deck, with their earlier versions, are near the ${MAX_WAITING_BYTES / 1_000_000} MB they may take up. wait_for_decision until people decide some, then propose more.`,
         );
+      if (agentBytes(all, agent.name) + size > MAX_AGENT_BYTES)
+        return error(
+          `Everything you have proposed in this deck, counting withdrawn, rejected and earlier versions, is near the ${MAX_AGENT_BYTES / 1_000_000} MB one agent may take up. Each stays in the deck for good. Propose smaller edits, or nothing more with this token here.`,
+        );
       if (requestId) {
         const cant = cantWorkOn(getRequest(doc, requestId), agent);
         if (cant) return error(cant);
       }
+      // A revision answers the request its earlier version did, unless
+      // another agent has taken that request on since.
+      const answered =
+        requestId === undefined && revised?.requestId
+          ? getRequest(doc, revised.requestId)
+          : undefined;
+      if (
+        answered?.status === "claimed" &&
+        answered.claimedBy &&
+        answered.claimedBy.name !== agent.name
+      )
+        return error(
+          `${answered.claimedBy.name} is working on the request ${revises} answers now. Propose a new edit instead.`,
+        );
       const lint = lintChange(now, op).added;
       let proposal;
       if (revises) {
-        const revised = reviseProposal(
-          doc,
-          agent,
-          revises,
-          text,
-          op,
-          requestId,
-        );
-        if (!revised.ok)
-          return error(`Can't revise ${revises}: ${revised.reason}`);
-        proposal = revised.proposal;
+        const result = reviseProposal(doc, agent, revises, text, op, requestId);
+        if (!result.ok)
+          return error(`Can't revise ${revises}: ${result.reason}`);
+        proposal = result.proposal;
+        const got = notes.get(deck);
+        if (got) {
+          got.about = got.about.filter((a) => a.id !== revises);
+          if (got.about.length === 0) notes.delete(deck);
+        }
       } else {
         proposal = addProposal(doc, agent, text, op, requestId);
       }
@@ -1025,6 +1301,8 @@ function createMcpServer(
       if (proposal.requestId) claimRequest(doc, proposal.requestId, agent);
       return json({
         proposalId: proposal.id,
+        // Said, as `deck` may have been left out or given as a title.
+        deck,
         status: proposal.status,
         ...(revises
           ? {
@@ -1108,6 +1386,8 @@ function createMcpServer(
         const all = readDeck(doc);
         show(doc, deck, { activity: "reading" });
         return json({
+          deck,
+          title: deckTitle(doc, deck),
           slideCount: all.slides.length,
           deckVersion: giveVersion(deck, deckState(all)),
           slides: all.slides.map((s, i) =>
@@ -1256,6 +1536,7 @@ function createMcpServer(
                 p.note &&
                 !revisedBy.has(p.id))),
         );
+        if (needsRevision) heard(doc, deck, shown);
         return json(
           shown.map((p) => {
             const stale =
@@ -1445,8 +1726,8 @@ function createMcpServer(
       }),
       annotations: { readOnlyHint: true },
     },
-    ({ deck, seconds }, { signal }) =>
-      counted(async () => {
+    ({ deck, seconds }, call) =>
+      counted(call, async (signal) => {
         const deadline = Date.now() + seconds * 1000;
         let shownAt = -Infinity;
         for (;;) {
@@ -1705,13 +1986,19 @@ function createMcpServer(
         }
         const found = shown.slides[slide - 1];
         if (!found) return error(`There is no slide ${slide}.`);
+        const before = shown.slides[slide - 2];
+        const tooMuch = tooMuchToDraw(
+          what === "transition" && before ? [before, found] : [found],
+          at?.length ?? DEFAULT_AT.length,
+        );
+        if (tooMuch) return error(tooMuch);
         show(doc, deck, {
           activity: "checking",
           ...(findSlide(doc, found.id) ? { slideId: found.id } : {}),
         });
         const result =
           what === "transition"
-            ? transitionFrames(shown.slides[slide - 2] ?? null, found, at)
+            ? transitionFrames(before ?? null, found, at)
             : animationFrames(found, at);
         return {
           content: [
@@ -1777,10 +2064,16 @@ function createMcpServer(
         }
         show(doc, deck, { ...lookAt(doc, change), activity: "checking" });
         const after = proposedDeck(now, change);
-        const slides = touchedSlides(now, change).map((t) => ({
+        const touched = touchedSlides(now, change).map((t) => ({
+          ...t,
+          slide: after.slides.find((s) => s.id === t.id)!,
+        }));
+        const tooMuch = tooMuchToDraw(touched.map((t) => t.slide));
+        if (tooMuch) return error(tooMuch);
+        const slides = touched.map((t) => ({
           number: t.number,
           isNew: t.isNew,
-          svg: renderSlideSvg(after.slides.find((s) => s.id === t.id)!),
+          svg: renderSlideSvg(t.slide),
         }));
         const summary = {
           ...(proposalId ? { proposalId, stale } : {}),
@@ -1801,33 +2094,27 @@ function createMcpServer(
     "list_decks",
     {
       description:
-        "List the decks you can reach, with each one's slide count, how many requests from people wait for you to pick up, and how many proposals (and how many of yours) wait for a decision.",
+        "List the decks you can reach, the one changed last first: each one's id and title (either names it as `deck`), slide count, the people who have it open now, when it last changed, how many requests from people wait for you to pick up, and how many proposals (and how many of yours) wait for a decision.",
       inputSchema: z.strictObject({}),
       annotations: { readOnlyHint: true },
     },
-    async () => {
-      const found = [];
-      for (const id of decks.deckIds())
-        found.push(
-          await decks.withDeck(id, (doc) => {
-            const pending = listProposals(doc).filter(
-              (p) => p.status === "pending",
-            );
-            return {
-              deck: id,
-              slides: slidesArray(doc).length,
-              openRequests: listRequests(doc).filter(
-                (r) => r.status === "open" && isFor(r, agent.name),
-              ).length,
-              pendingProposals: pending.length,
-              yourPendingProposals: pending.filter(
-                (p) => p.agent.name === agent.name,
-              ).length,
-            };
-          }),
-        );
-      return json(found);
-    },
+    async () =>
+      json(
+        await listDecks(decks, (doc) => {
+          const pending = listProposals(doc).filter(
+            (p) => p.status === "pending",
+          );
+          return {
+            openRequests: listRequests(doc).filter(
+              (r) => r.status === "open" && isFor(r, agent.name),
+            ).length,
+            pendingProposals: pending.length,
+            yourPendingProposals: pending.filter(
+              (p) => p.agent.name === agent.name,
+            ).length,
+          };
+        }),
+      ),
   );
 
   server.registerTool(
@@ -1855,8 +2142,8 @@ function createMcpServer(
       }),
       annotations: { readOnlyHint: true },
     },
-    ({ deck, proposalIds, seconds }, { signal }) =>
-      counted(async () => {
+    ({ deck, proposalIds, seconds }, call) =>
+      counted(call, async (signal) => {
         const ids = await decks.withDeck(deck, (doc) => {
           if (!proposalIds)
             return listProposals(doc)
@@ -1898,18 +2185,22 @@ function createMcpServer(
             if (state !== checkedAt) staleNow.clear();
             checkedAt = state;
             const decided = [];
+            const told: Proposal[] = [];
             const pending = [];
             const stale = [];
+            let lastPending: AboutProposal[] = [];
             for (const id of ids) {
               const p = getProposal(doc, id);
               if (p?.status === "pending") {
                 pending.push(id);
+                lastPending = [{ id, summary: p.summary.slice(0, 120) }];
                 if (!staleNow.has(id))
                   staleNow.set(id, staleReason(doc, p.op, undefined, find));
                 const reason = staleNow.get(id);
                 if (reason) stale.push({ id, reason });
                 continue;
               }
+              if (p) told.push(p);
               decided.push({
                 id,
                 summary: p?.summary ?? null,
@@ -1930,9 +2221,15 @@ function createMcpServer(
               (count !== shown.count ||
                 Date.now() - shown.at >= LISTEN_REFRESH_MS)
             ) {
-              show(doc, deck, { activity: "waiting", waitingOn: count });
+              show(doc, deck, {
+                activity: "waiting",
+                waitingOn: count,
+                // The one it waits on, named, when there's only one.
+                ...(count === 1 ? { about: lastPending } : {}),
+              });
               shown = { at: Date.now(), count };
             }
+            heard(doc, deck, told);
             return { decided, pending, stale };
           });
           const wentStale = staleBefore
@@ -1972,8 +2269,8 @@ function createMcpServer(
       }),
       annotations: { readOnlyHint: true },
     },
-    ({ deck, since, seconds }, { signal }) =>
-      counted(async () => {
+    ({ deck, since, seconds }, call) =>
+      counted(call, async (signal) => {
         const deadline = Date.now() + seconds * 1000;
         let shownAt = -Infinity;
         // What `since` stands for; null when it's a version this server
@@ -2054,8 +2351,14 @@ export function mcpRouter(
   noteUse: NoteUse = () => {},
 ): express.Router {
   const router = express.Router();
-  // Waits going on now, by token id.
+  // How many waits each token has going now, by token id.
   const waiting = new Map<string, number>();
+  // Each wait going now, by token and the id of the call that started it.
+  // Every request gets its own server, so a cancel, which comes in a request
+  // of its own, reaches the wait only through here.
+  const waits = new Map<string, AbortController>();
+  // The notes each token is revising from, by token id and then deck.
+  const notes = new Map<string, Map<string, Notes>>();
   router.post("/mcp", express.json({ limit: "1mb" }), async (req, res) => {
     const found = findAgent(getTokens(), req.headers.authorization);
     if (!found) {
@@ -2070,27 +2373,45 @@ export function mcpRouter(
     }
     const { tokenId, agent } = found;
     noteUse(tokenId);
+    const waitKey = (call: unknown) => `${tokenId} ${JSON.stringify(call)}`;
+    for (const message of [req.body].flat())
+      if (message?.method === "notifications/cancelled")
+        waits.get(waitKey(message.params?.requestId))?.abort();
+    // Waits this request started, stopped if the agent hangs up.
+    const started = new Set<AbortController>();
+    if (!notes.has(tokenId)) notes.set(tokenId, new Map());
     const server = createMcpServer(
       tokenId,
       agent,
       decks,
       (deckId, look) => noteUse(tokenId, deckId, look),
       () => !getTokens().some((t) => t.id === tokenId),
-      () => {
+      (call) => {
         const n = waiting.get(tokenId) ?? 0;
         if (n >= MAX_WAITS) return null;
         waiting.set(tokenId, n + 1);
-        return () => {
-          const left = waiting.get(tokenId)! - 1;
-          if (left > 0) waiting.set(tokenId, left);
-          else waiting.delete(tokenId);
+        const stop = new AbortController();
+        const key = waitKey(call);
+        waits.set(key, stop);
+        started.add(stop);
+        return {
+          signal: stop.signal,
+          done: () => {
+            const left = waiting.get(tokenId)! - 1;
+            if (left > 0) waiting.set(tokenId, left);
+            else waiting.delete(tokenId);
+            if (waits.get(key) === stop) waits.delete(key);
+            started.delete(stop);
+          },
         };
       },
+      notes.get(tokenId)!,
     );
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
     });
     res.on("close", () => {
+      for (const stop of started) stop.abort();
       transport.close();
       server.close();
     });
@@ -2100,5 +2421,30 @@ export function mcpRouter(
   router.all("/mcp", (_req, res) => {
     res.status(405).set("Allow", "POST").end();
   });
+  // Express's own error page, for a body that isn't JSON or is over the
+  // limit, shows a stack trace with this machine's paths unless NODE_ENV is
+  // production, which `npm start` doesn't set.
+  router.use(
+    "/mcp",
+    (
+      err: { status?: unknown },
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction,
+    ) => {
+      if (res.headersSent) return next(err);
+      const status = typeof err?.status === "number" ? err.status : 500;
+      res.status(status).json({
+        jsonrpc: "2.0",
+        error:
+          status === 413
+            ? { code: -32600, message: "The request is over 1 MB." }
+            : status < 500
+              ? { code: -32700, message: "Parse error: the body isn't JSON." }
+              : { code: -32603, message: "Something went wrong in Redline." },
+        id: null,
+      });
+    },
+  );
   return router;
 }

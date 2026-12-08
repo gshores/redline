@@ -43,7 +43,7 @@ function where(deck: Deck, scope: RequestScope): string {
 // pick one up now. Those working on an ask go back to waiting when they
 // finish it, so they'll get to the next one. `here` is every agent on the
 // deck at all.
-export interface Hearing {
+interface Hearing {
   listening: string[];
   busy: string[];
   here: string[];
@@ -214,7 +214,13 @@ export function RequestsPanel(props: Props) {
         style={{ borderLeftColor: r.claimedBy?.color }}
         onClick={() => props.onShow(r)}
       >
-        <div className="request-text">{r.text}</div>
+        {r.scope.slideId ? (
+          // A button so the keyboard reaches it; its click goes on to the
+          // card, which shows the slide.
+          <button className="row-button request-text">{r.text}</button>
+        ) : (
+          <div className="request-text">{r.text}</div>
+        )}
         <div className="request-meta">
           <span className="request-status">{status.text}</span> ·{" "}
           {where(deck, r.scope)} · asked by {r.askedBy}

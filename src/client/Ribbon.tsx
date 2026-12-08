@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type * as Y from "yjs";
 import {
   type Align,
@@ -78,14 +78,15 @@ function Big(props: {
   title: string;
   onClick?: (e: React.MouseEvent<HTMLElement>) => void;
   href?: string;
-  caret?: boolean;
+  // For a button that opens a menu: whether it's open.
+  expanded?: boolean;
 }) {
   const inside = (
     <>
       <Icon name={props.icon} />
       <span>
         {props.label}
-        {props.caret && " ▾"}
+        {props.expanded !== undefined && " ▾"}
       </span>
     </>
   );
@@ -94,7 +95,12 @@ function Big(props: {
       {inside}
     </a>
   ) : (
-    <button className="big" title={props.title} onClick={props.onClick}>
+    <button
+      className="big"
+      title={props.title}
+      aria-expanded={props.expanded}
+      onClick={props.onClick}
+    >
       {inside}
     </button>
   );
@@ -127,9 +133,16 @@ function Small(props: {
 // a menu inside it, so the menu is placed on the page instead.
 function useMenu() {
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  // Closing it with focus inside, from the keyboard, puts focus back on its
+  // button rather than dropping it to the top of the page with the menu.
+  const button = useRef<HTMLElement | null>(null);
+  const close = () => {
+    const inside = document.activeElement?.closest(".ribbon-menu");
+    setAt(null);
+    if (inside) button.current?.focus();
+  };
   useEffect(() => {
     if (!at) return;
-    const close = () => setAt(null);
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
     window.addEventListener("click", close);
     window.addEventListener("keydown", onKey);
@@ -139,8 +152,10 @@ function useMenu() {
     };
   }, [at]);
   return {
+    isOpen: at !== null,
     open: (e: React.MouseEvent<HTMLElement>) => {
       e.stopPropagation();
+      button.current = e.currentTarget;
       const box = e.currentTarget.getBoundingClientRect();
       setAt(at ? null : { left: box.left, top: box.bottom + 4 });
     },
@@ -148,11 +163,10 @@ function useMenu() {
       at && (
         <div
           className={`menu ribbon-menu ${className}`}
-          role="menu"
           style={{ left: at.left, top: at.top }}
           onClick={(e) => {
             e.stopPropagation();
-            setAt(null);
+            close();
           }}
         >
           {children}
@@ -254,6 +268,12 @@ export function Ribbon(props: {
           role="toolbar"
           aria-label="Editing"
           inert={!open}
+          // A click on a button leaves focus on the box it styles, so the
+          // editor's keys, which only act with focus on a box or the page,
+          // still nudge it or make it italic after a click on Bold.
+          onMouseDown={(e) =>
+            (e.target as Element).closest("button") && e.preventDefault()
+          }
         >
           <Group label="Undo">
             <div className="stack">
@@ -277,16 +297,12 @@ export function Ribbon(props: {
               icon="plus"
               label="New slide"
               title="Add a slide after this one, with a layout"
-              caret
+              expanded={layouts.isOpen}
               onClick={layouts.open}
             />
             {layouts.show(
               LAYOUTS.map((layout, i) => (
-                <button
-                  key={layout.name}
-                  role="menuitem"
-                  onClick={() => props.onNewSlide(i)}
-                >
+                <button key={layout.name} onClick={() => props.onNewSlide(i)}>
                   <Icon name="layout" /> {layout.name}
                 </button>
               )),
@@ -320,14 +336,13 @@ export function Ribbon(props: {
               icon="shapes"
               label="Shapes"
               title="Add a shape, line or arrow"
-              caret
+              expanded={shapes.isOpen}
               onClick={shapes.open}
             />
             {shapes.show(
               SHAPES.map(([type, icon]) => (
                 <button
                   key={type}
-                  role="menuitem"
                   title={NAMES[type]}
                   aria-label={NAMES[type]}
                   onClick={() => props.onAdd(type)}

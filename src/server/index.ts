@@ -50,11 +50,13 @@ if (PRODUCTION) {
   app.use(vite.middlewares);
 }
 
-for (const signal of ["SIGINT", "SIGTERM"] as const)
-  process.on(signal, () => {
-    sync.saveAll();
-    process.exit(0);
-  });
+// Saved on every way out Node lets us see, a crash included. On Windows,
+// closing the window sends SIGHUP and Ctrl+Break sends SIGBREAK. A restart
+// by `tsx watch` there is a hard kill nothing can catch, so it loses edits
+// not saved yet: the last half second's, or up to 5 s of nonstop editing.
+process.on("exit", () => sync.saveAll());
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const)
+  process.on(signal, () => process.exit(0));
 
 httpServer.listen(PORT, () => {
   console.log(`Redline is running at ${origin}`);

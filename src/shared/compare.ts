@@ -9,7 +9,7 @@ import {
 import { opsOf, type Proposal } from "./proposals";
 import type { Version } from "./versions";
 
-export interface PropertyChange {
+interface PropertyChange {
   key: string;
   before: unknown;
   after: unknown;
@@ -43,7 +43,7 @@ export interface SlideDiff {
   elements: ElementDiff[];
 }
 
-export interface CellChange {
+interface CellChange {
   row: number;
   col: number;
   before: string;
@@ -58,7 +58,7 @@ export interface TableDiff {
   cells: CellChange[];
 }
 
-export interface DeckDiff {
+interface DeckDiff {
   slides: SlideDiff[];
   tables: TableDiff[];
 }

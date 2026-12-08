@@ -25,7 +25,7 @@ export interface PartMotion {
   tint?: { color: string; amount: number };
 }
 
-export interface BoxMotion {
+interface BoxMotion {
   box: PartMotion;
   // When a step goes by paragraph: the box's shape, which comes with the
   // first paragraph, and each paragraph of its text.

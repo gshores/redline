@@ -9,6 +9,7 @@ import {
   setAnimations,
   setBackground,
   setTransition,
+  updateElement,
 } from "../src/shared/deck";
 import { animationsWithDefaults } from "../src/shared/animations";
 import { touchedSlides } from "../src/shared/preview";
@@ -19,8 +20,11 @@ import {
   type ProposalOp,
   type ProposedChange,
   proposalsMap,
+  rejectProposal,
+  reviseProposal,
   staleReason,
   watchAccepts,
+  withdrawProposal,
 } from "../src/shared/proposals";
 import { transitionWithDefaults } from "../src/shared/transitions";
 
@@ -335,6 +339,43 @@ describe("two people accepting different proposals at once", () => {
     ]);
   });
 
+  it("puts back the transition a losing accept replaced", () => {
+    let slideId = "";
+    let p = "";
+    let q = "";
+    const fade = transitionWithDefaults({ type: "fade" });
+    const { hub, a, b, send } = network((hub) => {
+      slideId = addSlide(hub);
+      setTransition(hub, slideId, fade);
+      p = addProposal(hub, claude, "Push in", {
+        kind: "setTransition",
+        slideId,
+        transition: transitionWithDefaults({ type: "push" }),
+      }).id;
+      q = addProposal(hub, sam, "Push in and go dark", {
+        kind: "changeSet",
+        ops: [
+          {
+            kind: "setTransition",
+            slideId,
+            transition: transitionWithDefaults({ type: "wipe" }),
+          },
+          { kind: "setBackground", slideId, color: "#0f172a" },
+        ],
+      }).id;
+    });
+    acceptProposal(a, p, "Alex");
+    acceptProposal(b, q, "Jordan");
+    send(a, hub);
+    send(b, hub);
+    expect(getProposal(hub, q)?.status).toBe("pending");
+    const slide = readDeck(hub).slides[0];
+    expect(slide.transition.type).toBe("push");
+    expect(slide.background).toBe("#ffffff");
+    // Held as stale, so it can't go in over the winner by accident.
+    expect(staleReason(hub, getProposal(hub, q)!.op)).toMatch(/transition/);
+  });
+
   it("keeps the winner's animation on the box it added", () => {
     let slideId = "";
     let p = "";
@@ -451,6 +492,318 @@ describe("two people accepting different proposals at once", () => {
     expect(getProposal(hub, p)?.status).toBe("accepted");
     expect(getElement(hub, boxId)?.text).toBe("(A)");
   });
+});
+
+describe("an accept racing another decision", () => {
+  // The sync server, running watchAccepts, and people's editors with fixed
+  // client ids, since Yjs settles two writes to one key by client id.
+  function server() {
+    const hub = new Y.Doc();
+    hub.clientID = 1000;
+    const slideId = addSlide(hub);
+    const boxId = addElement(hub, slideId, { type: "text", text: "Old" }) ?? "";
+    watchAccepts(hub);
+    const person = (clientID: number) => {
+      const d = new Y.Doc();
+      d.clientID = clientID;
+      pull(d);
+      return d;
+    };
+    const push = (from: Y.Doc) =>
+      Y.applyUpdate(hub, Y.encodeStateAsUpdate(from, Y.encodeStateVector(hub)));
+    const pull = (to: Y.Doc) =>
+      Y.applyUpdate(to, Y.encodeStateAsUpdate(hub, Y.encodeStateVector(to)));
+    const update = (changes: Record<string, unknown>, who = claude) =>
+      addProposal(hub, who, "Edit", {
+        kind: "updateElement",
+        elementId: boxId,
+        baseVersion: elementVersion(getElement(hub, boxId)!),
+        changes,
+      }).id;
+    const text = (d: Y.Doc) => getElement(d, boxId)?.text;
+    return { hub, slideId, boxId, person, push, pull, update, text };
+  }
+
+  it.each([
+    [1, 2, "accept first"],
+    [2, 1, "accept first"],
+    [1, 2, "reject first"],
+    [2, 1, "reject first"],
+  ])(
+    "records an accept a reject raced as accepted (ids %i and %i, %s)",
+    (annId, bobId, order) => {
+      const { hub, person, push, pull, update, text } = server();
+      const p = update({ text: "New" });
+      const ann = person(annId);
+      const bob = person(bobId);
+      acceptProposal(ann, p, "Ann");
+      rejectProposal(bob, p, "Bob", "No");
+      if (order === "accept first") {
+        push(ann);
+        push(bob);
+      } else {
+        push(bob);
+        push(ann);
+      }
+      pull(ann);
+      pull(bob);
+      for (const d of [hub, ann, bob]) {
+        expect(text(d)).toBe("New");
+        expect(getProposal(d, p)).toMatchObject({
+          status: "accepted",
+          decidedBy: "Ann",
+        });
+        expect(getProposal(d, p)?.note).toBeUndefined();
+      }
+      // Nobody can now reject it, or accept it again.
+      expect(rejectProposal(bob, p, "Bob").ok).toBe(false);
+    },
+  );
+
+  it("records an accept the agent's withdraw raced as accepted", () => {
+    const { hub, person, push, pull, update, text } = server();
+    const p = update({ text: "New" });
+    const ann = person(1);
+    acceptProposal(ann, p, "Ann");
+    expect(withdrawProposal(hub, p, claude).ok).toBe(true);
+    push(ann);
+    pull(ann);
+    for (const d of [hub, ann]) {
+      expect(text(d)).toBe("New");
+      expect(getProposal(d, p)?.status).toBe("accepted");
+    }
+  });
+
+  it("doesn't apply a revision made while the version before was accepted", () => {
+    const { hub, slideId, person, push, pull } = server();
+    const add: ProposalOp = {
+      kind: "addElement",
+      slideId,
+      element: { type: "text", text: "Added" },
+    };
+    const p = addProposal(hub, claude, "Add", add).id;
+    const ann = person(1);
+    acceptProposal(ann, p, "Ann");
+    const v2 = reviseProposal(hub, claude, p, "Add v2", add);
+    if (!v2.ok) throw new Error(v2.reason);
+    push(ann);
+    const bob = person(2);
+    for (const d of [hub, bob]) {
+      expect(getProposal(d, p)?.status).toBe("accepted");
+      expect(getProposal(d, v2.proposal.id)).toMatchObject({
+        status: "withdrawn",
+        note: "The version it revises was accepted at the same moment.",
+      });
+    }
+    expect(acceptProposal(bob, v2.proposal.id, "Bob")).toEqual({
+      ok: false,
+      reason: "Already withdrawn.",
+    });
+    pull(ann);
+    const added = (d: Y.Doc) =>
+      readDeck(d).slides[0].elements.filter((el) => el.text === "Added");
+    expect(added(hub)).toHaveLength(1);
+  });
+
+  it("takes back one of two versions of a proposal accepted at once", () => {
+    const { hub, slideId, person, push, pull } = server();
+    const add: ProposalOp = {
+      kind: "addElement",
+      slideId,
+      element: { type: "text", text: "Added" },
+    };
+    const p = addProposal(hub, claude, "Add", add).id;
+    const ann = person(1);
+    const v2 = reviseProposal(hub, claude, p, "Add v2", add);
+    if (!v2.ok) throw new Error(v2.reason);
+    const bob = person(2);
+    // Ann still sees the first version, Bob the second.
+    acceptProposal(ann, p, "Ann");
+    expect(acceptProposal(bob, v2.proposal.id, "Bob").ok).toBe(true);
+    push(ann);
+    push(bob);
+    pull(ann);
+    pull(bob);
+    for (const d of [hub, ann, bob]) {
+      expect(
+        readDeck(d).slides[0].elements.filter((el) => el.text === "Added"),
+      ).toHaveLength(1);
+      expect(getProposal(d, p)?.status).toBe("accepted");
+      expect(getProposal(d, v2.proposal.id)?.status).toBe("withdrawn");
+    }
+  });
+
+  it("takes back a second accept of a loser that arrives after the first", () => {
+    const { hub, slideId, boxId, person, push } = server();
+    const w = addProposal(hub, claude, "W", {
+      kind: "updateElement",
+      elementId: boxId,
+      baseVersion: elementVersion(getElement(hub, boxId)!),
+      changes: { text: "W" },
+    }).id;
+    const p = addProposal(hub, sam, "P", {
+      kind: "changeSet",
+      ops: [
+        {
+          kind: "updateElement",
+          elementId: boxId,
+          baseVersion: elementVersion(getElement(hub, boxId)!),
+          changes: { color: "#ff0000" },
+        },
+        { kind: "addElement", slideId, element: { type: "text", text: "P" } },
+      ],
+    }).id;
+    const wendy = person(3);
+    const ann = person(2);
+    const bob = person(1);
+    acceptProposal(wendy, w, "Wendy");
+    acceptProposal(ann, p, "Ann");
+    acceptProposal(bob, p, "Bob");
+    push(wendy);
+    push(ann);
+    push(bob);
+    const slide = readDeck(hub).slides[0];
+    expect(getProposal(hub, p)?.status).toBe("pending");
+    expect(slide.elements.map((el) => el.text)).toEqual(["W"]);
+    expect(slide.elements[0].color).not.toBe("#ff0000");
+  });
+});
+
+describe("taking back a late accept", () => {
+  function setUp() {
+    const hub = new Y.Doc();
+    hub.clientID = 1000;
+    const slideId = addSlide(hub);
+    const boxId = addElement(hub, slideId, { type: "text", text: "Old" }) ?? "";
+    watchAccepts(hub);
+    const offline = new Y.Doc();
+    offline.clientID = 1;
+    Y.applyUpdate(offline, Y.encodeStateAsUpdate(hub));
+    const update = (doc: Y.Doc, who: typeof claude, text: string) =>
+      addProposal(doc, who, text, {
+        kind: "updateElement",
+        elementId: boxId,
+        baseVersion: elementVersion(getElement(doc, boxId)!),
+        changes: { text },
+      }).id;
+    const reconnect = () =>
+      Y.applyUpdate(
+        hub,
+        Y.encodeStateAsUpdate(offline, Y.encodeStateVector(hub)),
+      );
+    return { hub, offline, boxId, update, reconnect };
+  }
+
+  it("keeps what a person wrote over the winner since", () => {
+    const { hub, offline, boxId, update, reconnect } = setUp();
+    const a = update(hub, claude, "A");
+    const b = update(hub, sam, "B");
+    Y.applyUpdate(offline, Y.encodeStateAsUpdate(hub));
+    acceptProposal(offline, b, "Olu");
+    acceptProposal(hub, a, "Alex");
+    updateElement(hub, boxId, { text: "Pat typed this" });
+    reconnect();
+    expect(getProposal(hub, b)?.status).toBe("pending");
+    expect(getElement(hub, boxId)?.text).toBe("Pat typed this");
+  });
+
+  it("applies again the accepts built on the winner since", () => {
+    const { hub, offline, boxId, update, reconnect } = setUp();
+    const p1 = update(hub, claude, "P1");
+    const p2 = update(hub, sam, "P2");
+    Y.applyUpdate(offline, Y.encodeStateAsUpdate(hub));
+    acceptProposal(offline, p2, "Olga");
+    acceptProposal(hub, p1, "Ann");
+    const p4 = update(hub, claude, "P4");
+    acceptProposal(hub, p4, "Bob");
+    reconnect();
+    expect(getProposal(hub, p2)?.status).toBe("pending");
+    expect(getProposal(hub, p4)?.status).toBe("accepted");
+    expect(getElement(hub, boxId)?.text).toBe("P4");
+    expect(hub.getMap("lastAccepted").get(`box ${boxId}`)).toBe(p4);
+  });
+});
+
+// Found by tests/properties.test.ts: Yjs keeps one of two records written
+// at once, and before this the deck could keep a rejected proposal's edit.
+describe("two people deciding the same proposal at once", () => {
+  // The server and two editors, given client ids so each order of the two
+  // records being kept is tried.
+  function race(ids: [number, number]) {
+    const { doc: base, slideId, boxId, version } = deck();
+    const hub = new Y.Doc();
+    Y.applyUpdate(hub, Y.encodeStateAsUpdate(base));
+    const p = addProposal(hub, claude, "Bold title and a note", {
+      kind: "changeSet",
+      ops: [
+        {
+          kind: "updateElement",
+          elementId: boxId,
+          baseVersion: version(),
+          changes: { text: "New", bold: true },
+        },
+        { kind: "addElement", slideId, element: { type: "rect" } },
+      ],
+    }).id;
+    watchAccepts(hub);
+    const [a, b] = ids.map((id) => {
+      const d = new Y.Doc();
+      d.clientID = id;
+      Y.applyUpdate(d, Y.encodeStateAsUpdate(hub));
+      return d;
+    });
+    const send = (from: Y.Doc, to: Y.Doc) =>
+      Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)));
+    const settle = () => {
+      send(a, hub);
+      send(b, hub);
+      send(hub, a);
+      send(hub, b);
+      expect(readDeck(a)).toEqual(readDeck(hub));
+      expect(readDeck(b)).toEqual(readDeck(hub));
+    };
+    return { hub, a, b, p, boxId, settle };
+  }
+
+  for (const ids of [
+    [1, 2],
+    [2, 1],
+  ] as [number, number][])
+    it(`never keeps the edit of a proposal that reads as rejected (ids ${ids})`, () => {
+      const { hub, a, b, p, boxId, settle } = race(ids);
+      expect(acceptProposal(a, p, "Alex").ok).toBe(true);
+      expect(rejectProposal(b, p, "Jordan", "no").ok).toBe(true);
+      settle();
+      const status = getProposal(hub, p)?.status;
+      const box = getElement(hub, boxId);
+      const boxes = readDeck(hub).slides[0].elements.length;
+      if (status === "accepted") {
+        expect(box).toMatchObject({ text: "New", bold: true });
+        expect(boxes).toBe(2);
+      } else {
+        expect(status).toBe("rejected");
+        expect(box).toMatchObject({ text: "Old", bold: false });
+        expect(boxes).toBe(1);
+      }
+    });
+
+  for (const ids of [
+    [1, 2],
+    [2, 1],
+  ] as [number, number][])
+    it(`records every part two people took at once (ids ${ids})`, () => {
+      const { hub, a, b, p, boxId, settle } = race(ids);
+      expect(acceptProposal(a, p, "Alex", { take: ["1:text"] }).ok).toBe(true);
+      expect(acceptProposal(b, p, "Jordan", { take: ["1:bold"] }).ok).toBe(
+        true,
+      );
+      settle();
+      const record = getProposal(hub, p)!;
+      expect(record.status).toBe("accepted");
+      expect(record.acceptedParts).toEqual(["1:text", "1:bold"]);
+      expect(getElement(hub, boxId)).toMatchObject({ text: "New", bold: true });
+      expect(readDeck(hub).slides[0].elements).toHaveLength(1);
+    });
 });
 
 describe("where new slides go", () => {

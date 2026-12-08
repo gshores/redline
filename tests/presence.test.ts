@@ -15,6 +15,7 @@ import {
   AGENT_LISTEN_MS,
   agentDoing,
   LISTEN_REFRESH_MS,
+  REVISE_MS,
 } from "../src/shared/presence";
 import { rejectProposal } from "../src/shared/proposals";
 import { askAgent } from "../src/shared/requests";
@@ -263,6 +264,128 @@ describe("an agent waiting for people to decide", () => {
     expect(agentDoing({ activity: "waiting", waitingOn: 1 })).toBe(
       "waiting for your decision on 1 suggestion",
     );
+    expect(
+      agentDoing({
+        activity: "waiting",
+        waitingOn: 1,
+        about: [{ id: "p1", summary: "Shorter title" }],
+      }),
+    ).toBe("waiting for your decision on “Shorter title”");
+  });
+});
+
+describe("an agent working from a note on its rejected suggestion", () => {
+  async function setUp() {
+    const decks = memoryDecks();
+    const mcp = await startMcpOnly(decks);
+    cleanups.push(mcp.close);
+    const client = await connectAgent(mcp.url);
+    cleanups.push(() => client.close());
+    const doc = await decks.withDeck("demo", (d) => d);
+    const { slides } = readDeck(doc);
+    const box = slides[1].elements[0];
+    const { proposalId } = await callJson<{ proposalId: string }>(
+      client,
+      "propose_update_box",
+      {
+        summary: "Shout the title",
+        boxId: box.id,
+        baseVersion: elementVersion(box),
+        changes: { text: "LOUD" },
+      },
+    );
+    const last = () => decks.shown.at(-1)!.look;
+    const about = [{ id: proposalId, summary: "Shout the title" }];
+    return { decks, client, doc, slides, box, proposalId, last, about };
+  }
+
+  it("shows it revising from when it gets the note until it sends the revision", async () => {
+    const { decks, client, doc, slides, box, proposalId, last, about } =
+      await setUp();
+    const waiting = callJson(client, "wait_for_decision", { seconds: 55 });
+    await until(() => decks.shown.some((s) => s.look.activity === "waiting"));
+    expect(last()).toEqual({ activity: "waiting", waitingOn: 1, about });
+
+    rejectProposal(doc, proposalId, "Gabe", "Too loud");
+    const before = Y.encodeStateVector(doc);
+    await waiting;
+    // On the box the note is about.
+    expect(last()).toEqual({
+      activity: "revising",
+      slideId: slides[1].id,
+      elementIds: [box.id],
+      about,
+    });
+    // Still revising while it reads to work the revision out.
+    await callJson(client, "read_deck", { slides: [3] });
+    expect(last()).toEqual({
+      activity: "revising",
+      slideId: slides[2].id,
+      about,
+    });
+    // Showing it is never a deck change.
+    expect(Y.encodeStateVector(doc)).toEqual(before);
+
+    await callJson(client, "propose_update_box", {
+      summary: "Calmer title",
+      boxId: box.id,
+      baseVersion: elementVersion(box),
+      changes: { text: "Calm" },
+      revises: proposalId,
+    });
+    expect(last().activity).toBe("proposing");
+    await callJson(client, "read_deck");
+    expect(last()).toEqual({ activity: "reading" });
+  });
+
+  it("stops once it waits again or goes quiet, and not for a bare rejection", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { client, doc, proposalId, last, about } = await setUp();
+    rejectProposal(doc, proposalId, "Gabe", "Too loud");
+
+    await callJson(client, "list_proposals", { needsRevision: true });
+    expect(last()).toMatchObject({ activity: "revising", about });
+    await callJson(client, "wait_for_request", { seconds: 0 });
+    await callJson(client, "read_deck");
+    expect(last()).toEqual({ activity: "reading" });
+
+    await callJson(client, "list_proposals", { needsRevision: true });
+    vi.setSystemTime(Date.now() + REVISE_MS);
+    await callJson(client, "read_deck");
+    expect(last()).toEqual({ activity: "reading" });
+
+    const { proposalId: other } = await callJson<{ proposalId: string }>(
+      client,
+      "propose_add_slide",
+      { summary: "Another slide" },
+    );
+    rejectProposal(doc, other, "Gabe");
+    await callJson(client, "wait_for_decision", { proposalIds: [other] });
+    await callJson(client, "read_deck");
+    expect(last()).toEqual({ activity: "reading" });
+  });
+
+  it("reads as the note it's working from", () => {
+    const one = [{ id: "p1", summary: "Shorter title" }];
+    expect(agentDoing({ activity: "revising", about: one }, 4)).toBe(
+      "got your note · revising “Shorter title” on slide 4",
+    );
+    expect(
+      agentDoing({
+        activity: "revising",
+        about: [...one, { id: "p2", summary: "Bigger chart" }],
+      }),
+    ).toBe("got 2 notes · revising");
+    expect(
+      agentDoing({
+        activity: "revising",
+        about: [
+          { id: "p2", summary: "A much longer summary than fits in a chip" },
+        ],
+      }),
+    ).toBe(
+      "got your note · revising “A much longer summary than fits in a ch…”",
+    );
   });
 });
 
@@ -356,6 +479,25 @@ describe("agent presence in a deck's awareness", () => {
     }
     expect(AGENT_LISTEN_MS).toBeLessThan(AGENT_IDLE_MS);
     expect(LISTEN_REFRESH_MS).toBeLessThan(AGENT_LISTEN_MS);
+  });
+
+  it("keeps an agent revising in view while it thinks, past awareness's own timeout", () => {
+    vi.useFakeTimers();
+    const deck = new Awareness(new Y.Doc());
+    cleanups.push(() => deck.destroy());
+    const { show: showAgent } = createAgentPresence();
+    const about = [{ id: "p1", summary: "Shout the title" }];
+
+    showAgent(deck, "t-claude", CLAUDE, { activity: "revising", about });
+    const at = Date.now();
+    // Well past both an idle agent's fade and the 30 s awareness drops a
+    // state it hears nothing more of in.
+    vi.advanceTimersByTime(REVISE_MS - 1000);
+    expect(othersIn(deck)).toEqual([
+      expect.objectContaining({ activity: "revising", about, at }),
+    ]);
+    vi.advanceTimersByTime(1000);
+    expect(othersIn(deck)).toEqual([]);
   });
 
   it("takes an agent away at once when asked, as on a revoke", () => {
