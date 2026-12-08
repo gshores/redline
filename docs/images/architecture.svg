@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 640" width="960" height="640" role="img" aria-labelledby="title desc">
+  <title id="title">How Redline works</title>
+  <desc id="desc">People edit one Yjs document per deck through Hocuspocus over WebSocket. Claude agents connect over MCP with a token, and can only read the deck or add proposals to it. A person's Accept applies a proposal in one Yjs transaction. The renderer, linter, versions and box history are shared code used by the browser and the server.</desc>
+  <defs>
+    <marker id="ink" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#111827"/>
+    </marker>
+    <marker id="blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#2563eb"/>
+    </marker>
+    <marker id="red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#ef4444"/>
+    </marker>
+    <marker id="gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#6b7280"/>
+    </marker>
+  </defs>
+
+  <rect width="960" height="640" rx="18" fill="#ffffff"/>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" fill="#111827">
+    <!-- Legend -->
+    <g font-size="14" fill="#4b5563">
+      <line x1="28" y1="38" x2="60" y2="38" stroke="#2563eb" stroke-width="3"/>
+      <text x="68" y="43">live sync</text>
+      <line x1="150" y1="38" x2="182" y2="38" stroke="#ef4444" stroke-width="3" stroke-dasharray="7 5"/>
+      <text x="190" y="43">agents: read and propose only</text>
+      <line x1="410" y1="38" x2="442" y2="38" stroke="#111827" stroke-width="3"/>
+      <text x="450" y="43">a person's decision</text>
+    </g>
+
+    <!-- Server -->
+    <rect x="252" y="80" width="508" height="420" rx="16" fill="#f9fafb" stroke="#d1d5db" stroke-width="1.5"/>
+    <text x="274" y="110" font-size="15" font-weight="700">Redline server</text>
+    <text x="394" y="110" font-size="14" fill="#6b7280">Node, Express · src/server</text>
+
+    <!-- People -->
+    <rect x="20" y="168" width="196" height="116" rx="14" fill="#ffffff" stroke="#111827" stroke-width="2"/>
+    <circle cx="48" cy="200" r="11" fill="#2563eb"/>
+    <circle cx="66" cy="200" r="11" fill="#047857" stroke="#ffffff" stroke-width="2"/>
+    <text x="86" y="206" font-size="18" font-weight="700">People</text>
+    <text x="38" y="238" font-size="14" fill="#374151">React editor in the</text>
+    <text x="38" y="258" font-size="14" fill="#374151">browser · src/client</text>
+
+    <!-- Agents -->
+    <rect x="20" y="380" width="196" height="116" rx="14" fill="#ffffff" stroke="#ef4444" stroke-width="2"/>
+    <rect x="37" y="401" width="20" height="20" rx="5" fill="#f97316"/>
+    <rect x="53" y="401" width="20" height="20" rx="5" fill="#a855f7" stroke="#ffffff" stroke-width="2"/>
+    <text x="86" y="418" font-size="18" font-weight="700">Claude agents</text>
+    <text x="38" y="450" font-size="14" fill="#374151">Claude Code, Claude</text>
+    <text x="38" y="470" font-size="14" fill="#374151">app, ChatGPT</text>
+
+    <!-- Hocuspocus -->
+    <rect x="290" y="178" width="186" height="96" rx="12" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+    <text x="306" y="210" font-size="16" font-weight="700">Hocuspocus sync</text>
+    <text x="306" y="234" font-size="14" fill="#4b5563">sync.ts</text>
+    <text x="306" y="254" font-size="14" fill="#4b5563">WebSocket /collab</text>
+
+    <!-- Sign-in -->
+    <rect x="290" y="390" width="186" height="96" rx="12" fill="#ffffff" stroke="#d1d5db" stroke-width="2"/>
+    <text x="306" y="422" font-size="16" font-weight="700">Sign-in</text>
+    <text x="306" y="446" font-size="14" fill="#4b5563">bearer tokens, OAuth</text>
+    <text x="306" y="466" font-size="14" fill="#4b5563">tokens.ts, oauth.ts</text>
+
+    <!-- MCP -->
+    <rect x="528" y="390" width="206" height="96" rx="12" fill="#ffffff" stroke="#ef4444" stroke-width="2"/>
+    <text x="544" y="422" font-size="16" font-weight="700">MCP tools</text>
+    <text x="544" y="446" font-size="14" fill="#4b5563">mcp.ts · read, render,</text>
+    <text x="544" y="466" font-size="14" fill="#4b5563">lint, preview, propose</text>
+
+    <!-- The deck -->
+    <rect x="528" y="150" width="206" height="152" rx="12" fill="#111827"/>
+    <text x="544" y="180" font-size="16" font-weight="700" fill="#ffffff">Deck: one Yjs doc</text>
+    <g font-size="14" fill="#d1d5db">
+      <text x="544" y="208">slides, source tables</text>
+      <text x="544" y="230">versions, box history</text>
+    </g>
+    <rect x="540" y="246" width="182" height="42" rx="8" fill="#ef4444" fill-opacity="0.16" stroke="#ef4444" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="631" y="272" font-size="14" font-weight="600" fill="#fecaca" text-anchor="middle">proposal queue</text>
+
+    <!-- Disk -->
+    <g transform="translate(800 176)">
+      <path d="M0 14v72c0 8 64 8 64 0V14" fill="#ffffff" stroke="#6b7280" stroke-width="2"/>
+      <ellipse cx="32" cy="14" rx="32" ry="10" fill="#f3f4f6" stroke="#6b7280" stroke-width="2"/>
+      <text x="32" y="122" font-size="14" text-anchor="middle" fill="#4b5563">data/decks/</text>
+      <text x="32" y="142" font-size="14" text-anchor="middle" fill="#4b5563">&lt;id&gt;.ydoc</text>
+    </g>
+
+    <!-- Live sync: people to Hocuspocus to the deck -->
+    <line x1="220" y1="204" x2="284" y2="204" stroke="#2563eb" stroke-width="3" marker-start="url(#blue)" marker-end="url(#blue)"/>
+    <text x="226" y="192" font-size="13" fill="#2563eb" font-weight="600">edits</text>
+    <line x1="480" y1="226" x2="522" y2="226" stroke="#2563eb" stroke-width="3" marker-start="url(#blue)" marker-end="url(#blue)"/>
+    <line x1="738" y1="226" x2="794" y2="226" stroke="#6b7280" stroke-width="2" marker-end="url(#gray)"/>
+    <text x="742" y="214" font-size="13" fill="#6b7280">saved</text>
+
+    <!-- A person's accept -->
+    <line x1="220" y1="258" x2="284" y2="258" stroke="#111827" stroke-width="3" marker-end="url(#ink)"/>
+    <text x="226" y="282" font-size="13" font-weight="600">Accept</text>
+    <text x="290" y="306" font-size="13" fill="#374151">applies the edits in one Yjs</text>
+    <text x="290" y="324" font-size="13" fill="#374151">transaction, after saving a version</text>
+
+    <!-- Agents: MCP to sign-in to tools to proposals -->
+    <line x1="220" y1="438" x2="284" y2="438" stroke="#ef4444" stroke-width="3" stroke-dasharray="7 5" marker-end="url(#red)"/>
+    <text x="226" y="428" font-size="13" fill="#ef4444" font-weight="600">MCP</text>
+    <text x="226" y="460" font-size="13" fill="#ef4444">HTTP</text>
+    <line x1="480" y1="438" x2="522" y2="438" stroke="#ef4444" stroke-width="3" stroke-dasharray="7 5" marker-end="url(#red)"/>
+    <line x1="631" y1="386" x2="631" y2="308" stroke="#ef4444" stroke-width="3" stroke-dasharray="7 5" marker-end="url(#red)"/>
+    <text x="642" y="342" font-size="13" fill="#ef4444" font-weight="600">reads the deck,</text>
+    <text x="642" y="360" font-size="13" fill="#ef4444" font-weight="600">adds proposals only</text>
+
+    <!-- Shared code -->
+    <rect x="20" y="528" width="920" height="92" rx="14" fill="#f3f4f6"/>
+    <text x="40" y="558" font-size="15" font-weight="700">src/shared</text>
+    <text x="134" y="558" font-size="14" fill="#4b5563">the same code runs in the browser and on the server</text>
+    <g font-size="14" font-weight="600">
+      <rect x="40" y="572" width="140" height="34" rx="17" fill="#ffffff" stroke="#d1d5db"/>
+      <text x="110" y="594" text-anchor="middle">Deck model</text>
+      <rect x="192" y="572" width="200" height="34" rx="17" fill="#ffffff" stroke="#d1d5db"/>
+      <text x="292" y="594" text-anchor="middle">Proposals and accept</text>
+      <rect x="404" y="572" width="120" height="34" rx="17" fill="#ffffff" stroke="#d1d5db"/>
+      <text x="464" y="594" text-anchor="middle">Renderer</text>
+      <rect x="536" y="572" width="100" height="34" rx="17" fill="#ffffff" stroke="#d1d5db"/>
+      <text x="586" y="594" text-anchor="middle">Linter</text>
+      <rect x="648" y="572" width="110" height="34" rx="17" fill="#ffffff" stroke="#d1d5db"/>
+      <text x="703" y="594" text-anchor="middle">Versions</text>
+      <rect x="770" y="572" width="150" height="34" rx="17" fill="#ffffff" stroke="#d1d5db"/>
+      <text x="845" y="594" text-anchor="middle">Box history</text>
+    </g>
+  </g>
+</svg>
