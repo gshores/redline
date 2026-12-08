@@ -196,5 +196,5 @@ describe("conflicts", () => {
     // And everyone ends up with the same deck.
     const states = [server, ...people].map((d) => JSON.stringify(readDeck(d)));
     expect(new Set(states).size).toBe(1);
-  }, 20_000);
+  });
 });
