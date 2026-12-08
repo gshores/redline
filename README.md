@@ -79,7 +79,7 @@ claude mcp add --transport http redline http://localhost:4321/mcp --header "Auth
 ```
 
 After that, **Connect Claude** in the editor makes a token under your own
-name. To share Redline with a group, see [docs/hosting.md](docs/hosting.md).
+name.
 
 ## How it works
 
@@ -101,8 +101,8 @@ visually in the interface without having to touch the deck.
 
 The code is in three parts: `src/client` (the React editor), `src/server`
 (sync, MCP, sign-in, export) and `src/shared` (the deck model, proposals,
-renderer, linter, versions and box history, used by both). More in
-[docs/architecture.md](docs/architecture.md).
+renderer, linter, versions and box history, used by both). More in the
+[architecture diagram](docs/images/architecture.svg).
 
 ## Testing and verification
 
@@ -125,8 +125,7 @@ module and also they include:
   (`npm run bench:diff`).
 
 `npm run lint` checks formatting, lint rules and types.
-[docs/validation.md](docs/validation.md) describes every suite and how to run
-it, and [CHECKLIST.md](CHECKLIST.md) says how each feature in the
+[CHECKLIST.md](CHECKLIST.md) says how each feature in the
 [spec](mvp_spec.md) was checked.
 
 ## How it was built

@@ -12,7 +12,7 @@ import { seedDemoDeck } from "../src/shared/seed";
 import { versionDifferences } from "../src/shared/versions";
 import { rng } from "./random";
 
-// The speed-ups in PERFORMANCE.md must not change what anything returns.
+// The speed-ups must not change what anything returns.
 // This compares the faster code with the plain code it replaced.
 
 function versionDifferencesBefore(version: Deck, now: Deck) {

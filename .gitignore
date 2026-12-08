@@ -3,7 +3,7 @@ dist
 data
 *.pptx
 bench/.old
-# Bench output. The runs PERFORMANCE.md quotes are tracked already.
+# Bench output. The runs used for the speed-ups are tracked already.
 bench/results/
 # Secrets like REDLINE_PASSCODE.
 .env
