@@ -12,8 +12,7 @@ Redline is a live slide editor where different agents and users are able to
 collaborate. People see each suggestion on the slide, check it, and accept or
 reject it.
 
-**Demo:** [video walkthrough](docs/redline-demo.mp4) ·
-[short version](docs/redline-demo-short.mp4)
+**Demo:** [video walkthrough](docs/redline-demo.mp4)
 
 ![The Redline editor: a deck with agents at work on it and their suggestions waiting for review](docs/images/hero.png)
 
