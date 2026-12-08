@@ -197,7 +197,7 @@ function withDefaults(saved: unknown): Version | null {
   return found;
 }
 
-type VersionFields = Omit<Version, "deck">;
+export type VersionFields = Omit<Version, "deck">;
 
 // Each version's name, time and author, without unpacking any deck: saving
 // and accepting only need these, and shouldn't unpack every version to get
@@ -232,6 +232,17 @@ export function listVersions(doc: Y.Doc): Version[] {
   return newestFirst(
     [...versionsMap(doc).values()].map(withDefaults).filter((v) => v !== null),
   );
+}
+
+// Newest first, without unpacking any deck, which on a big deck takes a
+// moment for each version. A packed one whose deck won't unpack is listed
+// here, and readVersion gives null for it.
+export function listVersionFields(doc: Y.Doc): VersionFields[] {
+  return newestFirst(listFields(doc));
+}
+
+export function readVersion(doc: Y.Doc, versionId: string): Version | null {
+  return withDefaults(versionsMap(doc).get(versionId));
 }
 
 export function saveVersion(
@@ -309,7 +320,7 @@ export function restoreVersion(
 ): boolean {
   let restored = false;
   doc.transact(() => {
-    const version = withDefaults(versionsMap(doc).get(versionId));
+    const version = readVersion(doc, versionId);
     if (!version) return;
     saveVersion(doc, `Before restoring "${version.name}"`, restoredBy, {
       auto: true,
@@ -346,7 +357,7 @@ export function restoreSlide(
 ): boolean {
   let restored = false;
   doc.transact(() => {
-    const version = withDefaults(versionsMap(doc).get(versionId));
+    const version = readVersion(doc, versionId);
     if (!version) return;
     const then = version.deck.slides.findIndex((s) => s.id === slideId);
     if (then < 0) return;
@@ -382,11 +393,24 @@ const fingerprints = new WeakMap<
   Deck,
   { slides: string[]; byId: Map<string, string>; tables: string }
 >();
+// readDeck hands back the same slide until something on it changes, so with
+// Versions open, typing in a box turns only its own slide into a string again,
+// not the whole deck.
+const slideStrings = new WeakMap<Slide, string>();
+
+function slideString(slide: Slide): string {
+  let found = slideStrings.get(slide);
+  if (found === undefined) {
+    found = JSON.stringify(slide);
+    slideStrings.set(slide, found);
+  }
+  return found;
+}
 
 function fingerprint(deck: Deck) {
   let found = fingerprints.get(deck);
   if (!found) {
-    const slides = deck.slides.map((s) => JSON.stringify(s));
+    const slides = deck.slides.map(slideString);
     found = {
       slides,
       byId: new Map(deck.slides.map((s, i) => [s.id, slides[i]])),
@@ -403,7 +427,15 @@ export function versionDifferences(version: Deck, now: Deck) {
   const current = fingerprint(now);
   const changed = new Set(
     version.slides
-      .filter((s, i) => current.byId.get(s.id) !== then.slides[i])
+      .filter((s, i) => {
+        const text = current.byId.get(s.id);
+        if (text === undefined || text !== then.slides[i]) return true;
+        // The same text, so keep one copy of it: two copies are compared
+        // character by character, one with itself at once, and with Versions
+        // open that's every slide of every version on each keystroke.
+        then.slides[i] = text;
+        return false;
+      })
       .map((s) => s.id),
   );
   const slideCountDiffers = version.slides.length !== now.slides.length;

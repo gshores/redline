@@ -5,6 +5,7 @@ import { currentVersion } from "../shared/compare";
 import { readDeck } from "../shared/deck";
 import { listProposals } from "../shared/proposals";
 import { reviewReport } from "../shared/report";
+import { releaseAbandoned } from "../shared/requests";
 import { listVersions } from "../shared/versions";
 import { exportPptx } from "./export";
 import { knownHost, passcodeGate, sameSite } from "./hosting";
@@ -20,6 +21,9 @@ interface AppOptions {
   origin: string;
   passcode?: string;
 }
+
+// How often to look for claims an agent abandoned.
+const CLAIM_CHECK_MS = 60_000;
 
 // OAuth needs https, except on this machine, where testing happens.
 export function appsCanSignIn(origin: string) {
@@ -61,7 +65,12 @@ export function createApp({ dataDir, origin, passcode }: AppOptions) {
   if (gate) app.use(gate.router);
   if (signIn)
     app.use(
-      oauthRouter(origin, tokensFile, join(dataDir, "oauth-clients.json")),
+      oauthRouter(
+        origin,
+        tokensFile,
+        join(dataDir, "oauth-clients.json"),
+        sync.forgetAgent,
+      ),
     );
   app.use(
     mcpRouter(
@@ -79,7 +88,20 @@ export function createApp({ dataDir, origin, passcode }: AppOptions) {
     });
   });
   app.use(images.router);
-  app.use(tokenRouter(tokensFile, origin, lastUsed));
+  app.use(tokenRouter(tokensFile, origin, lastUsed, sync.forgetAgent));
+
+  // Claims of agents that went quiet go back in the queue. Only decks open
+  // now are checked; one opened later is within the minute.
+  const lastActive = (name: string) => {
+    const token = readTokens(tokensFile).find((t) => t.name === name);
+    return token ? lastUsed.info(token).lastUsedAt : null;
+  };
+  setInterval(() => {
+    for (const deckId of sync.hocuspocus.documents.keys())
+      sync.decks
+        .withDeck(deckId, (doc) => releaseAbandoned(doc, lastActive))
+        .catch(() => {});
+  }, CLAIM_CHECK_MS).unref();
 
   app.get("/api/decks/:deck/export.pptx", async (req, res) => {
     const deckId = req.params.deck;

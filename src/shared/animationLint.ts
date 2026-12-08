@@ -5,6 +5,20 @@ import type { LintIssue } from "./lint";
 const overlap = (a: SlideElement, b: SlideElement) =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
+const holds = (outer: SlideElement, inner: SlideElement) =>
+  outer.x <= inner.x &&
+  outer.y <= inner.y &&
+  inner.x + inner.w <= outer.x + outer.w &&
+  inner.y + inner.h <= outer.y + outer.h;
+
+// Whether two boxes moving at once make text hard to read. A box with no
+// text that holds the other is the card the text sits on, built in with it
+// on purpose.
+export function clash(a: SlideElement, b: SlideElement): boolean {
+  if (!(a.text || b.text) || !overlap(a, b)) return false;
+  return !((!a.text && holds(a, b)) || (!b.text && holds(b, a)));
+}
+
 // Common mistakes in a slide's animations: a step on a box that's gone, a
 // box brought in while it's showing or taken out once it's gone, and text
 // moving in or out over another box at the same moment, which no one can
@@ -87,8 +101,7 @@ export function lintAnimations(slide: Slide, number: number): LintIssue[] {
             const a = parts[i];
             if (a.elementId === b.elementId || !(a.start < b.end)) continue;
             const [ea, eb] = [boxes.get(a.elementId), boxes.get(b.elementId)];
-            if (!ea || !eb || !(ea.text || eb.text) || !overlap(ea, eb))
-              continue;
+            if (!ea || !eb || !clash(ea, eb)) continue;
             found.push({ a, b, i, j });
           }
         }

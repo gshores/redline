@@ -390,7 +390,8 @@ describe("cached deck reads", () => {
           expect(readDeck(doc)).toEqual(readDeckBefore(doc));
         }
         const deck = readDeck(here);
-        expect(views(deck)).toEqual({
+        const { issues, thumbnails } = views(deck);
+        expect({ issues, thumbnails }).toEqual({
           issues: lintDeckBefore(deck),
           thumbnails: deck.slides.map((s) => renderSlideSvg(s)),
         });

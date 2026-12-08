@@ -248,8 +248,8 @@ describe("agent limits", () => {
     const slideId = readDeck(doc).slides[0].id;
     const claude = { name: "Claude", color: "#f97316" };
     const op = { kind: "setBackground" as const, slideId, color: "#ffffff" };
-    const size = JSON.stringify(op).length;
     const first = addProposal(doc, claude, "1", op);
+    const size = JSON.stringify(first.op).length;
     const revised = reviseProposal(doc, claude, first.id, "2", op);
     expect(revised.ok).toBe(true);
     addProposal(doc, { name: "Sam", color: "#000000" }, "Sam's", op);

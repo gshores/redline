@@ -23,7 +23,7 @@ import { morphFrame, seedOf, transitionPlan } from "../client/transitionFrames";
 export const ANIMATIONS_GUIDE =
   'A slide\'s animations are one ordered list of steps, like PowerPoint\'s Animation Pane; each moves one box. An entrance brings a box in (a box whose first step is an entrance is hidden until it plays), an exit takes it out, an emphasis draws the eye to it, and a path moves it. Each step starts "onClick" (the presenter clicks), "withPrevious" (at the same moment as the step before) or "afterPrevious" (once everything before it in that click has ended), then waits `delay` ms and runs `duration` ms. Steps before the first onClick play as the slide comes on. `byParagraph` brings text in a paragraph at a time, each its own click when the step is onClick. To build a slide up point by point, give each box an entrance on click in reading order; to have boxes follow each other without clicks, use afterPrevious. Example: [{"boxId":"title","effect":"fade","trigger":"withPrevious"},{"boxId":"chart","effect":"wipe","option":"left","trigger":"afterPrevious","delay":250},{"boxId":"bullets","effect":"flyIn","option":"bottom","byParagraph":true}]. Proposing replaces the slide\'s whole list, so include the steps you keep. Check what you made with render_motion_frames (with the same edits as a dry run) before you propose: it draws the slide at moments through the sequence.';
 
-const stepField = z.object({
+const stepField = z.strictObject({
   boxId: z
     .string()
     .describe(
@@ -32,7 +32,7 @@ const stepField = z.object({
   effect: z
     .enum(EFFECT_TYPES as [EffectType, ...EffectType[]])
     .describe(
-      "An effect from list_animations. Entrances: appear, fade, flyIn, floatIn, split, wipe, shape, wheel, randomBars, growTurn, zoom, swivel, bounce. Emphasis: pulse, colorPulse, teeter, spin, growShrink, transparency. Exits: disappear, fadeOut, flyOut, floatOut, splitOut, wipeOut, shapeOut, wheelOut, randomBarsOut, shrinkTurn, zoomOut, swivelOut, bounceOut. Paths: lines, arcs, customPath.",
+      "An effect from list_animations. Emphasis: pulse, colorPulse, teeter, spin, growShrink, transparency. Exits: disappear, shrinkTurn and the ones ending in Out. Paths: lines, arcs, customPath. The rest are entrances.",
     ),
   option: z
     .string()

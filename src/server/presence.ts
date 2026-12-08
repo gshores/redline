@@ -9,6 +9,7 @@ import {
   AGENT_LISTEN_MS,
   type AgentLook,
   type AgentPresence,
+  isWaiting,
 } from "../shared/presence";
 import type { Agent } from "../shared/proposals";
 
@@ -33,12 +34,23 @@ export function createAgentPresence() {
       "agent",
     );
 
-  return function showAgent(
+  const hide = (deck: Awareness, tokenId: string) => {
+    const agents = shown.get(deck);
+    const entry = agents?.get(tokenId);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    entry.own.setLocalState(null);
+    send(deck, entry.own);
+    entry.own.destroy();
+    agents!.delete(tokenId);
+  };
+
+  const show = (
     deck: Awareness,
     tokenId: string,
     agent: Agent,
     look: AgentLook,
-  ) {
+  ) => {
     let agents = shown.get(deck);
     if (!agents) shown.set(deck, (agents = new Map()));
     const entry = agents.get(tokenId);
@@ -54,14 +66,10 @@ export function createAgentPresence() {
     };
     own.setLocalState(state);
     send(deck, own);
-    const fadeMs =
-      look.activity === "listening" ? AGENT_LISTEN_MS : AGENT_IDLE_MS;
-    const timer = setTimeout(() => {
-      own.setLocalState(null);
-      send(deck, own);
-      own.destroy();
-      agents.delete(tokenId);
-    }, fadeMs);
+    const fadeMs = isWaiting(look) ? AGENT_LISTEN_MS : AGENT_IDLE_MS;
+    const timer = setTimeout(() => hide(deck, tokenId), fadeMs);
     agents.set(tokenId, { own, timer });
   };
+
+  return { show, hide };
 }

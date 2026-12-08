@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import type { SideTab } from "./sideTabs";
 
 interface Tab {
@@ -12,6 +12,26 @@ interface Tab {
   live?: string | null;
   content: ReactNode;
 }
+
+// Part of the editor that stays hidden, like a side tab that isn't open or
+// the whole editor behind a slide show, keeps what it last drew instead of
+// redrawing on every change: on a big deck, redrawing the hidden tabs, like
+// Checks with its hundreds of issues, was much of each keystroke. It stays
+// mounted, so what it holds, like a half-typed reject note, is still there
+// when it's shown, and it catches up then.
+export const unchangedWhileHidden = (
+  before: { hidden: boolean },
+  after: { hidden: boolean },
+) => before.hidden && after.hidden;
+
+export const KeepWhileHidden = memo(function KeepWhileHidden({
+  children,
+}: {
+  children: ReactNode;
+  hidden: boolean;
+}) {
+  return children;
+}, unchangedWhileHidden);
 
 // The right-hand panel: one tab at a time instead of one long stack. Every
 // tab stays mounted, so a half-typed request or reject note survives a switch.
@@ -58,7 +78,7 @@ export function SidePanel({
           className={`side-body ${t.id}`}
           hidden={t.id !== tab}
         >
-          {t.content}
+          <KeepWhileHidden hidden={t.id !== tab}>{t.content}</KeepWhileHidden>
         </div>
       ))}
     </aside>

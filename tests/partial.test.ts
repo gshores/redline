@@ -360,6 +360,15 @@ describe("a partial accept over MCP", () => {
     };
     const listed = await callJson<object[]>(client, "list_proposals", {
       deck: "partial",
+      detail: true,
+    });
+    // Listed briefly, it's named in words instead.
+    const brief = await callJson<object[]>(client, "list_proposals", {
+      deck: "partial",
+    });
+    expect(brief.at(-1)).toMatchObject({
+      status: "accepted",
+      partly: "took edit 1 fontSize; left edit 1 position, edit 2",
     });
     expect(listed.at(-1)).toMatchObject({ status: "accepted", ...taken });
     const waited = await callJson<{ decided: object[] }>(

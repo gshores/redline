@@ -70,6 +70,7 @@ export function oauthRouter(
   origin: string,
   tokensFile: string,
   clientsFile: string,
+  onRevoke: (tokenId: string) => void = () => {},
 ): express.Router {
   const resource = `${origin}/mcp`;
   const pending = new Map<string, Pending>();
@@ -191,7 +192,7 @@ export function oauthRouter(
       const found = readTokens(tokensFile).find(
         (t) => t.hash === hashToken(token),
       );
-      if (found) removeToken(tokensFile, found.id);
+      if (found && removeToken(tokensFile, found.id)) onRevoke(found.id);
     },
   };
 

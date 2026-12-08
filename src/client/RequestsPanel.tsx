@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import type * as Y from "yjs";
 import type { Deck, Slide, SlideElement } from "../shared/deck";
-import type { Proposal } from "../shared/proposals";
+import { deckFinder, type Proposal, staleReason } from "../shared/proposals";
 import {
   type AgentRequest,
   askAgent,
   closeRequest,
+  reopenRequest,
   type RequestScope,
 } from "../shared/requests";
 import type { Presence } from "./useDeck";
@@ -64,11 +65,18 @@ export function whoHears(peers: Presence[]): Hearing {
 }
 
 // An open ask says whether anyone will hear it, so nobody waits on an agent
-// that isn't listening.
+// that isn't listening. A done one whose answer is held isn't done: nothing
+// it asked for can be accepted as it is.
 export function requestStatus(
   request: AgentRequest,
   { listening, busy, here }: Hearing,
+  answerHeld = false,
 ): { text: string; unheard: boolean } {
+  if (request.status === "done" && answerHeld)
+    return {
+      text: "Its answer is held: the deck changed after it was made",
+      unheard: true,
+    };
   if (request.status === "claimed") {
     const name = request.claimedBy?.name ?? "Claude";
     return {
@@ -109,6 +117,24 @@ export function requestStatus(
   return { text: "Waiting · no agent is listening", unheard: true };
 }
 
+// Every agent someone could ask, theirs first: each with a token, and each
+// on the deck now, which may have connected since the tokens were read.
+export function askChoices(
+  tokens: string[] | null,
+  peers: Presence[],
+  askFor: string,
+  mine: string[],
+): string[] {
+  const here = peers.flatMap((p) => (p.agent && p.user ? [p.user.name] : []));
+  const known = [
+    ...new Set([...(tokens ?? (askFor ? [askFor] : [])), ...here]),
+  ];
+  return [
+    ...known.filter((a) => mine.includes(a)),
+    ...known.filter((a) => !mine.includes(a)),
+  ];
+}
+
 // Lets a person ask a connected agent for something. The agent picks it up
 // over MCP and answers with suggestions, which show under the request.
 export function RequestsPanel(props: Props) {
@@ -121,12 +147,20 @@ export function RequestsPanel(props: Props) {
   const [askFor, setAskFor] = useState(
     () => localStorage.getItem(ASK_FOR_KEY) ?? "",
   );
+  const ordered = askChoices(agents, props.peers, askFor, mine);
   // A remembered agent that's gone, revoked or renamed, means any agent. Until
   // the list loads it's kept, so an ask meant for one agent can't go to all.
-  const forAgent = !agents || agents.includes(askFor) ? askFor : "";
+  const forAgent = !agents || ordered.includes(askFor) ? askFor : "";
+  // Looked up again whenever an agent comes or goes here.
+  const liveNames = props.peers
+    .filter((p) => p.agent)
+    .map((p) => p.user?.name)
+    .sort()
+    .join("\n");
 
   // Agents get connected while the editor is open, so the list is read
-  // again whenever someone goes to open the choice.
+  // again whenever one shows up here and whenever someone goes to open the
+  // choice.
   const loadAgents = async () => {
     try {
       const res = await fetch("/api/tokens");
@@ -139,12 +173,7 @@ export function RequestsPanel(props: Props) {
       // Offline for now; the list is read again when the choice is opened.
     }
   };
-  useEffect(() => void loadAgents(), []);
-  const known = agents ?? (askFor ? [askFor] : []);
-  const ordered = [
-    ...known.filter((a) => mine.includes(a)),
-    ...known.filter((a) => !mine.includes(a)),
-  ];
+  useEffect(() => void loadAgents(), [liveNames]);
   const [choice, setChoice] = useState<ScopeChoice>("deck");
   // A box choice falls back to the slide once nothing is selected.
   const scopeChoice = choice === "box" && !selected ? "slide" : choice;
@@ -161,12 +190,23 @@ export function RequestsPanel(props: Props) {
     setText("");
   };
 
-  const active = requests.filter((r) => r.status !== "done").reverse();
-  const done = requests.filter((r) => r.status === "done").reverse();
+  const find = deckFinder(doc);
+  const isHeld = (p: Proposal) =>
+    p.status === "pending" && staleReason(doc, p.op, undefined, find) !== null;
+  const answerHeld = (r: AgentRequest) =>
+    r.status === "done" &&
+    proposals.some((p) => p.requestId === r.id && isHeld(p));
+  const held = new Set(requests.filter(answerHeld).map((r) => r.id));
+  const active = requests
+    .filter((r) => r.status !== "done" || held.has(r.id))
+    .reverse();
+  const done = requests
+    .filter((r) => r.status === "done" && !held.has(r.id))
+    .reverse();
 
   const card = (r: AgentRequest) => {
     const answers = proposals.filter((p) => p.requestId === r.id);
-    const status = requestStatus(r, hearing);
+    const status = requestStatus(r, hearing, held.has(r.id));
     return (
       <div
         key={r.id}
@@ -185,7 +225,11 @@ export function RequestsPanel(props: Props) {
             {answers.map((p) => (
               <li key={p.id}>
                 <span className={`answer-status ${p.status}`}>
-                  {p.status === "pending" ? "waiting" : p.status}
+                  {p.status !== "pending"
+                    ? p.status
+                    : held.has(r.id) && isHeld(p)
+                      ? "held"
+                      : "waiting"}
                 </span>{" "}
                 {p.summary}
               </li>
@@ -202,6 +246,19 @@ export function RequestsPanel(props: Props) {
               }}
             >
               Close
+            </button>
+          </div>
+        )}
+        {held.has(r.id) && (
+          <div className="actions">
+            <button
+              title="Put it back for an agent to answer again"
+              onClick={(e) => {
+                e.stopPropagation();
+                reopenRequest(doc, r.id, me);
+              }}
+            >
+              Ask again
             </button>
           </div>
         )}

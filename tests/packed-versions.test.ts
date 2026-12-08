@@ -1,5 +1,5 @@
 import pako from "pako";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { defaultStep, EFFECT_TYPES } from "../src/shared/animations";
 import { blameMap } from "../src/shared/blame";
@@ -30,8 +30,10 @@ import {
 import { defaultTransition, TRANSITION_TYPES } from "../src/shared/transitions";
 import {
   deleteVersion,
+  listVersionFields,
   listVersions,
   MAX_VERSION_BYTES,
+  readVersion,
   restoreSlide,
   restoreVersion,
   saveVersion,
@@ -365,6 +367,46 @@ describe("packed saved versions", () => {
     expect(acceptProposal(doc, p.id, "Jordan").ok).toBe(true);
     expect(restoreVersion(doc, good, "Jordan")).toBe(true);
     expect(readDeck(doc).slides[0].elements[0].text).toBe("Hi");
+  });
+
+  it("lists versions without unpacking them, and unpacks one as it's read", () => {
+    const doc = new Y.Doc();
+    const slideId = addSlide(doc);
+    const box = addElement(doc, slideId, { type: "text", text: "Hi" })!;
+    saveVersion(doc, "First", "Jordan");
+    updateElement(doc, box, { text: "Bye" });
+    saveVersion(doc, "Second", "Sam", { auto: true });
+    versionsMap(doc).set("bad", {
+      id: "bad",
+      name: "Bad",
+      savedBy: "x",
+      createdAt: 1,
+      auto: true,
+      packed: new Uint8Array([1, 2, 3]),
+    });
+    // A fresh copy, so nothing is unpacked yet.
+    const copy = new Y.Doc();
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
+    const inflate = vi.spyOn(pako, "Inflate");
+    try {
+      const fields = listVersionFields(copy);
+      expect(fields.map((v) => [v.name, v.savedBy, v.auto])).toEqual([
+        ["Second", "Sam", true],
+        ["First", "Jordan", false],
+        ["Bad", "x", true],
+      ]);
+      expect(inflate).not.toHaveBeenCalled();
+
+      const second = readVersion(copy, fields[0].id);
+      expect(inflate).toHaveBeenCalledTimes(1);
+      expect(second).toEqual(listVersions(doc)[0]);
+      expect(second!.deck.slides[0].elements[0].text).toBe("Bye");
+      expect(readVersion(copy, "bad")).toBeNull();
+      expect(readVersion(copy, "missing")).toBeNull();
+      expect(listVersions(copy)).toEqual(listVersions(doc));
+    } finally {
+      inflate.mockRestore();
+    }
   });
 
   it("packs a deck into far less than it takes as objects", () => {

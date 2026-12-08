@@ -13,8 +13,10 @@ import { elementVersion, readDeck } from "../src/shared/deck";
 import {
   AGENT_IDLE_MS,
   AGENT_LISTEN_MS,
+  agentDoing,
   LISTEN_REFRESH_MS,
 } from "../src/shared/presence";
+import { rejectProposal } from "../src/shared/proposals";
 import { askAgent } from "../src/shared/requests";
 import {
   callJson,
@@ -220,12 +222,56 @@ describe("an agent waiting for asks and working on one", () => {
   });
 });
 
+describe("an agent waiting for people to decide", () => {
+  it("shows it waiting, with how many, for as long as it waits", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const decks = memoryDecks();
+    const mcp = await startMcpOnly(decks);
+    cleanups.push(mcp.close);
+    const client = await connectAgent(mcp.url);
+    cleanups.push(() => client.close());
+    const doc = await decks.withDeck("demo", (d) => d);
+    const ids = [];
+    for (const summary of ["One", "Two", "Three"]) {
+      const { proposalId } = await callJson<{ proposalId: string }>(
+        client,
+        "propose_add_slide",
+        { summary },
+      );
+      ids.push(proposalId);
+    }
+    const waits = () =>
+      decks.shown.filter((s) => s.look.activity === "waiting");
+
+    const before = Y.encodeStateVector(doc);
+    const waiting = callJson(client, "wait_for_decision", { seconds: 55 });
+    await until(() => waits().length === 1);
+    expect(waits()[0].look).toEqual({ activity: "waiting", waitingOn: 3 });
+    // Shown again before it would fade.
+    vi.setSystemTime(Date.now() + LISTEN_REFRESH_MS);
+    await until(() => waits().length === 2);
+    // Waiting is never a deck change.
+    expect(Y.encodeStateVector(doc)).toEqual(before);
+    rejectProposal(doc, ids[0], "Gabe");
+    await waiting;
+  });
+
+  it("reads as what it's waiting for", () => {
+    expect(agentDoing({ activity: "waiting", waitingOn: 3 })).toBe(
+      "waiting for your decision on 3 suggestions",
+    );
+    expect(agentDoing({ activity: "waiting", waitingOn: 1 })).toBe(
+      "waiting for your decision on 1 suggestion",
+    );
+  });
+});
+
 describe("agent presence in a deck's awareness", () => {
   it("shows each agent apart and fades after it goes quiet", () => {
     vi.useFakeTimers();
     const deck = new Awareness(new Y.Doc());
     cleanups.push(() => deck.destroy());
-    const showAgent = createAgentPresence();
+    const { show: showAgent } = createAgentPresence();
 
     showAgent(deck, "t-claude", CLAUDE, { activity: "reading", slideId: "s1" });
     showAgent(deck, "t-sam", SAM, { activity: "checking" });
@@ -276,7 +322,7 @@ describe("agent presence in a deck's awareness", () => {
     vi.useFakeTimers();
     const deck = new Awareness(new Y.Doc());
     cleanups.push(() => deck.destroy());
-    const showAgent = createAgentPresence();
+    const { show: showAgent } = createAgentPresence();
     const other = { name: CLAUDE.name, color: SAM.color };
 
     showAgent(deck, "t-claude", CLAUDE, { activity: "reading" });
@@ -291,22 +337,43 @@ describe("agent presence in a deck's awareness", () => {
     vi.useFakeTimers();
     const deck = new Awareness(new Y.Doc());
     cleanups.push(() => deck.destroy());
-    const showAgent = createAgentPresence();
+    const { show: showAgent } = createAgentPresence();
 
-    showAgent(deck, "t-claude", CLAUDE, { activity: "listening" });
-    showAgent(deck, "t-sam", SAM, { activity: "reading" });
-    // Refreshed while it waits, it stays.
-    vi.advanceTimersByTime(AGENT_LISTEN_MS - 1000);
-    showAgent(deck, "t-claude", CLAUDE, { activity: "listening" });
-    vi.advanceTimersByTime(AGENT_LISTEN_MS - 1000);
-    expect(othersIn(deck)).toHaveLength(2);
-    // Its wait ended, and it goes well before an agent that was working.
-    vi.advanceTimersByTime(1000);
+    for (const activity of ["listening", "waiting"] as const) {
+      showAgent(deck, "t-claude", CLAUDE, { activity });
+      showAgent(deck, "t-sam", SAM, { activity: "reading" });
+      // Refreshed while it waits, it stays.
+      vi.advanceTimersByTime(AGENT_LISTEN_MS - 1000);
+      showAgent(deck, "t-claude", CLAUDE, { activity });
+      vi.advanceTimersByTime(AGENT_LISTEN_MS - 1000);
+      expect(othersIn(deck)).toHaveLength(2);
+      // Its wait ended, and it goes well before an agent that was working.
+      vi.advanceTimersByTime(1000);
+      expect(othersIn(deck)).toEqual([
+        expect.objectContaining({ user: { name: SAM.name, color: SAM.color } }),
+      ]);
+      vi.advanceTimersByTime(AGENT_IDLE_MS);
+    }
+    expect(AGENT_LISTEN_MS).toBeLessThan(AGENT_IDLE_MS);
+    expect(LISTEN_REFRESH_MS).toBeLessThan(AGENT_LISTEN_MS);
+  });
+
+  it("takes an agent away at once when asked, as on a revoke", () => {
+    vi.useFakeTimers();
+    const deck = new Awareness(new Y.Doc());
+    cleanups.push(() => deck.destroy());
+    const presence = createAgentPresence();
+
+    presence.show(deck, "t-claude", CLAUDE, { activity: "listening" });
+    presence.show(deck, "t-sam", SAM, { activity: "reading" });
+    presence.hide(deck, "t-claude");
     expect(othersIn(deck)).toEqual([
       expect.objectContaining({ user: { name: SAM.name, color: SAM.color } }),
     ]);
-    expect(AGENT_LISTEN_MS).toBeLessThan(AGENT_IDLE_MS);
-    expect(LISTEN_REFRESH_MS).toBeLessThan(AGENT_LISTEN_MS);
+    // Its fade timer is gone too, and hiding it again does nothing.
+    presence.hide(deck, "t-claude");
+    vi.advanceTimersByTime(AGENT_IDLE_MS);
+    expect(othersIn(deck)).toEqual([]);
   });
 
   it("reaches an open editor without touching the deck", async () => {

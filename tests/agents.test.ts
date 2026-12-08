@@ -12,7 +12,11 @@ import {
   inkOn,
   newArrivals,
 } from "../src/client/LiveActivity";
-import { requestStatus, whoHears } from "../src/client/RequestsPanel";
+import {
+  askChoices,
+  requestStatus,
+  whoHears,
+} from "../src/client/RequestsPanel";
 import { workingAgents } from "../src/client/sideTabs";
 import { type Presence, presenceLabel } from "../src/client/useDeck";
 import { elementVersion, readDeck } from "../src/shared/deck";
@@ -411,5 +415,88 @@ describe("whether anyone will hear an ask", () => {
       text: "Claude took it, but isn't active here now",
       unheard: false,
     });
+  });
+
+  it("doesn't call a done ask done while its answer is held", () => {
+    const done: AgentRequest = {
+      ...open(),
+      status: "done",
+      claimedBy: { name: "Writer", color: "#000000" },
+    };
+    expect(requestStatus(done, hearing([])).text).toBe("Done");
+    expect(requestStatus(done, hearing([]), true)).toEqual({
+      text: "Its answer is held: the deck changed after it was made",
+      unheard: true,
+    });
+  });
+});
+
+describe("agents waiting for people to decide", () => {
+  const waiting = (name: string, n: number, clientId = 1) =>
+    agentHere(name, { activity: "waiting", waitingOn: n }, clientId);
+
+  it("shows them in the header, apart from those working", () => {
+    expect(presenceLabel(waiting("Analyst", 3))).toBe(
+      "Analyst · waiting for your decision on 3 suggestions",
+    );
+    const reading = agentHere("A", { activity: "reading" });
+    const listening = agentHere("B", { activity: "listening" });
+    expect(agentsSummary([waiting("C", 2), waiting("D", 1)])).toBe(
+      "2 agents waiting for review",
+    );
+    expect(agentsSummary([reading, listening, waiting("C", 2)])).toBe(
+      "1 working, 1 listening, 1 waiting",
+    );
+    expect(workingAgents([reading, waiting("C", 2)])).toEqual(["A"]);
+  });
+
+  it("lists them in the Agents panel as waiting, not idle", () => {
+    const rows = agentRows(
+      [token("Analyst", NOW - 30_000)],
+      [waiting("Analyst", 3)],
+      "demo",
+      [],
+      [],
+      NOW,
+    );
+    expect(rows[0]).toMatchObject({
+      state: "waiting",
+      text: "waiting for your decision on 3 suggestions",
+    });
+    // Waiting in another deck, it fades as soon as a listening one does.
+    const elsewhere = (ago: number) =>
+      agentRows(
+        [
+          token("Analyst", NOW - ago, {
+            deckId: "other",
+            look: { activity: "waiting", waitingOn: 2 },
+          }),
+        ],
+        [],
+        "demo",
+        [],
+        [],
+        NOW,
+      )[0].state;
+    expect(elsewhere(5_000)).toBe("waiting");
+    expect(elsewhere(AGENT_IDLE_MS - 1)).toBe("idle");
+  });
+});
+
+describe("who to ask", () => {
+  it("lists every agent on the deck before the choice is opened", () => {
+    const peers: Presence[] = [
+      agentHere("Writer", { activity: "listening" }, 1),
+      agentHere("Claude", { activity: "listening" }, 2),
+      { clientId: 3, user: { name: "Gabe", color: "#000000" } },
+    ];
+    // Tokens read before the Writer connected.
+    expect(askChoices(["Claude", "Analyst"], peers, "", ["Analyst"])).toEqual([
+      "Analyst",
+      "Claude",
+      "Writer",
+    ]);
+    // Before any tokens are read, the one remembered still counts.
+    expect(askChoices(null, [], "Designer", [])).toEqual(["Designer"]);
   });
 });

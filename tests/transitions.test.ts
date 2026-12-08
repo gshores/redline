@@ -461,7 +461,29 @@ describe("agents and transitions", () => {
       kind: "setTransition",
       slideId: slides[1].id,
       transition: { type: "cube", option: "u", duration: 900 },
+      baseVersion: expect.any(String),
     });
+  });
+
+  it("takes an option by its name as well as PowerPoint's code", async () => {
+    const client = await connectAgent(mcp.url);
+    const deck = "transition-names";
+    const { slides } = await callJson<ReadDeck>(client, "read_deck", { deck });
+    // "l" is Push from the right: the code says which way the slide moves.
+    for (const option of ["from right", "From Right", "fromRight", "l"])
+      await callJson(client, "propose_slide_transition", {
+        deck,
+        summary: `Push ${option}`,
+        slideId: slides[1].id,
+        type: "push",
+        option,
+      });
+    const doc = decks.docs.get(deck)!;
+    expect(
+      listProposals(doc).map(
+        (p) => p.op.kind === "setTransition" && p.op.transition.option,
+      ),
+    ).toEqual(["l", "l", "l", "l"]);
   });
 
   it("refuses an option the type doesn't have", async () => {
@@ -479,7 +501,9 @@ describe("agents and transitions", () => {
       },
     });
     expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toContain("l, u, r, d");
+    expect(JSON.stringify(result.content)).toContain(
+      '\\"from right\\" (\\"l\\"), \\"from bottom\\" (\\"u\\")',
+    );
     const custom = await client.callTool({
       name: "propose_slide_transition",
       arguments: {

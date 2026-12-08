@@ -292,13 +292,18 @@ describe("measure_text", () => {
     const { tools } = await client.listTools();
     const described = (name: string) =>
       tools.find((t) => t.name === name)!.description!;
-    for (const name of ["read_deck", "render_slide", "measure_text"]) {
-      expect(described(name)).toContain(`${TEXT_PADDING} px in from every`);
-      expect(described(name)).toContain("fontSize × 1.2 × lineSpacing");
-      expect(described(name)).toContain("each level indents 1.5 × fontSize");
-      expect(described(name)).toContain("baseline is 0.9 × fontSize");
-    }
-    for (const name of ["propose_update_box", "propose_add_box"])
+    // Said once, since every tool's description is sent before any work.
+    const layout = described("measure_text");
+    expect(layout).toContain(`${TEXT_PADDING} px in from every`);
+    expect(layout).toContain("fontSize × 1.2 × lineSpacing");
+    expect(layout).toContain("each level indents 1.5 × fontSize");
+    expect(layout).toContain("baseline is 0.9 × fontSize");
+    for (const name of [
+      "read_deck",
+      "render_slide",
+      "propose_update_box",
+      "propose_add_box",
+    ])
       expect(described(name)).toContain("measure_text");
     await client.close();
   });

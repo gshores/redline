@@ -244,7 +244,14 @@ describe("propose_change_set", () => {
           baseVersion: title.version,
           changes: { text: "Review" },
         },
-        { kind: "addSlide", index: 1, ref: "agenda" },
+        // Placed after the slide that was first, not only by number.
+        {
+          kind: "addSlide",
+          index: 1,
+          ref: "agenda",
+          after: readDeck(doc).slides[0].id,
+          skip: 0,
+        },
         {
           kind: "addElement",
           slideId: "agenda",
@@ -258,7 +265,14 @@ describe("propose_change_set", () => {
       "list_proposals",
       { deck: "sets" },
     );
-    expect(listed[0]).toMatchObject({ id: proposal.id, edits: 3, stale: null });
+    expect(listed[0]).toEqual({
+      id: proposal.id,
+      agent: "Claude",
+      summary: expect.any(String),
+      status: "pending",
+      edits: 3,
+      boxes: [title.id],
+    });
 
     acceptProposal(doc, proposal.id, "Jordan");
     const agenda = readDeck(doc).slides[1];
@@ -290,7 +304,7 @@ describe("propose_change_set", () => {
     ).rejects.toThrow(/^Edit 2 of 2: Someone changed the box/);
     await expect(
       propose([{ kind: "add_box", slideId: "new", box: { type: "text" } }]),
-    ).rejects.toThrow(/slide was deleted/);
+    ).rejects.toThrow(/no slide "new"/);
     await expect(
       propose([
         { kind: "add_box", slideId: "new", box: { type: "text" } },

@@ -4,11 +4,14 @@ import { readDeck } from "../src/shared/deck";
 import { addProposal, listProposals } from "../src/shared/proposals";
 import {
   askAgent,
+  CLAIM_IDLE_MS,
   claimRequest,
   closeRequest,
   finishRequest,
   isFor,
   listRequests,
+  releaseAbandoned,
+  reopenRequest,
 } from "../src/shared/requests";
 import { seedDemoDeck } from "../src/shared/seed";
 
@@ -140,5 +143,56 @@ describe("requests from the editor", () => {
     closeRequest(doc, other.id, "Jordan");
     expect(JSON.stringify(readDeck(doc))).toBe(before);
     expect(listProposals(doc)).toEqual([]);
+  });
+
+  it("goes back in the queue once the agent on it has gone quiet", () => {
+    const doc = demo();
+    const now = 1_800_000_000_000;
+    const busy = askAgent(doc, "Add a closing slide", {}, "Gabe");
+    const quiet = askAgent(doc, "Add a thank-you slide", {}, "Gabe");
+    const gone = askAgent(doc, "Fix the chart", {}, "Gabe");
+    claimRequest(doc, busy.id, claude);
+    claimRequest(doc, quiet.id, sam);
+    claimRequest(doc, gone.id, { name: "Revoked", color: "#000000" });
+    const lastActive = (name: string) =>
+      name === claude.name
+        ? now - CLAIM_IDLE_MS + 1
+        : name === sam.name
+          ? now - CLAIM_IDLE_MS
+          : null;
+    const before = Y.encodeStateVector(doc);
+    releaseAbandoned(doc, lastActive, now);
+    const status = Object.fromEntries(
+      listRequests(doc).map((r) => [r.text, [r.status, r.claimedBy?.name]]),
+    );
+    expect(status).toEqual({
+      "Add a closing slide": ["claimed", "Claude"],
+      "Add a thank-you slide": ["open", undefined],
+      "Fix the chart": ["open", undefined],
+    });
+    expect(listRequests(doc).find((r) => r.id === quiet.id)?.note).toBe(
+      "Back in the queue: Claude (Sam) stopped working on it.",
+    );
+    // Another agent can take it now.
+    expect(claimRequest(doc, quiet.id, claude)).toEqual({ ok: true });
+    // Nothing to put back writes nothing.
+    const after = Y.encodeStateVector(doc);
+    releaseAbandoned(doc, () => now, now);
+    expect(Y.encodeStateVector(doc)).toEqual(after);
+    expect(after).not.toEqual(before);
+  });
+
+  it("can be asked again, for any agent to take", () => {
+    const doc = demo();
+    const { id } = askAgent(doc, "Punchier summary", {}, "Gabe");
+    claimRequest(doc, id, claude);
+    finishRequest(doc, id, claude, "Done.");
+    reopenRequest(doc, id, "Jordan");
+    expect(listRequests(doc)[0]).toMatchObject({
+      status: "open",
+      note: "Asked again by Jordan.",
+    });
+    expect(listRequests(doc)[0].claimedBy).toBeUndefined();
+    expect(claimRequest(doc, id, sam)).toEqual({ ok: true });
   });
 });

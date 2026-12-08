@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import {
+  addElement,
+  deleteElement,
   elementVersion,
+  moveSlide,
   readDeck,
   type Slide,
   type SlideElement,
@@ -13,7 +16,12 @@ import {
 } from "../src/shared/proposals";
 import { renderSlideSvg } from "../src/shared/render";
 import { seedDemoDeck } from "../src/shared/seed";
-import { previewSlide, targetIds } from "../src/shared/preview";
+import {
+  previewSlide,
+  slideOfOp,
+  targetIds,
+  touchedSlides,
+} from "../src/shared/preview";
 
 const claude = { name: "Claude", color: "#f97316" };
 
@@ -155,5 +163,55 @@ describe("agent text in a preview is escaped", () => {
     );
     expect(svg).not.toContain("<script");
     expect(svg).toContain("&lt;script&gt;");
+  });
+});
+
+describe("finding the slides a suggestion touches", () => {
+  const edit = (elementId: string): ProposalOp => ({
+    kind: "updateElement",
+    elementId,
+    baseVersion: "",
+    changes: { text: "New" },
+  });
+
+  it("follows a box that moves to another slide", () => {
+    const { doc, box } = demo();
+    const before = readDeck(doc);
+    const [first, second] = before.slides;
+    expect(slideOfOp(before, edit(box.id), 0)).toBe(first.id);
+
+    deleteElement(doc, box.id);
+    addElement(doc, second.id, { ...box });
+    const after = readDeck(doc);
+    expect(slideOfOp(after, edit(box.id), 0)).toBe(second.id);
+    expect(touchedSlides(after, edit(box.id))).toEqual([
+      { id: second.id, number: 2, isNew: false },
+    ]);
+    // The deck read before the move still says where the box was then.
+    expect(slideOfOp(before, edit(box.id), 0)).toBe(first.id);
+  });
+
+  it("numbers slides as they are after one moves", () => {
+    const { doc, box } = demo();
+    const first = readDeck(doc).slides[0];
+    expect(touchedSlides(readDeck(doc), edit(box.id))[0].number).toBe(1);
+    moveSlide(doc, first.id, 2);
+    expect(touchedSlides(readDeck(doc), edit(box.id))).toEqual([
+      { id: first.id, number: 3, isNew: false },
+    ]);
+  });
+
+  it("finds nothing for a box that's gone", () => {
+    const { doc, box } = demo();
+    deleteElement(doc, box.id);
+    expect(slideOfOp(readDeck(doc), edit(box.id), 0)).toBeNull();
+    expect(touchedSlides(readDeck(doc), edit(box.id))).toEqual([]);
+  });
+
+  it("goes by the first slide a box is on", () => {
+    const { doc, box } = demo();
+    const [first, second] = readDeck(doc).slides;
+    addElement(doc, second.id, { ...box });
+    expect(slideOfOp(readDeck(doc), edit(box.id), 0)).toBe(first.id);
   });
 });

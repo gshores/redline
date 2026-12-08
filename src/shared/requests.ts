@@ -141,6 +141,55 @@ export function closeRequest(
   });
 }
 
+// A person can put a request back for any agent to take, such as a done one
+// whose answer was held because the deck changed after it.
+export function reopenRequest(
+  doc: Y.Doc,
+  requestId: string,
+  reopenedBy: string,
+): void {
+  doc.transact(() => {
+    const request = getRequest(doc, requestId);
+    if (!request) return;
+    const reopened: AgentRequest = {
+      ...request,
+      status: "open",
+      note: `Asked again by ${reopenedBy}.`,
+    };
+    delete reopened.claimedBy;
+    requestsMap(doc).set(requestId, reopened);
+  });
+}
+
+// An agent's waits end within a minute, so one that hasn't called in for
+// this long has most likely stopped, and its claim only keeps other agents
+// off the request. Long enough to think through a big change set.
+export const CLAIM_IDLE_MS = 10 * 60_000;
+
+// Puts requests whose agent stopped working on them back for any agent to
+// take. `lastActive` says when an agent last called in, or null for one
+// that no longer has a token.
+export function releaseAbandoned(
+  doc: Y.Doc,
+  lastActive: (agentName: string) => number | null,
+  now = Date.now(),
+): void {
+  const quiet = listRequests(doc).filter((r) => {
+    if (r.status !== "claimed" || !r.claimedBy) return false;
+    const at = lastActive(r.claimedBy.name);
+    return at === null || now - at >= CLAIM_IDLE_MS;
+  });
+  if (quiet.length === 0) return;
+  doc.transact(() => {
+    for (const { claimedBy, ...request } of quiet)
+      requestsMap(doc).set(request.id, {
+        ...request,
+        status: "open",
+        note: `Back in the queue: ${claimedBy!.name} stopped working on it.`,
+      });
+  });
+}
+
 // Any client can write anything into the map. One entry that isn't shaped
 // like the rest is left out, rather than breaking every agent's calls.
 function wellFormed(entry: unknown): entry is AgentRequest {

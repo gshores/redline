@@ -35,7 +35,7 @@ import { describeTransition, type Transition } from "../shared/transitions";
 import { type AnimationStep, describeAnimations } from "../shared/animations";
 import { listRequests } from "../shared/requests";
 import { createUndoManager } from "../shared/undo";
-import { listVersions } from "../shared/versions";
+import { listVersionFields, listVersions } from "../shared/versions";
 import { AgentsPanel, showAgentsPanel } from "./AgentsPanel";
 import { ConnectClaude } from "./ConnectClaude";
 import { AnimationBadges, AnimationPane, startOf } from "./AnimationPane";
@@ -56,7 +56,7 @@ import { ArrivalNotes, LiveStrip, OnSlide, useArrivals } from "./LiveActivity";
 import { RequestsPanel } from "./RequestsPanel";
 import { ReviewPanel } from "./ReviewPanel";
 import { nextSize, Ribbon } from "./Ribbon";
-import { SidePanel } from "./SidePanel";
+import { KeepWhileHidden, SidePanel } from "./SidePanel";
 import { SlideHistory } from "./SlideHistory";
 import {
   claudeTabLive,
@@ -207,7 +207,7 @@ function Editor({
   const [views] = useState(slideViews);
   // Only worked out again when the document changes, not on every pointer
   // move from someone's presence.
-  const { deck, proposals, issues, thumbnails } = useMemo(() => {
+  const { deck, proposals, issues, thumbnails, newIssues } = useMemo(() => {
     const deck = readDeck(doc);
     return {
       deck,
@@ -448,12 +448,18 @@ function Editor({
   const [importNote, setImportNote] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [historyOf, setHistoryOf] = useState<string | null>(null);
-  // Each saved version is unpacked the first time it's listed, which takes a
-  // while on a big deck, so not until they're shown.
-  const showVersions = tab === "versions" || historyOf !== null;
-  const versions = useMemo(
-    () => (showVersions ? listVersions(doc) : []),
+  // Each saved version is unpacked the first time it's read, which takes a
+  // while on a big deck, so not until they're shown: the Versions tab unpacks
+  // them one at a time, and a slide's history all of them as it opens.
+  const showVersions = tab === "versions";
+  const versionFields = useMemo(
+    () => (showVersions ? listVersionFields(doc) : []),
     [doc, revision, showVersions],
+  );
+  const showHistory = historyOf !== null;
+  const versions = useMemo(
+    () => (showHistory ? listVersions(doc) : []),
+    [doc, revision, showHistory],
   );
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
@@ -546,8 +552,8 @@ function Editor({
     );
   };
 
-  return (
-    <div className="workspace">
+  const view = (
+    <>
       <Ribbon
         doc={doc}
         slide={slide}
@@ -565,13 +571,6 @@ function Editor({
           setPresenting(fromStart ? 0 : Math.max(0, slideIndex))
         }
       />
-      {presenting !== null && deck.slides.length > 0 && (
-        <Slideshow
-          slides={deck.slides}
-          start={presenting}
-          onClose={() => setPresenting(null)}
-        />
-      )}
       <input
         ref={imageInput}
         type="file"
@@ -787,6 +786,7 @@ function Editor({
               preview={preview}
               highlights={previewing ? previewHighlights : highlights}
               peers={peers}
+              awareness={provider.awareness}
               selectedId={shown === slide ? selectedId : null}
               onSelect={selectBox}
               onPointer={(point) =>
@@ -925,6 +925,7 @@ function Editor({
                       playTransition(to, transition, from)
                     }
                     onPlayAnimations={(s) => playAnimations(s)}
+                    newIssues={newIssues}
                     onPreview={(p) => {
                       setPreviewed(p);
                       setPreviewSlideId(null);
@@ -971,7 +972,7 @@ function Editor({
                   doc={doc}
                   deckId={deckId}
                   deck={deck}
-                  versions={versions}
+                  versions={versionFields}
                   proposals={proposals}
                   me={me.name}
                   slideNumber={slide ? slideIndex + 1 : null}
@@ -1017,6 +1018,21 @@ function Editor({
           {selected ? "Double-click to edit its text" : "F5 to present"}
         </span>
       </footer>
+    </>
+  );
+  // The editor behind a slide show isn't redrawn while it plays, so agents at
+  // work don't make its transitions stutter.
+  const showing = presenting !== null && deck.slides.length > 0;
+  return (
+    <div className="workspace">
+      <KeepWhileHidden hidden={showing}>{view}</KeepWhileHidden>
+      {showing && (
+        <Slideshow
+          slides={deck.slides}
+          start={presenting}
+          onClose={() => setPresenting(null)}
+        />
+      )}
     </div>
   );
 }

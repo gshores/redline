@@ -193,11 +193,12 @@ export function createLastUsed(file: string) {
 
 // For people in the editor: make a token for their own Claude, see who has
 // one and when it was last used, and revoke one. Revoking takes effect on the
-// agent's next request.
+// agent's next request; onRevoke hears of it at once.
 export function tokenRouter(
   file: string,
   origin: string,
   lastUsed = createLastUsed(file),
+  onRevoke: (tokenId: string) => void = () => {},
 ): express.Router {
   const router = express.Router();
   router.get("/api/tokens", (_req, res) => {
@@ -218,7 +219,9 @@ export function tokenRouter(
     });
   });
   router.delete("/api/tokens/:id", (req, res) => {
-    res.status(removeToken(file, req.params.id) ? 204 : 404).end();
+    const removed = removeToken(file, req.params.id);
+    if (removed) onRevoke(req.params.id);
+    res.status(removed ? 204 : 404).end();
   });
   return router;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lintAnimations } from "../src/shared/animationLint";
+import { clash, lintAnimations } from "../src/shared/animationLint";
 import {
   animationsWithDefaults,
   EFFECT_TYPES,
@@ -27,10 +27,8 @@ import { type Rng, rng } from "./random";
 // slideMotion filtered every part once per box and once per paragraph. A
 // step that goes by paragraph has a part per paragraph, so long text took
 // seconds. These are the old versions, to check the faster ones return
-// exactly the same.
-
-const overlap = (a: SlideElement, b: SlideElement) =>
-  a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+// exactly the same. Which two boxes clash is shared, so the pairs both
+// compare stay the same as that rule changes.
 
 function lintAnimationsBefore(slide: Slide, number: number): LintIssue[] {
   const issues: LintIssue[] = [];
@@ -80,7 +78,7 @@ function lintAnimationsBefore(slide: Slide, number: number): LintIssue[] {
       for (const b of parts.slice(i + 1)) {
         if (a.elementId === b.elementId) continue;
         const [ea, eb] = [boxes.get(a.elementId), boxes.get(b.elementId)];
-        if (!ea || !eb || !(ea.text || eb.text) || !overlap(ea, eb)) continue;
+        if (!ea || !eb || !clash(ea, eb)) continue;
         if (a.start < b.end && b.start < a.end)
           at(
             b.elementId,

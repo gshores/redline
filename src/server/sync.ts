@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { WebSocketServer } from "ws";
 import * as Y from "yjs";
+import { watchAccepts } from "../shared/proposals";
 import { seedDemoDeck } from "../shared/seed";
 import { writeFileAtomically } from "./files";
 import type { DeckSource } from "./mcp";
@@ -54,6 +55,7 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
       }
       known.add(documentName);
       document.on("update", () => changed.add(document));
+      watchAccepts(document);
       return document;
     },
     async onStoreDocument({ document, documentName }) {
@@ -75,7 +77,18 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
     for (const [name, document] of hocuspocus.documents) save(name, document);
   }
 
-  const showAgent = createAgentPresence();
+  const presence = createAgentPresence();
+  // Token ids are never reused, so a revoked one is never shown again, not
+  // even by a wait that was midway through when it was revoked.
+  const revoked = new Set<string>();
+
+  // Takes a revoked agent out of every open deck at once, rather than
+  // leaving it listening there until it fades.
+  function forgetAgent(tokenId: string) {
+    revoked.add(tokenId);
+    for (const document of hocuspocus.documents.values())
+      presence.hide(document.awareness, tokenId);
+  }
 
   // For agents and export, which may only reach decks people have opened.
   // Opening a new ?deck= in the editor is how a deck gets made.
@@ -103,8 +116,12 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
     showAgent(deckId, tokenId, agent, look) {
       const document = hocuspocus.documents.get(deckId);
       // With no editor open there is nobody to show it to.
-      if (document && document.getConnections().length > 0)
-        showAgent(document.awareness, tokenId, agent, look);
+      if (
+        document &&
+        document.getConnections().length > 0 &&
+        !revoked.has(tokenId)
+      )
+        presence.show(document.awareness, tokenId, agent, look);
     },
   };
 
@@ -159,5 +176,5 @@ export function createSync(dataDir: string, maxDecks = MAX_DECKS) {
       );
     });
 
-  return { hocuspocus, decks, attach, saveAll };
+  return { hocuspocus, decks, attach, saveAll, forgetAgent };
 }

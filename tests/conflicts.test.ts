@@ -1,6 +1,7 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
+import { LEFT_OUT } from "../src/server/mcp";
 import {
   getElement,
   readDeck,
@@ -140,7 +141,8 @@ describe("conflicts", () => {
           const { proposalId } = JSON.parse(
             (result.content as { text: string }[])[0].text,
           ) as { proposalId: string };
-          basedOn.set(proposalId, boxState(box));
+          // read_deck leaves out fields at their usual values.
+          basedOn.set(proposalId, boxState({ ...LEFT_OUT, ...box }));
         }
       }
 

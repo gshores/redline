@@ -213,13 +213,13 @@ const CHOICES: Partial<Record<keyof ElementFields, readonly string[]>> = {
   valign: ["top", "middle", "bottom"],
   list: ["none", "bullet", "number"],
 };
-const FORMATS: readonly string[] = [
+export const NUMBER_FORMATS = [
   "plain",
   "number",
   "currency",
   "millions",
   "percent",
-];
+] as const satisfies readonly NumberFormat[];
 
 function defaultsFor(type: ElementType) {
   if (!DEFAULTS.has(type)) DEFAULTS.set(type, defaultElement(type));
@@ -238,7 +238,7 @@ function isLink(link: unknown): link is NumberLink {
     typeof l.tableId === "string" &&
     isFiniteNumber(l.row) &&
     isFiniteNumber(l.col) &&
-    FORMATS.includes(l.format as string)
+    (NUMBER_FORMATS as readonly string[]).includes(l.format as string)
   );
 }
 
@@ -557,7 +557,14 @@ export function getElement(doc: Y.Doc, elementId: string) {
 // send it back with their edit, so we can tell if a person changed the box in
 // between.
 export function elementVersion(el: SlideElement): string {
-  const text = JSON.stringify(ELEMENT_KEYS.map((key) => el[key]));
+  return fingerprint(ELEMENT_KEYS.map((key) => el[key]));
+}
+
+export function fingerprint(value: unknown): string {
+  return hashText(JSON.stringify(value) ?? "");
+}
+
+export function hashText(text: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
     hash ^= text.charCodeAt(i);

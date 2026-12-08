@@ -1,14 +1,16 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type * as Y from "yjs";
 import type { Deck } from "../shared/deck";
 import type { Proposal } from "../shared/proposals";
 import { renderSlideSvg } from "../shared/render";
 import {
   deleteVersion,
+  listVersions,
+  readVersion,
   restoreVersion,
   saveVersion,
-  type Version,
   versionDifferences,
+  type VersionFields,
 } from "../shared/versions";
 import { Icon } from "./Icon";
 import { CompareView, NOW, when } from "./CompareView";
@@ -26,7 +28,7 @@ export function VersionsPanel({
   doc: Y.Doc;
   deckId: string;
   deck: Deck;
-  versions: Version[];
+  versions: VersionFields[];
   proposals: Proposal[];
   me: string;
   // The slide being edited, from 1, if there is one.
@@ -36,6 +38,24 @@ export function VersionsPanel({
   const [name, setName] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const [comparing, setComparing] = useState<string | null>(null);
+  // Unpacking every saved version at once froze a big deck for seconds, so
+  // the list shows straight away and each version's summary comes in as it's
+  // unpacked, one at a time, between whatever else is going on.
+  const [unpacked, setUnpacked] = useState<ReadonlySet<string>>(new Set());
+  const nextId = versions.find((v) => !unpacked.has(v.id))?.id;
+  useEffect(() => {
+    if (!nextId) return;
+    const timer = setTimeout(() =>
+      setUnpacked((ids) => new Set(ids).add(nextId)),
+    );
+    return () => clearTimeout(timer);
+  }, [nextId]);
+  const compared = useMemo(
+    () => (comparing ? listVersions(doc) : []),
+    // `versions` is new on every edit, but unpacked versions are cached, so
+    // listing them again is cheap.
+    [doc, comparing, versions],
+  );
 
   const save = () => {
     saveVersion(doc, name.trim() || "Saved version", me);
@@ -67,7 +87,7 @@ export function VersionsPanel({
         <CompareView
           deckId={deckId}
           deck={deck}
-          versions={versions}
+          versions={compared}
           proposals={proposals}
           initialFrom={comparing}
           initialTo={NOW}
@@ -98,7 +118,11 @@ export function VersionsPanel({
       <div className="version-list">
         {versions.map((v) => {
           const open = v.id === openId;
-          const diff = versionDifferences(v.deck, deck);
+          const ready = open || unpacked.has(v.id);
+          const version = ready ? readVersion(doc, v.id) : null;
+          // Its deck won't unpack, which only a hand-made client could cause.
+          if (ready && !version) return null;
+          const diff = version && versionDifferences(version.deck, deck);
           return (
             <div key={v.id} className={`version${v.auto ? " auto" : ""}`}>
               <div
@@ -107,13 +131,14 @@ export function VersionsPanel({
               >
                 <div className="version-name">{v.name}</div>
                 <div className="version-meta">
-                  {v.savedBy} · {when(v.createdAt)} · {diff.summary}
+                  {v.savedBy} · {when(v.createdAt)}
+                  {diff && ` · ${diff.summary}`}
                 </div>
               </div>
-              {open && (
+              {open && version && diff && (
                 <>
                   <div className="version-slides">
-                    {v.deck.slides.map((s, i) => (
+                    {version.deck.slides.map((s, i) => (
                       <div
                         key={s.id}
                         className={`mini${diff.changed.has(s.id) ? " changed" : ""}`}

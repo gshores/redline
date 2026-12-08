@@ -5,6 +5,7 @@ import {
   type AgentInfo,
   type AgentLook,
   agentDoing,
+  isWaiting,
 } from "../shared/presence";
 import type { Proposal } from "../shared/proposals";
 import type { Presence } from "./useDeck";
@@ -16,7 +17,7 @@ const PANEL_ID = "agents-panel";
 export interface AgentRow {
   name: string;
   color: string;
-  state: "working" | "listening" | "idle" | "never";
+  state: "working" | "listening" | "waiting" | "idle" | "never";
   // What it's doing, or when it was last active.
   text: string;
   // The request it's on, as the person asked it.
@@ -40,19 +41,26 @@ export function lastActive(lastUsedAt: number | null, now: number): string {
   return `last active ${Math.floor(hours / 24)} days ago`;
 }
 
-// "3 agents working", or how many are working and how many listening.
+// "3 agents working", or how many are working, listening and waiting.
 export function agentsSummary(agents: Presence[]): string {
-  const listening = agents.filter((p) => p.activity === "listening").length;
-  const working = agents.length - listening;
-  const count = (n: number, doing: string) =>
-    `${n} agent${n === 1 ? "" : "s"} ${doing}`;
-  if (!listening) return count(working, "working");
-  if (!working) return count(listening, "listening");
-  return `${working} working, ${listening} listening`;
+  const counts = (["working", "listening", "waiting"] as const)
+    .map((state) => ({
+      state,
+      n: agents.filter((p) => p.activity && lookState(p) === state).length,
+    }))
+    .filter(({ n }) => n > 0);
+  if (counts.length === 1) {
+    const { state, n } = counts[0];
+    const doing = state === "waiting" ? "waiting for review" : state;
+    return `${n} agent${n === 1 ? "" : "s"} ${doing}`;
+  }
+  return counts.map(({ state, n }) => `${n} ${state}`).join(", ");
 }
 
-function lookState(look: AgentLook) {
-  return look.activity === "listening" ? "listening" : "working";
+function lookState(look: Partial<Pick<AgentLook, "activity">>) {
+  return look.activity === "listening" || look.activity === "waiting"
+    ? look.activity
+    : "working";
 }
 
 // One row per agent: from its live presence on this deck when it has one,
@@ -101,8 +109,7 @@ export function agentRows(
       };
     }
     const { look, lastUsedAt } = agent;
-    const fadeMs =
-      look?.activity === "listening" ? AGENT_LISTEN_MS : AGENT_IDLE_MS;
+    const fadeMs = look && isWaiting(look) ? AGENT_LISTEN_MS : AGENT_IDLE_MS;
     if (
       look &&
       agent.deckId &&

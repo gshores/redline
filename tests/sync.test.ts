@@ -13,8 +13,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { readDeck, updateElement } from "../src/shared/deck";
-import { addProposal, listProposals } from "../src/shared/proposals";
+import { elementVersion, readDeck, updateElement } from "../src/shared/deck";
+import {
+  acceptProposal,
+  addProposal,
+  getProposal,
+  listProposals,
+} from "../src/shared/proposals";
 import { createSync } from "../src/server/sync";
 import { CLAUDE, connectAgent, startMcpOnly, until } from "./helpers";
 
@@ -85,6 +90,41 @@ describe("live sync", () => {
     );
     await until(() => listProposals(editor).length === 1);
     expect(JSON.stringify(readDeck(editor))).toBe(before);
+  });
+
+  it("holds the later of two accepts of the same box made at once", async () => {
+    const { sync, url } = await startSync(tempDir());
+    const { doc: a } = await openEditor(url);
+    const { doc: b } = await openEditor(url);
+    const [p, q] = await sync.decks.withDeck("demo", (doc) => {
+      const box = readDeck(doc).slides[0].elements[0];
+      const edit = (changes: { text: string; color?: string }) =>
+        addProposal(doc, { name: "Claude", color: "#f97316" }, changes.text, {
+          kind: "updateElement",
+          elementId: box.id,
+          baseVersion: elementVersion(box),
+          changes,
+        }).id;
+      return [edit({ text: "(A)" }), edit({ text: "(B)", color: "#b91c1c" })];
+    });
+    await until(() => listProposals(b).length === 2);
+    // Both in the same tick, so neither sees the other's before deciding.
+    expect(acceptProposal(a, p, "Alex").ok).toBe(true);
+    expect(acceptProposal(b, q, "Jordan").ok).toBe(true);
+    const state = (doc: Y.Doc) =>
+      JSON.stringify([
+        getProposal(doc, p)?.status,
+        getProposal(doc, q)?.status,
+        readDeck(doc),
+      ]);
+    await until(() => state(a) === state(b));
+    expect(
+      [getProposal(a, p)?.status, getProposal(a, q)?.status].sort(),
+    ).toEqual(["accepted", "pending"]);
+    const box = readDeck(a).slides[0].elements[0];
+    const won = getProposal(a, p)?.status === "accepted" ? "(A)" : "(B)";
+    expect(box.text).toBe(won);
+    expect(box.color === "#b91c1c").toBe(won === "(B)");
   });
 
   it("keeps a deck after the server restarts", async () => {

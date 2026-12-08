@@ -28,11 +28,14 @@ export function claudeTabLive(
   return null;
 }
 
-// Agents doing something now. One only listening for asks is waiting, not
-// working, and would keep the dot pulsing for as long as its loop runs.
+// Agents doing something now. One only listening for asks, or waiting for a
+// decision, is waiting, not working, and would keep the dot pulsing for as
+// long as its loop runs.
 export function workingAgents(peers: Presence[]): string[] {
   const names = peers
-    .filter((p) => p.agent && p.activity !== "listening")
+    .filter(
+      (p) => p.agent && p.activity !== "listening" && p.activity !== "waiting",
+    )
     .map((p) => p.user?.name ?? "An agent");
   return [...new Set(names)];
 }

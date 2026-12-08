@@ -307,7 +307,7 @@ describe("agent tools", () => {
         deck,
         edits: [{ kind: "add_box", slideId: "gone", box: { type: "text" } }],
       }),
-    ).rejects.toThrow(/slide was deleted/);
+    ).rejects.toThrow(/no slide "gone"/);
     // One edit is checked like a set of one, as propose_change_set would.
     await expect(
       preview(client, {

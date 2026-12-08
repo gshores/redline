@@ -1,5 +1,6 @@
 import { HocuspocusProvider, WebSocketStatus } from "@hocuspocus/provider";
 import { useEffect, useReducer, useState } from "react";
+import type { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 import { type AgentPresence, agentDoing } from "../shared/presence";
 
@@ -31,7 +32,46 @@ export interface Connection {
   provider: HocuspocusProvider;
 }
 
-// Opens the deck's Yjs document and re-renders whenever it or anyone's
+// Calls onChange when anyone else's presence changes. The provider says when
+// this editor's own changes too, on every move of its pointer, and nothing
+// shows that, so re-rendering the whole editor for it made big decks crawl.
+// Others' pointers move many times a second too, and only the slide canvas
+// draws them, so with skipPointers a change to nothing but pointers is left
+// for the canvas to follow on its own.
+export function onOthersPresence(
+  awareness: Awareness,
+  onChange: () => void,
+  skipPointers = false,
+): () => void {
+  // Each client's presence apart from its pointer, as last seen.
+  const seen = new Map<number, string>();
+  const listener = (
+    {
+      added,
+      updated,
+      removed,
+    }: Record<"added" | "updated" | "removed", number[]>,
+    origin: unknown,
+  ) => {
+    if (origin === "local") return;
+    if (!skipPointers) return onChange();
+    let changed = removed.length > 0;
+    for (const id of removed) seen.delete(id);
+    for (const id of [...added, ...updated]) {
+      const shown = JSON.stringify({
+        ...awareness.getStates().get(id),
+        pointer: null,
+      });
+      if (seen.get(id) !== shown) changed = true;
+      seen.set(id, shown);
+    }
+    if (changed) onChange();
+  };
+  awareness.on("change", listener);
+  return () => awareness.off("change", listener);
+}
+
+// Opens the deck's Yjs document and re-renders whenever it or anyone else's
 // presence changes. `revision` goes up only when the document changes.
 export function useDeck(deckId: string) {
   const [connection, setConnection] = useState<Connection | null>(null);
@@ -58,7 +98,9 @@ export function useDeck(deckId: string) {
       },
     });
     doc.on("update", onDocChange);
-    provider.on("awarenessChange", onPresenceChange);
+    const stopPresence = provider.awareness
+      ? onOthersPresence(provider.awareness, onPresenceChange, true)
+      : () => {};
     provider.on("status", ({ status }: { status: WebSocketStatus }) =>
       setOnline(status === WebSocketStatus.Connected),
     );
@@ -70,6 +112,7 @@ export function useDeck(deckId: string) {
     setConnection({ doc, provider });
     return () => {
       window.removeEventListener("beforeunload", onLeave);
+      stopPresence();
       setSynced(false);
       provider.destroy();
       doc.destroy();

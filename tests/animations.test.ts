@@ -348,6 +348,38 @@ describe("animation lint", () => {
     ]);
   });
 
+  it("is quiet for text built in together with the card it sits on", () => {
+    const { slide } = slideWith(([card, text]) => [
+      step(card, "floatIn"),
+      step(text, "fade", { trigger: "withPrevious" }),
+    ]);
+    const onCard = {
+      ...slide,
+      elements: slide.elements.map((el, i) => {
+        const t = slide.elements[1];
+        return i === 0
+          ? {
+              ...el,
+              text: "",
+              x: t.x - 20,
+              y: t.y - 20,
+              w: t.w + 40,
+              h: t.h + 40,
+            }
+          : el;
+      }),
+    };
+    expect(messages(onCard)).toEqual([]);
+    // A card that only partly covers the text still makes it hard to read.
+    const partly = {
+      ...onCard,
+      elements: onCard.elements.map((el, i) =>
+        i === 0 ? { ...el, w: el.w / 2 } : el,
+      ),
+    };
+    expect(messages(partly)).toHaveLength(1);
+  });
+
   it("is quiet for a slide built up one box at a time", () => {
     const { slide } = slideWith(([a, text]) => [
       step(a, "fade"),

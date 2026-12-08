@@ -60,4 +60,31 @@ describe("speed-ups keep the same results", () => {
         );
     }
   });
+
+  it("versionDifferences follows edits to a slide and back", () => {
+    const doc = new Y.Doc();
+    seedDemoDeck(doc);
+    const saved = readDeck(doc);
+    const [first, second] = saved.slides;
+    const box = second.elements[0];
+    expect(versionDifferences(saved, readDeck(doc)).summary).toBe(
+      "Same as now",
+    );
+
+    updateElement(doc, box.id, { text: "Typed" });
+    const typed = versionDifferences(saved, readDeck(doc));
+    expect([...typed.changed]).toEqual([second.id]);
+    expect(typed.summary).toBe("1 slide differs");
+
+    updateElement(doc, first.elements[0].id, { x: 1 });
+    expect(versionDifferences(saved, readDeck(doc)).summary).toBe(
+      "2 slides differ",
+    );
+
+    updateElement(doc, box.id, { text: box.text });
+    updateElement(doc, first.elements[0].id, { x: first.elements[0].x });
+    expect(versionDifferences(saved, readDeck(doc)).summary).toBe(
+      "Same as now",
+    );
+  });
 });

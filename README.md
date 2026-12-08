@@ -196,12 +196,29 @@ tables, render a slide, lint, and propose edits. None of them change the
 deck: proposals wait under Suggestions in the editor's Claude tab until a person
 accepts or rejects them. If someone
 changed a box after Claude read it, Claude's edit to that box is held as stale.
+The same goes for a slide's background, transition and animations, which an
+edit replaces whole: if someone changed them after Claude proposed, it's held.
+A new slide goes after the slide it was proposed after, so slides another
+suggestion adds first don't split up a set's slides.
 
 `measure_text` lays out text the way the renderer does, without a deck: it
 tells Claude where each line breaks, how wide each line is and how tall the
-box must be. The tool descriptions spell out the layout rules (padding, line
+box must be. Its description spells out the layout rules (padding, line
 height, bullet indent, baselines, wrapping), taken from the renderer's own
 numbers.
+
+On a big deck, Claude reads `read_deck` with `outline` first (one line per
+slide: number, id, title, box count), then only the `slides` it needs. Boxes
+leave out fields at their usual values. Instead of reading the deck again to
+see what changed, `wait_for_deck_change` returns as soon as a slide, box or
+source table changes (an accepted proposal counts), with the slides that
+changed; given the `deckVersion` from its last read, it doesn't miss a change
+made between calls. Boxes Claude adds or updates can carry `links` to
+source-table cells, the same links people make in the editor, so its numbers
+are checked by the linter too; a link to a table or cell that doesn't exist is
+refused. A field a tool doesn't know is refused rather than dropped.
+`list_proposals` can list only Claude's own (`mine`) or one `status`, and lists
+each proposal briefly unless asked for `detail`.
 
 **Reject** can carry a short reason ("too wordy", "keep the brand blue"):
 type it and press Enter, or just press Enter to reject without one. Claude
@@ -512,7 +529,10 @@ the same "!!" name, so PowerPoint pairs the boxes Redline does.
 - **Stale checks see what the accepting person sees.** If someone else's edit
   to a box is still on its way over the network at the moment a suggestion is
   accepted, Yjs keeps one of the two, just as when two people type into the
-  same box at once.
+  same box at once. Two suggestions for the same box or slide property
+  accepted at the same moment on different screens don't mix: the server
+  keeps the one that reached it first and puts the other back as pending,
+  held as stale, so its agent is never told it went in.
 - **A restore replaces the whole deck.** An edit someone makes while a restore
   is still on its way to them is lost, and a pending suggestion for a box the
   restore changed is held as stale.

@@ -1,14 +1,18 @@
 import { useState } from "react";
 import type * as Y from "yjs";
+import { blameOf } from "../shared/blame";
 import {
   DEFAULT_BACKGROUND,
   type Deck,
+  elementVersion,
   type Slide,
   type SlideElement,
 } from "../shared/deck";
+import type { LintIssue } from "../shared/lint";
 import {
   acceptProposal,
   canOverride,
+  type DeckFinder,
   deckFinder,
   latestVersions,
   opsOf,
@@ -19,6 +23,7 @@ import {
   pickParts,
   type Proposal,
   type ProposalOp,
+  type ProposedChange,
   chainFinder,
   rejectProposal,
   staleReason,
@@ -65,6 +70,90 @@ interface Props {
   onPlay: (from: Slide | null, to: Slide, transition: Transition) => void;
   // Plays a slide's animations on the canvas.
   onPlayAnimations: (slide: Slide) => void;
+  // The lint warnings accepting a change would add (slideViews).
+  newIssues: (change: ProposedChange, touched?: Touched[]) => LintIssue[];
+}
+
+// One line per kind of warning, so eight boxes that overflow read as one.
+export function warningLines(issues: LintIssue[]): string[] {
+  const counts = new Map<string, number>();
+  for (const { message } of issues)
+    counts.set(message, (counts.get(message) ?? 0) + 1);
+  return [...counts].map(([message, n]) =>
+    n > 1 ? `${message} (×${n})` : message,
+  );
+}
+
+// Who changed the boxes a held suggestion edits since the agent made it, and
+// which properties, from each box's history. So a reviewer can tell whether
+// applying it anyway would undo someone's work. Null when the history doesn't
+// say, as for a change from before history was kept.
+// Each held card's note, by its boxes' versions: walking their history on
+// every keystroke added up once dozens of cards were held.
+const details = new Map<string, string | null>();
+
+export function heldDetail(
+  doc: Y.Doc,
+  p: Proposal,
+  find: DeckFinder,
+): string | null {
+  const versions = opsOf(p.op).map((op) => {
+    if (op.kind !== "updateElement" && op.kind !== "deleteElement") return "";
+    const el = find.element(op.elementId);
+    return el ? elementVersion(el) : "gone";
+  });
+  const key = `${p.id} ${versions.join(" ")}`;
+  if (details.has(key)) return details.get(key) ?? null;
+  if (details.size > 2000) details.clear();
+  const detail = describeHeld(doc, p, find);
+  details.set(key, detail);
+  return detail;
+}
+
+function describeHeld(
+  doc: Y.Doc,
+  p: Proposal,
+  find: DeckFinder,
+): string | null {
+  const byWho = new Map<string, Set<string>>();
+  const ours = new Set<string>();
+  for (const op of opsOf(p.op)) {
+    if (op.kind !== "updateElement" && op.kind !== "deleteElement") continue;
+    const el = find.element(op.elementId);
+    if (!el || elementVersion(el) === op.baseVersion) continue;
+    if (op.kind === "updateElement")
+      for (const key of Object.keys(op.changes)) ours.add(key);
+    // Newest first.
+    for (const entry of blameOf(doc, op.elementId, []).history) {
+      if (entry.at <= p.createdAt) break;
+      const who = entry.agent
+        ? `${entry.by} (taking ${entry.agent.name}'s suggestion)`
+        : entry.by;
+      const keys = byWho.get(who) ?? new Set();
+      for (const key of entry.keys) keys.add(key);
+      byWho.set(who, keys);
+    }
+  }
+  if (byWho.size === 0) return null;
+  const lines = [...byWho].map(
+    ([who, keys]) =>
+      `${who} changed ${keys.size ? [...keys].join(", ") : "the box"}`,
+  );
+  const theirs = [...byWho.values()].flatMap((keys) => [...keys]);
+  const apart =
+    ours.size > 0 && theirs.length > 0 && !theirs.some((k) => ours.has(k));
+  return `${lines.join("; ")}.${apart ? " This suggestion changes none of those." : ""}`;
+}
+
+const HELD_NOTE =
+  "Held: the deck changed after you read it. Read it again and propose anew if it still matters.";
+
+// Rejects held suggestions in one go, telling each agent why, so a pile of
+// stale ones doesn't bury the rest.
+export function rejectHeld(doc: Y.Doc, held: Proposal[], me: string): void {
+  doc.transact(() => {
+    for (const p of held) rejectProposal(doc, p.id, me, HELD_NOTE);
+  });
 }
 
 // The first box with each id, as getElement finds it, read once per render
@@ -419,6 +508,19 @@ export function ReviewPanel(props: Props) {
     setPicked({ ...picked, [p.id]: next });
     props.onPreview(ticked(p, next));
   };
+  const staleOf = new Map(
+    shown.map((p) => [p.id, staleReason(doc, p.op, takeOf(p), find)]),
+  );
+  const held = shown.filter((p) => staleOf.get(p.id));
+  const rejectAllHeld = () => {
+    const n = held.length;
+    if (
+      confirm(
+        `Reject ${n} held suggestion${n === 1 ? "" : "s"}? Each agent is told the deck changed after it read it.`,
+      )
+    )
+      rejectHeld(doc, held, me);
+  };
 
   return (
     <section className="panel review">
@@ -445,15 +547,29 @@ export function ReviewPanel(props: Props) {
           </button>
         </p>
       )}
+      {held.length > 1 && (
+        <p className="held-all">
+          {held.length} of these are held ·{" "}
+          <button className="link" onClick={rejectAllHeld}>
+            Reject all held
+          </button>
+        </p>
+      )}
       {shown.map((p) => {
         const parts = partsOf(p.op);
         const take = takeOf(p);
-        const stale = staleReason(doc, p.op, take, find);
+        const stale = staleOf.get(p.id);
+        const why = stale && heldDetail(doc, p, find);
         const chain = chainOf(p.id);
         const request = requests.find((r) => r.id === p.requestId);
         const touched = touchedSlides(deck, p.op);
         const isSet = p.op.kind === "changeSet";
         const count = take ? ` ${take.length} of ${parts.length}` : "";
+        const toTake = ticked(p).op;
+        const issues = props.newIssues(
+          toTake,
+          toTake === p.op ? touched : undefined,
+        );
         return (
           <div
             key={p.id}
@@ -536,7 +652,26 @@ export function ReviewPanel(props: Props) {
                 props.onPlayAnimations(slide);
               }}
             />
-            {stale && <div className="stale-note">Held: {stale}</div>}
+            {issues.length > 0 && (
+              <div
+                className="new-warnings"
+                title="What Checks would show once it's accepted"
+              >
+                Accepting adds {issues.length === 1 ? "a" : issues.length}{" "}
+                warning{issues.length === 1 ? "" : "s"}:
+                <ul>
+                  {warningLines(issues).map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {stale && (
+              <div className="stale-note">
+                Held: {stale}
+                {why && <div className="held-why">{why}</div>}
+              </div>
+            )}
             <div className="actions">
               {!stale && (
                 <button

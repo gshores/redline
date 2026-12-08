@@ -476,11 +476,19 @@ describe("a group making a deck together", () => {
   });
 
   it("stops an app the moment someone revokes it in Connect Claude", async () => {
-    const { base } = await startRedline();
+    const { base, sync } = await startRedline();
     const { browser, cookie } = await signIn(base);
     await openDeck(base, cookie);
     const { client } = await connectApp(base, browser, "Sam's Claude");
     await callJson(client, "read_deck", { deck: "trip" });
+    const awareness = sync.hocuspocus.documents.get("trip")!.awareness;
+    const agentsShown = () =>
+      [...awareness.getStates().values()].filter((s) => s.agent);
+    const waiting = client.callTool({
+      name: "wait_for_request",
+      arguments: { deck: "trip", seconds: 10 },
+    });
+    await until(() => agentsShown().some((s) => s.activity === "listening"));
 
     const listed = (await (await browser("/api/tokens")).json()) as {
       id: string;
@@ -495,6 +503,11 @@ describe("a group making a deck together", () => {
     expect(
       (await browser(`/api/tokens/${sams.id}`, { method: "DELETE" })).ok,
     ).toBe(true);
+    // Gone from the editor at once, not seconds later when listening fades,
+    // and its wait can't bring it back before it ends.
+    expect(agentsShown()).toEqual([]);
+    expect((await waiting).isError).toBe(true);
+    expect(agentsShown()).toEqual([]);
 
     await expect(
       client.callTool({ name: "read_deck", arguments: { deck: "trip" } }),

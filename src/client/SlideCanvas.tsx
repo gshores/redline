@@ -1,4 +1,13 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
+import type { Awareness } from "y-protocols/awareness";
 import type * as Y from "yjs";
 import {
   isLine,
@@ -19,7 +28,7 @@ import {
   TEXT_PADDING,
 } from "../shared/render";
 import { inkOn, peerKey } from "./LiveActivity";
-import { type Presence, presenceLabel } from "./useDeck";
+import { onOthersPresence, type Presence, presenceLabel } from "./useDeck";
 
 interface Drag {
   id: string;
@@ -36,6 +45,8 @@ interface Props {
   preview: Slide | null;
   highlights: Record<string, string>;
   peers: Presence[];
+  // Where others' pointers are now: the editor doesn't redraw as they move.
+  awareness: Awareness | null;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   onPointer: (point: { x: number; y: number } | null) => void;
@@ -112,6 +123,12 @@ export function SlideCanvas(props: Props) {
   const [scale, setScale] = useState(1);
   const [editingId, setEditingId] = useState<string | null>(null);
   const drag = useRef<Drag | null>(null);
+  const [, onPresence] = useReducer((n: number) => n + 1, 0);
+  const { awareness } = props;
+  useEffect(
+    () => (awareness ? onOthersPresence(awareness, onPresence) : undefined),
+    [awareness],
+  );
 
   useLayoutEffect(() => {
     const wrap = wrapRef.current;
@@ -202,7 +219,12 @@ export function SlideCanvas(props: Props) {
     }
   };
 
-  const svg = renderSlideSvg(preview ?? slide, { highlights });
+  // Others' pointers re-render the canvas many times a second, and drawing
+  // the slide again each time is most of that cost.
+  const svg = useMemo(
+    () => renderSlideSvg(preview ?? slide, { highlights }),
+    [preview, slide, highlights],
+  );
   const editing = slide.elements.find((el) => el.id === editingId);
   const selected = slide.elements.find((el) => el.id === selectedId);
   const isEmpty = (el: SlideElement) =>
@@ -264,6 +286,9 @@ export function SlideCanvas(props: Props) {
               const boxes = slide.elements.filter((x) => ids.includes(x.id));
               const color = p.user?.color;
               const label = presenceLabel(p);
+              const pointer = (
+                awareness?.getStates().get(p.clientId) as Presence | undefined
+              )?.pointer;
               const whole = p.agent && boxes.length === 0 ? nextTag("") : -1;
               // A new key each time an agent acts restarts its fade and
               // plays its pulse.
@@ -310,12 +335,12 @@ export function SlideCanvas(props: Props) {
                       </span>
                     </div>
                   )}
-                  {p.pointer && (
+                  {pointer && (
                     <div
                       className="peer-pointer"
                       style={{
-                        left: p.pointer.x,
-                        top: p.pointer.y,
+                        left: pointer.x,
+                        top: pointer.y,
                         background: p.user?.color,
                       }}
                     >

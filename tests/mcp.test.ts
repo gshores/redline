@@ -1,6 +1,18 @@
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { readDeck, setNotes } from "../src/shared/deck";
+import { LEFT_OUT } from "../src/server/mcp";
+import {
+  defaultElement,
+  deleteSlide,
+  elementVersion,
+  LINES,
+  readDeck,
+  setCell,
+  setNotes,
+  SHAPES,
+  updateElement,
+} from "../src/shared/deck";
+import { lintDeck } from "../src/shared/lint";
 import {
   acceptProposal,
   listProposals,
@@ -105,7 +117,9 @@ describe("MCP server on its own", () => {
       "render_motion_frames",
       "render_slide",
       "wait_for_decision",
+      "wait_for_deck_change",
       "wait_for_request",
+      "withdraw_proposal",
     ]);
     await client.close();
   });
@@ -149,6 +163,195 @@ describe("MCP server on its own", () => {
     expect(missing.isError).toBe(true);
     expect(JSON.stringify(missing.content)).toContain("no slide 9");
     await client.close();
+  });
+
+  it("reads an outline, some slides, and boxes without their usual fields", async () => {
+    const client = await connectAgent(mcp.url);
+    const deck = "outline";
+    type Full = ReadDeck & { deckVersion: string };
+    const all = await callJson<Full>(client, "read_deck", { deck });
+    const outline = await callJson<{ slides: { title: string }[] }>(
+      client,
+      "read_deck",
+      {
+        deck,
+        outline: true,
+      },
+    );
+    expect(outline).toEqual({
+      slideCount: 3,
+      deckVersion: all.deckVersion,
+      slides: all.slides.map((s, i) => ({
+        number: i + 1,
+        id: s.id,
+        title: expect.any(String),
+        boxes: s.boxes.length,
+      })),
+    });
+    expect(outline.slides.slice(0, 2).map((s) => s.title)).toEqual([
+      "FY2026 Business Review",
+      "Results",
+    ]);
+
+    const some = await callJson<ReadDeck>(client, "read_deck", {
+      deck,
+      slides: [3, 1],
+    });
+    expect(some).toEqual({
+      slideCount: 3,
+      slides: [all.slides[2], all.slides[0]],
+    });
+    await expect(
+      callJson(client, "read_deck", { deck, slides: [1], outline: true }),
+    ).rejects.toThrow(/whole deck/);
+
+    // A title box: only what isn't its usual value. Fill and stroke differ
+    // between box types, so they're always there.
+    expect(Object.keys(all.slides[0].boxes[0]).sort()).toEqual([
+      "align",
+      "color",
+      "fill",
+      "fontSize",
+      "h",
+      "id",
+      "stroke",
+      "strokeWidth",
+      "text",
+      "type",
+      "valign",
+      "version",
+      "w",
+      "x",
+      "y",
+    ]);
+    // Every field left out is add_box's own default, for every box type, so
+    // a box copied from a read comes out the same.
+    for (const type of ["text", "image", ...SHAPES, ...LINES] as const)
+      expect(defaultElement(type)).toMatchObject(LEFT_OUT);
+    expect(all.slides[1].boxes[1]).toMatchObject({
+      links: [expect.objectContaining({ row: 1, col: 2 })],
+    });
+    await client.close();
+  });
+
+  it("waits for the deck to change, and says which slides did", async () => {
+    const client = await connectAgent(mcp.url);
+    const deck = "deck-change";
+    const doc = await openDeck(deck);
+    const { deckVersion, slides } = await callJson<
+      ReadDeck & { deckVersion: string }
+    >(client, "read_deck", { deck, outline: true });
+    const wait = (since: string | undefined, seconds = 0) =>
+      callJson<{ changed: boolean; deckVersion: string }>(
+        client,
+        "wait_for_deck_change",
+        { deck, since, seconds },
+      );
+    expect(await wait(deckVersion)).toEqual({ changed: false, deckVersion });
+    // A proposal isn't a change to the deck until someone accepts it.
+    const { proposalId } = await callJson<{ proposalId: string }>(
+      client,
+      "propose_add_slide",
+      { deck, summary: "Add an appendix" },
+    );
+    expect(await wait(deckVersion)).toEqual({ changed: false, deckVersion });
+
+    // A change made between two calls isn't missed.
+    const [box] = readDeck(doc).slides[1].elements;
+    updateElement(doc, box.id, { text: "Outcomes" });
+    const edited = await wait(deckVersion);
+    expect(edited).toEqual({
+      changed: true,
+      deckVersion: expect.any(String),
+      slideCount: 3,
+      slides: [{ number: 2, id: slides[1].id, title: "Outcomes", boxes: 4 }],
+      removed: [],
+      reordered: false,
+      tables: false,
+    });
+    expect(edited.deckVersion).not.toBe(deckVersion);
+
+    // A wait ends as soon as the deck changes.
+    const waiting = wait(edited.deckVersion, 20);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    doc.transact(() => {
+      deleteSlide(doc, slides[2].id);
+      expect(acceptProposal(doc, proposalId, "Jordan").ok).toBe(true);
+    });
+    expect(await waiting).toMatchObject({
+      changed: true,
+      slides: [{ number: 3, title: "", boxes: 0 }],
+      removed: [slides[2].id],
+    });
+
+    // A version it never gave out can't be compared with.
+    expect(await wait("00000000")).toMatchObject({
+      changed: true,
+      note: expect.stringContaining("read the outline again"),
+    });
+    await client.close();
+  });
+
+  it("lists only your own or pending proposals, briefly", async () => {
+    const client = await connectAgent(mcp.url);
+    const sam = await connectAgent(mcp.url, SAM.token);
+    const deck = "list-filters";
+    const doc = await openDeck(deck);
+    const { slides } = await callJson<ReadDeck>(client, "read_deck", { deck });
+    const propose = (agent: typeof client, box: Box, text: string) =>
+      callJson<{ proposalId: string }>(agent, "propose_update_box", {
+        deck,
+        summary: text,
+        boxId: box.id,
+        baseVersion: box.version,
+        changes: { text },
+      });
+    const [title, subtitle] = slides[0].boxes;
+    const rejected = await propose(client, title, "Too long a title");
+    const waiting = await propose(client, subtitle, "Subtitle");
+    const samWaiting = await propose(sam, title, "Sam's title");
+    rejectProposal(doc, rejected.proposalId, "Jordan", "too long");
+
+    const list = (args: object) =>
+      callJson<{ id: string }[]>(client, "list_proposals", { deck, ...args });
+    const ids = async (args: object) => (await list(args)).map((p) => p.id);
+    expect(await ids({ mine: true })).toEqual([
+      rejected.proposalId,
+      waiting.proposalId,
+    ]);
+    expect(await ids({ status: "pending" })).toEqual([
+      waiting.proposalId,
+      samWaiting.proposalId,
+    ]);
+    expect(await ids({ mine: true, status: "pending" })).toEqual([
+      waiting.proposalId,
+    ]);
+    expect(await list({})).toEqual([
+      {
+        id: rejected.proposalId,
+        agent: "Claude",
+        summary: "Too long a title",
+        status: "rejected",
+        decidedBy: "Jordan",
+        note: "too long",
+      },
+      {
+        id: waiting.proposalId,
+        agent: "Claude",
+        summary: "Subtitle",
+        status: "pending",
+        boxes: [subtitle.id],
+      },
+      {
+        id: samWaiting.proposalId,
+        agent: "Claude (Sam)",
+        summary: "Sam's title",
+        status: "pending",
+        boxes: [title.id],
+      },
+    ]);
+    await client.close();
+    await sam.close();
   });
 
   it("queues proposals in the agent's name without touching the deck", async () => {
@@ -255,52 +458,224 @@ describe("MCP server on its own", () => {
     await client.close();
   });
 
-  it("drops ids, types and links from what agents send", async () => {
+  it("refuses ids, types and fields it doesn't know, rather than dropping them", async () => {
     const client = await connectAgent(mcp.url);
     const deck = "strip";
     const doc = await openDeck(deck);
     const { slides } = await callJson<ReadDeck>(client, "read_deck", { deck });
     const box = slides[1].boxes[0];
-    const notAllowed = {
-      // An id already in the deck, so an accepted add would duplicate it.
-      id: box.id,
-      links: [{ tableId: "t", row: 0, col: 0, format: "plain" }],
+    const refused = async (name: string, args: object, keys: RegExp) => {
+      const result = await client.callTool({
+        name,
+        arguments: { deck, ...args },
+      });
+      expect(result.isError, name).toBe(true);
+      expect(JSON.stringify(result.content), name).toMatch(keys);
     };
-    await callJson(client, "propose_update_box", {
-      deck,
-      summary: "Swap it",
-      boxId: box.id,
-      baseVersion: box.version,
-      changes: { text: "x", type: "image", ...notAllowed },
-    });
-    await callJson(client, "propose_add_box", {
-      deck,
-      summary: "Add one",
-      slideId: slides[1].id,
-      type: "text",
-      text: "y",
-      ...notAllowed,
-    });
+    const update = { boxId: box.id, baseVersion: box.version };
+    const summary = "Try";
+    // An id already in the deck would make an accepted add duplicate it.
+    await refused(
+      "propose_update_box",
+      {
+        summary,
+        ...update,
+        changes: { text: "x", type: "image", id: box.id },
+      },
+      /Unrecognized keys: \\"type\\", \\"id\\"/,
+    );
+    await refused(
+      "propose_add_box",
+      { summary, slideId: slides[1].id, type: "text", text: "y", id: box.id },
+      /Unrecognized key: \\"id\\"/,
+    );
+    await refused(
+      "propose_delete_box",
+      { summary, ...update, why: "gone" },
+      /"why/,
+    );
+    await refused(
+      "propose_change_set",
+      {
+        summary,
+        edits: [
+          { kind: "update_box", ...update, changes: { text: "x" }, notes: "" },
+        ],
+      },
+      /notes/,
+    );
+    await refused(
+      "preview_proposal",
+      { edits: [{ kind: "update_box", ...update, changes: { colour: "" } }] },
+      /colour/,
+    );
+    expect(listProposals(doc)).toEqual([]);
+    await client.close();
+  });
 
-    const [update, add] = listProposals(doc);
-    expect(update.op).toEqual({
-      kind: "updateElement",
-      elementId: box.id,
-      baseVersion: box.version,
-      changes: { text: "x" },
+  it("answers an absurdly long id quickly, without echoing it", async () => {
+    const client = await connectAgent(mcp.url);
+    const started = Date.now();
+    const result = await client.callTool({
+      name: "propose_update_box",
+      arguments: {
+        deck: "long-id",
+        summary: "Try",
+        boxId: "b".repeat(100_000),
+        baseVersion: "x",
+        changes: { text: "x" },
+      },
     });
-    expect(add.op).toEqual({
-      kind: "addElement",
-      slideId: slides[1].id,
-      element: { type: "text", text: "y" },
-    });
+    expect(result.isError).toBe(true);
+    const text = JSON.stringify(result.content);
+    expect(text).toMatch(/no box \\"b{64}…\\"/);
+    expect(text.length).toBeLessThan(1000);
+    expect(Date.now() - started).toBeLessThan(2000);
+    await client.close();
+  });
 
-    expect(acceptProposal(doc, add.id, "Jordan").ok).toBe(true);
-    const ids = readDeck(doc).slides.flatMap((s) => [
-      s.id,
-      ...s.elements.map((el) => el.id),
+  it("refuses fields it doesn't know on every tool that takes any", async () => {
+    const client = await connectAgent(mcp.url);
+    const { tools } = await client.listTools();
+    const loose = tools
+      // A tool with no arguments has nothing to drop.
+      .filter((tool) => Object.keys(tool.inputSchema.properties ?? {}).length)
+      .filter((tool) => tool.inputSchema.additionalProperties !== false)
+      .map((tool) => tool.name);
+    expect(loose).toEqual([]);
+    await client.close();
+  });
+
+  it("links numbers to source cells, as people do, and refuses a cell that isn't there", async () => {
+    const client = await connectAgent(mcp.url);
+    const deck = "links";
+    const doc = await openDeck(deck);
+    const [table] = await callJson<{ id: string; cells: string[][] }[]>(
+      client,
+      "read_tables",
+      { deck },
+    );
+    // Revenue for FY2026 is 4600000.
+    const revenue = { tableId: table.id, row: 1, col: 2, format: "millions" };
+    const { slides } = await callJson<ReadDeck>(client, "read_deck", { deck });
+    const added = await callJson<{ proposalId: string; lint: object[] }>(
+      client,
+      "propose_add_box",
+      {
+        deck,
+        summary: "Revenue callout",
+        slideId: slides[0].id,
+        type: "text",
+        text: "$4.6M revenue",
+        x: 80,
+        y: 400,
+        w: 400,
+        h: 60,
+        links: [revenue],
+      },
+    );
+    expect(added.lint).toEqual([]);
+    expect(acceptProposal(doc, added.proposalId, "Jordan").ok).toBe(true);
+    const box = readDeck(doc).slides[0].elements.at(-1)!;
+    expect(box.links).toEqual([revenue]);
+    expect(lintDeck(readDeck(doc)).filter((i) => i.kind === "number")).toEqual(
+      [],
+    );
+    // A person changes the cell, and the agent's number is flagged.
+    setCell(doc, table.id, 1, 2, "4800000");
+    expect(lintDeck(readDeck(doc)).map((i) => i.message)).toContain(
+      '"$4.6M" doesn\'t match Financials C2, which is $4.8M.',
+    );
+
+    // Links in an update and a change set, and a number missing from the
+    // text is flagged before anyone accepts it.
+    const [title] = readDeck(doc).slides[0].elements;
+    const titleEdit = {
+      boxId: title.id,
+      baseVersion: elementVersion(title),
+    };
+    const update = await callJson<{ lint: { message: string }[] }>(
+      client,
+      "propose_update_box",
+      { deck, summary: "Link", ...titleEdit, changes: { links: [revenue] } },
+    );
+    expect(update.lint.map((i) => i.message)).toEqual([
+      "The number linked to Financials C2 isn't on the slide; it should be $4.8M.",
     ]);
-    expect(new Set(ids).size).toBe(ids.length);
+    await callJson(client, "propose_change_set", {
+      deck,
+      summary: "Link in a set",
+      edits: [{ kind: "update_box", ...titleEdit, changes: { links: [] } }],
+    });
+    expect(listProposals(doc).at(-1)!.op).toMatchObject({
+      ops: [{ changes: { links: [] } }],
+    });
+
+    const refused = (links: object[]) =>
+      callJson(client, "propose_update_box", {
+        deck,
+        summary: "Bad link",
+        ...titleEdit,
+        changes: { links },
+      });
+    await expect(refused([{ ...revenue, tableId: "nope" }])).rejects.toThrow(
+      `Link 1: there's no table "nope". The deck's tables: "${table.id}" (Financials).`,
+    );
+    await expect(refused([revenue, { ...revenue, row: 9 }])).rejects.toThrow(
+      "Link 2: Financials has no cell at row 9, column 2. Its rows are 0 to 3 and its columns 0 to 2.",
+    );
+    await expect(refused([{ ...revenue, format: "euros" }])).rejects.toThrow(
+      /format/,
+    );
+    await client.close();
+  });
+
+  it("names a mistyped box or slide, and a changed box's version now", async () => {
+    const client = await connectAgent(mcp.url);
+    const deck = "typos";
+    const { slides } = await callJson<ReadDeck>(client, "read_deck", { deck });
+    const box = slides[0].boxes[0];
+    const typo = box.id.slice(0, -1) + (box.id.endsWith("x") ? "y" : "x");
+    await expect(
+      callJson(client, "propose_update_box", {
+        deck,
+        summary: "Typo",
+        boxId: typo,
+        baseVersion: box.version,
+        changes: { text: "x" },
+      }),
+    ).rejects.toThrow(
+      `There's no box "${typo}" on any slide of this deck. Did you mean "${box.id}"?`,
+    );
+    await expect(
+      callJson(client, "propose_change_set", {
+        deck,
+        summary: "Old version",
+        edits: [
+          { kind: "add_slide" },
+          { kind: "delete_box", boxId: box.id, baseVersion: "00000000" },
+        ],
+      }),
+    ).rejects.toThrow(
+      `Edit 2 of 2: Someone changed the box "${box.id}" on slide 1 after you read it, or the baseVersion is wrong: its version is "${box.version}" now.`,
+    );
+    await expect(
+      callJson(client, "propose_slide_background", {
+        deck,
+        summary: "No slide",
+        slideId: "nope",
+        color: "#000000",
+      }),
+    ).rejects.toThrow(`There's no slide "nope" in this deck.`);
+    await expect(
+      callJson(client, "propose_slide_animations", {
+        deck,
+        summary: "No box",
+        slideId: slides[0].id,
+        animations: [{ boxId: typo, effect: "fade" }],
+      }),
+    ).rejects.toThrow(`Step 1: there's no box "${typo}"`);
+    expect(listProposals(await openDeck(deck))).toEqual([]);
     await client.close();
   });
 
@@ -440,6 +815,7 @@ describe("MCP server on its own", () => {
     ).toEqual([]);
     const all = await callJson<Listed[]>(client, "list_proposals", {
       deck: "revise",
+      detail: true,
     });
     expect(all.find((p) => p.id === v1.proposalId)).toMatchObject({
       revisedBy: v2.proposalId,
@@ -625,6 +1001,31 @@ describe("requests from the editor over MCP", () => {
     }
     await client.close();
     await only.close();
+  });
+
+  it("lets an agent withdraw its own waiting proposal, and only that", async () => {
+    const claude = await connectAgent(mcp.url);
+    const sam = await connectAgent(mcp.url, SAM.token);
+    const { proposalId } = await callJson<{ proposalId: string }>(
+      claude,
+      "propose_add_slide",
+      { deck: "withdraw", summary: "One more" },
+    );
+    const doc = decks.docs.get("withdraw")!;
+    const before = JSON.stringify(readDeck(doc));
+    await expect(
+      callJson(sam, "withdraw_proposal", { deck: "withdraw", proposalId }),
+    ).rejects.toThrow(/Only Claude can withdraw/);
+    expect(
+      await callJson(claude, "withdraw_proposal", {
+        deck: "withdraw",
+        proposalId,
+      }),
+    ).toEqual({ withdrawn: proposalId });
+    expect(listProposals(doc)[0].status).toBe("withdrawn");
+    expect(JSON.stringify(readDeck(doc))).toBe(before);
+    await claude.close();
+    await sam.close();
   });
 
   it("keeps a second agent off a request another agent claimed", async () => {

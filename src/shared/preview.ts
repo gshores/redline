@@ -9,6 +9,7 @@ import {
   type ProposedChange,
   opsOf,
   type ProposalOp,
+  slideSlot,
 } from "./proposals";
 import { NO_TRANSITION, transitionWithDefaults } from "./transitions";
 import { animationsWithDefaults } from "./animations";
@@ -21,6 +22,34 @@ export const newBoxId = (i: number) => `${PREVIEW_ID}${i}`;
 const newSlideId = (op: { ref?: string }, i: number) =>
   op.ref ?? `${PREVIEW_ID}slide${i}`;
 
+interface Lookup {
+  // Each box's slide; the first slide a box is on, if it's on more than one.
+  slideOfBox: Map<string, string>;
+  // Each slide's number, from 1.
+  numbers: Map<string, number>;
+}
+
+// The editor asks where boxes are once per edit of every waiting suggestion
+// on each change, so on a big deck scanning the slides each time was most of
+// its work. A deck isn't changed after it's read, so it's worked out once.
+const lookups = new WeakMap<Deck, Lookup>();
+
+function lookup(deck: Deck): Lookup {
+  let found = lookups.get(deck);
+  if (!found) {
+    const slideOfBox = new Map<string, string>();
+    for (const s of deck.slides)
+      for (const el of s.elements)
+        if (!slideOfBox.has(el.id)) slideOfBox.set(el.id, s.id);
+    found = {
+      slideOfBox,
+      numbers: new Map(deck.slides.map((s, i) => [s.id, i + 1])),
+    };
+    lookups.set(deck, found);
+  }
+  return found;
+}
+
 // The slide one edit of a proposal lands on.
 export function slideOfOp(
   deck: Deck,
@@ -29,10 +58,7 @@ export function slideOfOp(
 ): string | null {
   if (op.kind === "addSlide") return newSlideId(op, i);
   if (onSlide(op)) return op.slideId;
-  const id = op.elementId;
-  return (
-    deck.slides.find((s) => s.elements.some((el) => el.id === id))?.id ?? null
-  );
+  return lookup(deck).slideOfBox.get(op.elementId) ?? null;
 }
 
 export interface Touched {
@@ -46,10 +72,11 @@ export interface Touched {
 // new slides included.
 function slideOrder(deck: Deck, change: ProposedChange): string[] {
   const ids = deck.slides.map((s) => s.id);
+  const added = new Set<string>();
   opsOf(change).forEach((op, i) => {
     if (op.kind !== "addSlide") return;
-    const at = Math.min(op.index ?? ids.length, ids.length);
-    ids.splice(Math.max(0, at), 0, newSlideId(op, i));
+    ids.splice(slideSlot(ids, op, added), 0, newSlideId(op, i));
+    added.add(newSlideId(op, i));
   });
   return ids;
 }
@@ -58,7 +85,7 @@ function slideOrder(deck: Deck, change: ProposedChange): string[] {
 // it's accepted.
 export function touchedSlides(deck: Deck, change: ProposedChange): Touched[] {
   const ids = slideOrder(deck, change);
-  const numbers = new Map(deck.slides.map((s, i) => [s.id, i + 1]));
+  const { numbers } = lookup(deck);
   const touched = new Set<string>();
   opsOf(change).forEach((op, i) => {
     const id = slideOfOp(deck, op, i);

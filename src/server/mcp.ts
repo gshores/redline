@@ -7,10 +7,15 @@ import {
   type Deck,
   elementVersion,
   findSlide,
+  getCell,
+  hashText,
   LINES,
+  NUMBER_FORMATS,
   readDeck,
+  sameValue,
   SHAPES,
   type Slide,
+  type SlideElement,
   shownSlides,
   slideToJSON,
   withDefaults,
@@ -31,6 +36,7 @@ import {
   deckFinder,
   listProposals,
   onSlide,
+  partialNote,
   partialResult,
   opsOf,
   proposalChain,
@@ -39,6 +45,7 @@ import {
   type Proposal,
   reviseProposal,
   staleReason,
+  withdrawProposal,
 } from "../shared/proposals";
 import {
   BASELINE,
@@ -58,16 +65,7 @@ import {
   listRequests,
   getRequest,
 } from "../shared/requests";
-import {
-  FALLBACK_TYPES,
-  MAX_CODE_NAME,
-  MAX_DURATION,
-  MAX_SOURCE,
-  TRANSITION_TYPES,
-  TRANSITIONS,
-  type TransitionType,
-  transitionWithDefaults,
-} from "../shared/transitions";
+import { TRANSITION_TYPES, TRANSITIONS } from "../shared/transitions";
 import { IMAGE_SRC } from "./images";
 import {
   ANIMATIONS_GUIDE,
@@ -78,6 +76,15 @@ import {
   listAnimations,
   transitionFrames,
 } from "./mcpAnimations";
+import {
+  MORPH,
+  CUSTOM_3D,
+  CODE,
+  TRANSITION_EXAMPLES,
+  transitionExamples,
+  transitionFields,
+  transitionFrom,
+} from "./mcpTransitions";
 import { type AgentToken, findAgent, type NoteUse } from "./tokens";
 
 export interface DeckSource {
@@ -115,8 +122,19 @@ const revisesField = z
   .string()
   .optional()
   .describe(
-    "When this is a revised version of one of your proposals, its id. Use it after a person rejects a proposal with a note (list_proposals with needsRevision), so the reviewer sees the versions as one chain. Revising a proposal that's still pending replaces it.",
+    "The id of your proposal this revises, e.g. one rejected with a note (list_proposals needsRevision). Revising a pending one replaces it.",
   );
+
+const linkField = z.strictObject({
+  tableId: z.string().describe("A table's id, from read_tables."),
+  row: z.number().int().min(0).describe("From 0; row 0 is the header row."),
+  col: z.number().int().min(0).describe("From 0."),
+  format: z
+    .enum(NUMBER_FORMATS)
+    .describe(
+      "How the text writes the cell: plain as it is, number 4,600,000, currency $4,600,000, millions $4.6M, percent 62%.",
+    ),
+});
 
 const boxFields = {
   text: z.string().max(MAX_TEXT).optional(),
@@ -205,159 +223,26 @@ const boxFields = {
     .describe(
       "The box's name, as PowerPoint's Selection Pane shows it. Morph pairs a box with the box of the same name on the slide before; use each name once per slide.",
     ),
+  links: z
+    .array(linkField)
+    .max(100)
+    .optional()
+    .describe(
+      "Ties numbers in the text to source-table cells, as people do in the editor, so lint flags a number once its cell changes. The text must show each cell in the link's format. Replaces the box's links: keep the ones read_deck shows that you want, or send [] to unlink.",
+    ),
 };
-
-const MORPH =
-  'Morph animates every box that is on both this slide and the one before from how it was to how it is: position, size, rotation, fill, text and border color, text size and transparency. Boxes only on the slide before fade out and new ones fade in. Boxes pair up by `name` (used once on each slide); unnamed boxes pair when they are the same type with the same text. To design a Morph, propose a change set: add_slide with a `ref` right after the slide, add_box edits that copy its boxes with the same names and new x/y/w/h/rotation/colors, and a set_transition edit with the ref and type morph. Name the boxes on the slide before with update_box edits in the same set if they have no names. Several such slides make a sequence, and an in-between slide makes a two-step move. The export names paired boxes "!!name" so PowerPoint pairs the same boxes.';
-
-const CUSTOM_3D =
-  "custom3d is Redline's own: the new slide swings in from the pose in `custom` (rotateX, rotateY, rotateZ in degrees, depth in px toward the viewer) and the old one leaves to the mirror of it. PowerPoint can't play custom transitions, so the exported file plays `custom.fallback`, a PowerPoint transition (flip unless you say), instead; Redline's own import reads the custom settings back.";
 
 const colorField = z
   .string()
   .regex(/^#[0-9a-fA-F]{6}$/)
   .describe('Hex color like "#0f172a".');
 
-const CODE = `code is a transition you write from scratch, in JavaScript, when no ready-made one does what you want: tiles that crumple into 3D letters, a slide that burns away, anything you can draw. \`code.source\` must define \`function frame(t, scene)\`, called once per display frame as t goes from 0 to 1 over \`duration\` ms (the last call has t = 1), and may define \`function setup(scene)\`, called once before. \`scene\` has canvas (an OffscreenCanvas the size of the slide on screen: call getContext("2d") or getContext("webgl2") once, in setup or on the first frame, and keep it on scene), width and height (its size in pixels), from and to (ImageBitmaps of the old and new slides at that size; from is null before the first slide), duration (ms) and seed (a number to seed your own random numbers so it plays the same way each time). Draw the whole canvas every frame, starting from black. When it ends, the new slide shows as it is, so end with \`to\` drawn whole. It runs in a worker inside a sandbox: no DOM, no network, no access to the deck; system fonts work with fillText, so you can draw a word offscreen and sample its letters. At most ${MAX_SOURCE} characters, and keep each frame quick (a few thousand drawImage calls is fine at 60 fps). A person plays it before accepting; if it throws or stops drawing, the slide says so and the new slide comes on. Name it in \`code.name\`, like "Crumple into letters". PowerPoint can't play code, so the exported file plays \`code.fallback\` (fade unless you say) instead; Redline's own import reads the code back.`;
-
-// A small whole example of a code transition, for agents to start from.
-const CODE_EXAMPLE = `function frame(t, scene) {
-  const g = (scene.g ??= scene.canvas.getContext("2d"));
-  const { width: w, height: h, from, to } = scene;
-  g.fillStyle = "#000";
-  g.fillRect(0, 0, w, h);
-  // Twelve strips turn over one after another, the new slide on their backs.
-  const strips = 12;
-  const sw = w / strips;
-  for (let i = 0; i < strips; i++) {
-    const k = Math.min(1, Math.max(0, t * 1.6 - i * 0.05));
-    const turn = Math.cos(Math.PI * k);
-    const image = turn > 0 ? from : to;
-    if (!image) continue;
-    g.save();
-    g.translate((i + 0.5) * sw, 0);
-    g.scale(Math.max(Math.abs(turn), 0.001), 1);
-    g.drawImage(image, i * sw, 0, sw, h, -sw / 2, 0, sw, h);
-    g.restore();
-  }
-}`;
-
-// Worked examples of propose_slide_transition's arguments, past the deck,
-// summary and slide id every call has.
-const TRANSITION_EXAMPLES = [
-  {
-    does: "Push the new slide in from the right over 1 s.",
-    args: { type: "push", option: "l", duration: 1000 },
-  },
-  {
-    does: "A transition written from scratch: strips of the old slide turn over one by one to show the new one. PowerPoint plays Blinds instead.",
-    args: {
-      type: "code",
-      duration: 1600,
-      code: {
-        name: "Turning strips",
-        source: CODE_EXAMPLE,
-        fallback: "blinds",
-      },
-    },
-  },
-  {
-    does: "Swing the new slide in like a page turning on Y; PowerPoint plays Cube.",
-    args: {
-      type: "custom3d",
-      custom: { rotateY: -90, depth: -200, fallback: "cube" },
-    },
-  },
-];
-
-const transitionExamples = () =>
-  TRANSITION_EXAMPLES.map(
-    ({ does, args }) => `${does} ${JSON.stringify(args)}`,
-  ).join(" ");
-
-const transitionType = z
-  .enum(TRANSITION_TYPES as [TransitionType, ...TransitionType[]])
-  .describe(
-    "A PowerPoint transition, or none, or Redline's own custom3d, or code: one you write from scratch. list_transitions has each type's effect options and default length.",
-  );
-
-const fallbackType = z.enum(
-  FALLBACK_TYPES as [TransitionType, ...TransitionType[]],
-);
-
-const transitionFields = {
-  type: transitionType,
-  option: z
-    .string()
-    .optional()
-    .describe(
-      'One of the type\'s effect options from list_transitions, like "l" for Push from the right. Leave out for the first.',
-    ),
-  duration: z
-    .number()
-    .min(0)
-    .max(MAX_DURATION)
-    .optional()
-    .describe("Length in ms. Leave out for PowerPoint's default for the type."),
-  custom: z
-    .object({
-      rotateX: z.number().min(-720).max(720).optional(),
-      rotateY: z.number().min(-720).max(720).optional(),
-      rotateZ: z.number().min(-720).max(720).optional(),
-      depth: z.number().min(-2000).max(2000).optional(),
-      fallback: fallbackType.optional(),
-    })
-    .optional()
-    .describe("Only for custom3d. " + CUSTOM_3D),
-  code: z
-    .object({
-      name: z.string().min(1).max(MAX_CODE_NAME),
-      source: z.string().min(1).max(MAX_SOURCE),
-      fallback: fallbackType.optional(),
-    })
-    .optional()
-    .describe("Only for code, and needed for it. " + CODE),
-};
-type TransitionInput = z.infer<z.ZodObject<typeof transitionFields>>;
-
-// What's wrong with a code transition's source that can be told without
-// running it, which only a person's browser does, in a sandbox.
-function codeProblem(source: string): string | null {
-  try {
-    // Compiles it to find syntax errors; nothing in it runs.
-    new Function(source);
-  } catch (error) {
-    return `code.source doesn't parse: ${(error as Error).message}`;
-  }
-  return /\bfunction\s+frame\s*\(|\b(?:const|let|var)\s+frame\s*=/.test(source)
-    ? null
-    : "code.source must define function frame(t, scene).";
-}
-
-// The transition an agent asked for, or why it can't be one.
-function transitionFrom(input: TransitionInput) {
-  const { options } = TRANSITIONS[input.type];
-  if (input.option !== undefined && !options.some(([o]) => o === input.option))
-    return options.length
-      ? `${input.type} has no option "${input.option}". Use one of: ${options.map(([o]) => o).join(", ")}.`
-      : `${input.type} has no options.`;
-  if (input.custom && input.type !== "custom3d")
-    return "Only custom3d takes `custom`.";
-  if (input.code && input.type !== "code") return "Only code takes `code`.";
-  if (input.type === "code") {
-    if (!input.code) return "code needs `code`: its name and source.";
-    const problem = codeProblem(input.code.source);
-    if (problem) return problem;
-  }
-  return transitionWithDefaults(input);
-}
-
 // How the renderer lays out text, from its own numbers, so agents can plan
 // boxes that fit without guessing.
 const TEXT_LAYOUT = `How text is laid out in a box (the editor, render_slide, lint_deck and the PowerPoint export all use this): text sits ${TEXT_PADDING} px in from every edge. Lines are fontSize × ${LINE_HEIGHT} × lineSpacing apart, and each line's baseline is ${BASELINE} × fontSize below the top of the line; with valign top the first line starts ${TEXT_PADDING} px below the box's top. Lines wrap within the box's width minus ${2 * TEXT_PADDING} px: at spaces and after a hyphen inside a word, as many words as fit, and a word wider than a whole line breaks between letters. Widths are the fonts' real character widths without kerning: exact for Arial, Helvetica, Times New Roman, Courier New and Calibri, to within 1/1000 em a letter for Cambria, and within a few percent for other fonts. In a list, each level indents ${LIST_INDENT} × fontSize, with the bullet or number hanging in the ${LIST_INDENT} × fontSize before the text; when the text isn't left aligned the bullet sits in the line instead. Text fits when lines × fontSize × ${LINE_HEIGHT} × lineSpacing + ${2 * TEXT_PADDING} px is at most the box's height. measure_text shows where lines break and how tall the text is.`;
 
 const MEASURE_FIRST =
-  "Check text fits with measure_text before you propose it; read_deck says how text is laid out.";
+  "Check text fits with measure_text, which says how text is laid out, before you propose it.";
 
 // Big enough to restyle several slides in one set (redesigning one slide
 // took an agent 76 edits), small enough that a set still fits the 1 MB
@@ -410,21 +295,25 @@ const slidePosition = (counting: string) =>
       `Slide number the new slide gets${counting}. Defaults to the end.`,
     );
 
+// Unknown fields are refused rather than dropped, so an agent never thinks a
+// field it sent will reach the deck when it won't.
+const changesField = z.strictObject(boxFields);
+
 // One edit as agents write it, alone or in a change set.
 const editField = z.discriminatedUnion("kind", [
-  z.object({
+  z.strictObject({
     kind: z.literal("update_box"),
     ...boxRef,
-    changes: z.object(boxFields),
+    changes: changesField,
   }),
-  z.object({
+  z.strictObject({
     kind: z.literal("add_box"),
     slideId: z
       .string()
       .describe(
         "A slide id from read_deck, or the ref of a slide an earlier edit in this set adds.",
       ),
-    box: z.object({ type: boxType, ...boxFields }),
+    box: z.strictObject({ type: boxType, ...boxFields }),
     ref: z
       .string()
       .min(1)
@@ -434,8 +323,8 @@ const editField = z.discriminatedUnion("kind", [
         'A name for the new box, like "chart", so a set_animations edit later in this set can animate it.',
       ),
   }),
-  z.object({ kind: z.literal("delete_box"), ...boxRef }),
-  z.object({
+  z.strictObject({ kind: z.literal("delete_box"), ...boxRef }),
+  z.strictObject({
     kind: z.literal("add_slide"),
     position: slidePosition(", counting slides earlier edits in this set add"),
     ref: z
@@ -447,7 +336,7 @@ const editField = z.discriminatedUnion("kind", [
         'A name for the new slide, like "new-agenda", so later edits in this set can add boxes to it or set its background.',
       ),
   }),
-  z.object({
+  z.strictObject({
     kind: z.literal("set_background"),
     slideId: z
       .string()
@@ -456,7 +345,7 @@ const editField = z.discriminatedUnion("kind", [
       ),
     color: colorField,
   }),
-  z.object({
+  z.strictObject({
     kind: z.literal("set_transition"),
     slideId: z
       .string()
@@ -464,8 +353,15 @@ const editField = z.discriminatedUnion("kind", [
         "A slide id from read_deck, or the ref of a slide an earlier edit in this set adds. The transition plays as this slide comes on.",
       ),
     ...transitionFields,
+    // propose_slide_transition explains these at length already.
+    custom: transitionFields.custom.describe(
+      "Only for custom3d; see propose_slide_transition.",
+    ),
+    code: transitionFields.code.describe(
+      "Only for code, and needed for it; see propose_slide_transition.",
+    ),
   }),
-  z.object({
+  z.strictObject({
     kind: z.literal("set_animations"),
     slideId: z
       .string()
@@ -476,6 +372,27 @@ const editField = z.discriminatedUnion("kind", [
   }),
 ]);
 type Edit = z.infer<typeof editField>;
+
+const editsField = z.array(editField).min(1).max(MAX_EDITS);
+
+// preview_proposal and render_motion_frames take the same edits as
+// propose_change_set. The edit schema is about 15 KB, and every tool's schema
+// is sent to an agent before it starts, so they point to it and check edits
+// themselves.
+const sameEditsField = z
+  .array(z.looseObject({ kind: z.string() }))
+  .min(1)
+  .max(MAX_EDITS)
+  .describe(
+    "Edits exactly as propose_change_set takes them (see its schema), applied in this order.",
+  );
+
+function parseEdits(edits: unknown): Edit[] | string {
+  const parsed = editsField.safeParse(edits);
+  return parsed.success
+    ? parsed.data
+    : `These edits aren't ones propose_change_set takes:\n${z.prettifyError(parsed.error)}`;
+}
 
 // The op a proposal holds for an edit, or why there can't be one.
 function editToOp(edit: Edit): ProposalOp | string {
@@ -572,6 +489,109 @@ function pictureProblem(deck: Deck, change: ProposedChange): string | null {
   return null;
 }
 
+// A link to a cell that isn't there could only ever show as a lint warning,
+// so it's refused while the agent can still fix it.
+function linkProblem(deck: Deck, change: ProposedChange): string | null {
+  const ops = opsOf(change);
+  for (const [i, op] of ops.entries()) {
+    const links =
+      op.kind === "addElement"
+        ? op.element.links
+        : op.kind === "updateElement"
+          ? op.changes.links
+          : undefined;
+    for (const [j, link] of (links ?? []).entries()) {
+      const at =
+        ops.length > 1 ? `Edit ${i + 1}, link ${j + 1}` : `Link ${j + 1}`;
+      const table = deck.tables.find((t) => t.id === link.tableId);
+      if (!table) {
+        const tables = deck.tables.map((t) => `"${t.id}" (${t.name})`);
+        return `${at}: there's no table "${link.tableId}". The deck's tables: ${tables.join(", ") || "none"}.`;
+      }
+      if (getCell(deck, link.tableId, link.row, link.col) === null)
+        return `${at}: ${table.name} has no cell at row ${link.row}, column ${link.col}. Its rows are 0 to ${table.rows - 1} and its columns 0 to ${table.cols - 1}.`;
+    }
+  }
+  return null;
+}
+
+// How many single-letter edits turn one id into the other.
+function editDistance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++)
+      next[j] = Math.min(
+        row[j] + 1,
+        next[j - 1] + 1,
+        row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    row = next;
+  }
+  return row[b.length];
+}
+
+// Longer than any id the deck gives out. A longer one can't be a typo of
+// one, and comparing it with every id in the deck would hold up the server.
+const MAX_ID = 64;
+
+// An id as it goes in a message, cut short if it's too long to be real.
+function shownId(id: string): string {
+  return id.length > MAX_ID ? `${id.slice(0, MAX_ID)}…` : id;
+}
+
+// Ids a mistyped one may have meant: a letter or two off, or cut short.
+function closeTo(id: string, ids: Iterable<string>): string {
+  if (id.length > MAX_ID) return "";
+  const close = [...ids]
+    .filter(
+      (other) =>
+        (id.length >= 4 && other.startsWith(id)) ||
+        (Math.abs(other.length - id.length) <= 2 &&
+          editDistance(id, other) <= (id.length > 5 ? 2 : 1)),
+    )
+    .slice(0, 3);
+  return close.length
+    ? ` Did you mean ${close.map((c) => `"${c}"`).join(" or ")}?`
+    : "";
+}
+
+// Says which box or slide an edit names that isn't there, or has changed
+// since the agent read it. Without this the agent heard that a box it had
+// mistyped "was deleted", and had to read the whole deck again to find out
+// what changed.
+function targetProblem(deck: Deck, change: ProposedChange): string | null {
+  const ops = opsOf(change);
+  const boxes = new Map<string, { el: SlideElement; slide: number }>();
+  deck.slides.forEach((s, i) => {
+    for (const el of s.elements)
+      if (!boxes.has(el.id)) boxes.set(el.id, { el, slide: i + 1 });
+  });
+  const slideIds = new Set(deck.slides.map((s) => s.id));
+  const refs = new Set<string>();
+  const noBox = (id: string) =>
+    `no box "${shownId(id)}" on any slide of this deck.${closeTo(id, boxes.keys())}`;
+  for (const [i, op] of ops.entries()) {
+    const at = ops.length > 1 ? `Edit ${i + 1} of ${ops.length}: ` : "";
+    if (op.kind === "updateElement" || op.kind === "deleteElement") {
+      const found = boxes.get(op.elementId);
+      if (!found) return `${at}There's ${noBox(op.elementId)}`;
+      const version = elementVersion(found.el);
+      if (version !== op.baseVersion)
+        return `${at}Someone changed the box "${op.elementId}" on slide ${found.slide} after you read it, or the baseVersion is wrong: its version is "${version}" now. Read slide ${found.slide} again and retry.`;
+    }
+    if (onSlide(op) && !slideIds.has(op.slideId) && !refs.has(op.slideId))
+      return `${at}There's no slide "${shownId(op.slideId)}" in this deck.${closeTo(op.slideId, slideIds)}`;
+    if (op.kind === "setAnimations")
+      for (const [j, step] of op.animations.entries())
+        if (!boxes.has(step.elementId) && !refs.has(step.elementId))
+          return `${at}Step ${j + 1}: there's ${noBox(step.elementId)}`;
+    if ((op.kind === "addSlide" || op.kind === "addElement") && op.ref)
+      refs.add(op.ref);
+  }
+  return null;
+}
+
 // Why a proposal can't be queued as it is, or null if it can. `deck` is
 // readDeck(doc).
 function proposalProblem(
@@ -580,11 +600,12 @@ function proposalProblem(
   change: ProposedChange,
 ): string | null {
   const problem =
-    change.kind === "changeSet" ? changeSetProblem(doc, change.ops) : null;
+    (change.kind === "changeSet" ? changeSetProblem(doc, change.ops) : null) ??
+    targetProblem(deck, change);
   if (problem) return problem;
   const stale = staleReason(doc, change);
   if (stale) return `${stale} Read the deck again and retry.`;
-  return pictureProblem(deck, change);
+  return pictureProblem(deck, change) ?? linkProblem(deck, change);
 }
 
 // A lint issue as an agent can act on it. A box the proposal adds has no id
@@ -698,14 +719,143 @@ function describeRequest(doc: Y.Doc, request: AgentRequest) {
   };
 }
 
+// Not indented: agents read JSON as well either way, and indenting made a big
+// deck's reply a third bigger.
 function json(value: unknown) {
   return {
-    content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
+    content: [{ type: "text" as const, text: JSON.stringify(value) }],
   };
 }
 
 function error(message: string) {
   return { content: [{ type: "text" as const, text: message }], isError: true };
+}
+
+// Box fields read_deck leaves out when they hold these, as most boxes' do.
+// With every field, a box took about 1.3 KB, so a big deck didn't fit in one
+// reply. Each is also add_box's default for every type, so a box copied from
+// a read comes out the same.
+export const LEFT_OUT: Partial<SlideElement> = {
+  fontSize: 24,
+  font: "Arial",
+  bold: false,
+  italic: false,
+  underline: false,
+  strike: false,
+  list: "none",
+  lineSpacing: 1,
+  radius: 0,
+  rotation: 0,
+  flipH: false,
+  flipV: false,
+  opacity: 1,
+  src: "",
+  links: [],
+  name: "",
+};
+
+function boxForAgent(el: SlideElement) {
+  const box: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(el)) {
+    const usual = LEFT_OUT[key as keyof SlideElement];
+    if (usual === undefined || !sameValue(value, usual)) box[key] = value;
+  }
+  box.version = elementVersion(el);
+  return box;
+}
+
+function slideForAgent(slide: Slide, number: number) {
+  return {
+    number,
+    id: slide.id,
+    background: slide.background,
+    notes: slide.notes,
+    transition: slide.transition,
+    animations: slide.animations,
+    boxes: slide.elements.map(boxForAgent),
+  };
+}
+
+// A slide in a word or two, for the outline: its title box's first line, or
+// else the first line of the text nearest the top.
+function slideTitle(slide: Slide): string {
+  const texts = slide.elements.filter((el) => el.text.trim());
+  const title =
+    texts.find((el) => /title/i.test(el.name)) ??
+    [...texts].sort((a, b) => a.y - b.y)[0];
+  const line = title?.text.trim().split("\n")[0] ?? "";
+  return line.length > 60 ? `${line.slice(0, 59)}…` : line;
+}
+
+// A deck's content as wait_for_deck_change compares it. Proposals, requests
+// and who is looking aren't part of it; wait_for_decision covers proposals.
+interface DeckState {
+  version: string;
+  // Each slide's fingerprint by its id, in deck order.
+  slides: Map<string, string>;
+  tables: string;
+}
+
+// readDeck hands back the same object for a slide that hasn't changed, so
+// each slide is fingerprinted once per change, not on every look.
+const slideHashes = new WeakMap<Slide, string>();
+
+function deckState(deck: Deck): DeckState {
+  const slides = new Map(
+    deck.slides.map((s) => {
+      let hash = slideHashes.get(s);
+      if (hash === undefined) {
+        hash = hashText(JSON.stringify(s));
+        slideHashes.set(s, hash);
+      }
+      return [s.id, hash];
+    }),
+  );
+  const tables = hashText(JSON.stringify(deck.tables));
+  return {
+    version: hashText(JSON.stringify([...slides, tables])),
+    slides,
+    tables,
+  };
+}
+
+// The deck states agents were given a version of, so wait_for_deck_change
+// can say which slides changed since. Each MCP request has a server of its
+// own, so they're kept here. The oldest go first past the cap.
+const givenStates = new Map<string, DeckState>();
+const MAX_GIVEN_STATES = 500;
+
+function giveVersion(deckId: string, state: DeckState): string {
+  const key = `${deckId} ${state.version}`;
+  givenStates.delete(key);
+  givenStates.set(key, state);
+  if (givenStates.size > MAX_GIVEN_STATES)
+    givenStates.delete(givenStates.keys().next().value!);
+  return state.version;
+}
+
+function outlineLine(slide: Slide, number: number) {
+  return {
+    number,
+    id: slide.id,
+    title: slideTitle(slide),
+    boxes: slide.elements.length,
+  };
+}
+
+// What changed between two states of a deck, slide by slide.
+function deckChanges(deck: Deck, before: DeckState, after: DeckState) {
+  const slides = deck.slides
+    .map((s, i) => outlineLine(s, i + 1))
+    .filter((s) => before.slides.get(s.id) !== after.slides.get(s.id));
+  const ids = [...after.slides.keys()].filter((id) => before.slides.has(id));
+  const was = [...before.slides.keys()].filter((id) => after.slides.has(id));
+  return {
+    slides,
+    removed: [...before.slides.keys()].filter((id) => !after.slides.has(id)),
+    reordered: ids.some((id, i) => id !== was[i]),
+    tables: before.tables !== after.tables,
+  };
 }
 
 // Where people see an agent looking while it proposes: the boxes it edits,
@@ -906,49 +1056,63 @@ function createMcpServer(
     "read_deck",
     {
       description:
-        "Read every slide and box in a deck, or just one slide. Each box has a `version`; pass it as `baseVersion` when you propose changing or deleting that box, so edits to a box someone changed since are held instead of overwriting them. Slides are 960x540 px. " +
-        TEXT_LAYOUT,
-      inputSchema: {
+        "Read a deck's slides and boxes: all of them, some (slides), or an outline of one line per slide. On a big deck, read the outline first and then the slides you need. Each box has a `version`; pass it as `baseVersion` when you propose changing or deleting that box, so edits to a box someone changed since are held instead of overwriting them. A box leaves out fields that hold these: " +
+        JSON.stringify(LEFT_OUT) +
+        ". Slides are 960x540 px; measure_text says how text is laid out. The outline and a whole-deck read give a `deckVersion` for wait_for_deck_change.",
+      inputSchema: z.strictObject({
         deck: deckId,
+        slides: z
+          .array(z.number().int().positive())
+          .min(1)
+          .max(1000)
+          .optional()
+          .describe("Read only these slides, numbered from 1."),
         slide: z
           .number()
           .int()
           .positive()
           .optional()
+          .describe("Read only this slide. Same as slides: [n]."),
+        outline: z
+          .boolean()
+          .optional()
           .describe(
-            "Read only this slide (numbered from 1). Leave out for all.",
+            "Only each slide's number, id, title and how many boxes it has.",
           ),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
-    ({ deck, slide }) =>
+    ({ deck, slides, slide, outline }) =>
       decks.withDeck(deck, (doc) => {
         const shown = shownSlides(doc);
-        if (slide !== undefined && !shown[slide - 1])
-          return error(`There is no slide ${slide}.`);
-        // Only the slides in the reply are read.
-        const slides =
-          slide === undefined
-            ? shown.map(slideToJSON)
-            : [slideToJSON(shown[slide - 1])];
-        show(doc, deck, {
-          activity: "reading",
-          slideId: slide === undefined ? undefined : slides[0].id,
-        });
+        const numbers = slides ?? (slide === undefined ? undefined : [slide]);
+        const missing = numbers?.find((n) => !shown[n - 1]);
+        if (missing !== undefined)
+          return error(
+            `There is no slide ${missing}; the deck has ${shown.length}.`,
+          );
+        if (outline && numbers)
+          return error("An outline is of the whole deck; leave out slides.");
+        if (numbers) {
+          // Only the slides in the reply are read.
+          const read = numbers.map((n) => slideToJSON(shown[n - 1]));
+          show(doc, deck, {
+            activity: "reading",
+            ...(read.length === 1 ? { slideId: read[0].id } : {}),
+          });
+          return json({
+            slideCount: shown.length,
+            slides: read.map((s, i) => slideForAgent(s, numbers[i])),
+          });
+        }
+        const all = readDeck(doc);
+        show(doc, deck, { activity: "reading" });
         return json({
-          slideCount: shown.length,
-          slides: slides.map((s, i) => ({
-            number: slide ?? i + 1,
-            id: s.id,
-            background: s.background,
-            notes: s.notes,
-            transition: s.transition,
-            animations: s.animations,
-            boxes: s.elements.map((el) => ({
-              ...el,
-              version: elementVersion(el),
-            })),
-          })),
+          slideCount: all.slides.length,
+          deckVersion: giveVersion(deck, deckState(all)),
+          slides: all.slides.map((s, i) =>
+            outline ? outlineLine(s, i + 1) : slideForAgent(s, i + 1),
+          ),
         });
       }),
   );
@@ -958,7 +1122,7 @@ function createMcpServer(
     {
       description:
         "Read the deck's source tables. Numbers on slides can be linked to these cells; row 0 is the header row.",
-      inputSchema: { deck: deckId },
+      inputSchema: z.strictObject({ deck: deckId }),
       annotations: { readOnlyHint: true },
     },
     ({ deck }) =>
@@ -972,12 +1136,11 @@ function createMcpServer(
     "render_slide",
     {
       description:
-        "Render one slide to SVG, exactly as the editor shows it. Each line of text is its own <tspan>, broken where the editor and the export break it; bullets and numbers are in a <text> of their own. " +
-        TEXT_LAYOUT,
-      inputSchema: {
+        "Render one slide to SVG, exactly as the editor shows it. Each line of text is its own <tspan>, broken where the editor and the export break it; bullets and numbers are in a <text> of their own. measure_text says how text is laid out.",
+      inputSchema: z.strictObject({
         deck: deckId,
         slide: z.number().int().positive().describe("Slide number, from 1."),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
     ({ deck, slide }) =>
@@ -997,7 +1160,7 @@ function createMcpServer(
       description:
         "Lay out text in a box of a given width the way the renderer does, without touching any deck: where each line breaks, how wide each line is, and how tall the box must be for the text to fit. Leave out what you'd leave out of a new box. " +
         TEXT_LAYOUT,
-      inputSchema: {
+      inputSchema: z.strictObject({
         text: z
           .string()
           // Measuring is quick, but its answer grows with the text.
@@ -1014,7 +1177,7 @@ function createMcpServer(
         list: boxFields.list,
         align: boxFields.align,
         lineSpacing: boxFields.lineSpacing,
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
     (box) => {
@@ -1041,7 +1204,7 @@ function createMcpServer(
     {
       description:
         "Check the deck for numbers that no longer match their source cell, and for layout problems.",
-      inputSchema: { deck: deckId },
+      inputSchema: z.strictObject({ deck: deckId }),
       annotations: { readOnlyHint: true },
     },
     ({ deck }) =>
@@ -1055,54 +1218,94 @@ function createMcpServer(
     "list_proposals",
     {
       description:
-        'List proposals on a deck and whether people accepted or rejected them. A rejection can carry a `note` saying why ("too wordy", "keep the brand blue"). Check for those with needsRevision, then read the deck again and send a revised proposal with `revises` set to the rejected one\'s id. `version` counts from 1 along each chain of revisions; `revisedBy` is the next version. A change set shows how many edits it holds. ' +
+        'List proposals on a deck and whether people accepted or rejected them, oldest first. A rejection can carry a `note` saying why ("too wordy", "keep the brand blue"). Check for those with needsRevision, then read the deck again and send a revised proposal with `revises` set to the rejected one\'s id. `version` counts from 1 along each chain of revisions; `revisedBy` is the next version. A change set shows how many edits it holds, and a pending proposal the boxes it changes or deletes (`boxes`), so you can leave those to it. Each is listed briefly, leaving out what is empty; `detail` gives every field. ' +
         PARTIAL,
-      inputSchema: {
+      inputSchema: z.strictObject({
         deck: deckId,
+        mine: z.boolean().optional().describe("Only your own proposals."),
+        status: z
+          .enum(["pending", "accepted", "rejected", "superseded", "withdrawn"])
+          .optional()
+          .describe("Only proposals with this status."),
         needsRevision: z
           .boolean()
           .optional()
           .describe(
-            "Only your own proposals that were rejected with a note and not yet revised.",
+            "Only your own proposals that were rejected with a note and not yet revised, in detail with what each proposed.",
           ),
-      },
+        detail: z
+          .boolean()
+          .optional()
+          .describe("Every field of each, partial accepts included."),
+      }),
       annotations: { readOnlyHint: true },
     },
-    ({ deck, needsRevision }) =>
+    ({ deck, mine, status, needsRevision, detail }) =>
       decks.withDeck(deck, (doc) => {
         const all = listProposals(doc);
         const revisedBy = new Map(all.map((p) => [p.revises, p.id]));
         const versions = chainVersions(all);
         const find = deckFinder(doc);
-        const shown = needsRevision
-          ? all.filter(
-              (p) =>
-                p.agent.name === agent.name &&
+        const shown = all.filter(
+          (p) =>
+            (!mine || p.agent.name === agent.name) &&
+            (!status || p.status === status) &&
+            (!needsRevision ||
+              (p.agent.name === agent.name &&
                 p.status === "rejected" &&
                 p.note &&
-                !revisedBy.has(p.id),
-            )
-          : all;
+                !revisedBy.has(p.id))),
+        );
         return json(
-          shown.map((p) => ({
-            id: p.id,
-            agent: p.agent.name,
-            summary: p.summary,
-            status: p.status,
-            decidedBy: p.decidedBy ?? null,
-            note: p.note ?? null,
-            version: versions.get(p),
-            revises: p.revises ?? null,
-            revisedBy: revisedBy.get(p.id) ?? null,
-            ...(p.op.kind === "changeSet" ? { edits: p.op.ops.length } : {}),
-            ...partialResult(p),
-            stale:
+          shown.map((p) => {
+            const stale =
               p.status === "pending"
                 ? staleReason(doc, p.op, undefined, find)
-                : null,
-            // So an agent can see exactly what it proposed before revising.
-            ...(needsRevision ? { op: p.op } : {}),
-          })),
+                : null;
+            const boxes =
+              p.status === "pending"
+                ? [
+                    ...new Set(
+                      opsOf(p.op).flatMap((op) =>
+                        op.kind === "updateElement" ||
+                        op.kind === "deleteElement"
+                          ? [op.elementId]
+                          : [],
+                      ),
+                    ),
+                  ]
+                : [];
+            const full = {
+              id: p.id,
+              agent: p.agent.name,
+              summary: p.summary,
+              status: p.status,
+              decidedBy: p.decidedBy ?? null,
+              note: p.note ?? null,
+              version: versions.get(p),
+              revises: p.revises ?? null,
+              revisedBy: revisedBy.get(p.id) ?? null,
+              ...(p.op.kind === "changeSet" ? { edits: p.op.ops.length } : {}),
+              ...(boxes.length ? { boxes } : {}),
+              ...partialResult(p),
+              stale,
+              // So an agent can see exactly what it proposed before revising.
+              ...(needsRevision ? { op: p.op } : {}),
+            };
+            if (detail || needsRevision) return full;
+            // A busy deck has hundreds of proposals, so each is cut to what
+            // tells them apart.
+            const { taken, left, ...rest } = full;
+            return Object.fromEntries(
+              Object.entries({
+                ...rest,
+                partly: taken && left ? partialNote(p) : null,
+              }).filter(
+                ([key, value]) =>
+                  value !== null && !(key === "version" && value === 1),
+              ),
+            );
+          }),
         );
       }),
   );
@@ -1111,16 +1314,16 @@ function createMcpServer(
     "propose_update_box",
     {
       description:
-        "Propose changing a box's text, position, size, colors, font, alignment, bullets, spacing, border, corners, rotation or transparency. A person must accept it before it reaches the deck. " +
+        "Propose changing a box's text, position, size, colors, font, alignment, bullets, spacing, border, corners, rotation, transparency or linked numbers. A person must accept it before it reaches the deck. " +
         MEASURE_FIRST,
-      inputSchema: {
+      inputSchema: z.strictObject({
         deck: deckId,
         summary: summaryField,
         ...boxRef,
-        changes: z.object(boxFields),
+        changes: changesField,
         revises: revisesField,
         requestId: requestIdField,
-      },
+      }),
     },
     ({ deck, summary, revises, requestId, ...edit }) =>
       proposeEdit(
@@ -1136,9 +1339,9 @@ function createMcpServer(
     "propose_add_box",
     {
       description:
-        "Propose adding a text box, shape, line or arrow to a slide. A person must accept it before it reaches the deck. " +
+        "Propose adding a text box, shape, line or arrow to a slide, its numbers linked to source-table cells if you give `links`. A person must accept it before it reaches the deck. " +
         MEASURE_FIRST,
-      inputSchema: {
+      inputSchema: z.strictObject({
         deck: deckId,
         summary: summaryField,
         slideId: z.string(),
@@ -1146,7 +1349,7 @@ function createMcpServer(
         ...boxFields,
         revises: revisesField,
         requestId: requestIdField,
-      },
+      }),
     },
     ({ deck, summary, slideId, revises, requestId, ...box }) =>
       proposeEdit(
@@ -1163,13 +1366,13 @@ function createMcpServer(
     {
       description:
         "Propose deleting a box. A person must accept it before it reaches the deck.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         deck: deckId,
         summary: summaryField,
         ...boxRef,
         revises: revisesField,
         requestId: requestIdField,
-      },
+      }),
     },
     ({ deck, summary, revises, requestId, ...edit }) =>
       proposeEdit(
@@ -1186,13 +1389,13 @@ function createMcpServer(
     {
       description:
         "Propose adding an empty slide. To add a slide and fill it in one go, use propose_change_set instead: an add_slide edit with a `ref`, then add_box and set_background edits that use the ref as their slideId, so a person accepts it all together and you don't wait between adding and filling it.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         deck: deckId,
         summary: summaryField,
         position: slidePosition(""),
         revises: revisesField,
         requestId: requestIdField,
-      },
+      }),
     },
     ({ deck, summary, position, revises, requestId }) =>
       proposeEdit(
@@ -1209,10 +1412,10 @@ function createMcpServer(
     {
       description:
         "List what people have asked agents to do from inside the editor, with each request's scope (whole deck, or a slide and maybe some of its boxes) and the proposals made for it so far. Only requests for any agent or for you are listed. Done requests are left out unless you ask for them.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         deck: deckId,
         includeDone: z.boolean().default(false),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
     ({ deck, includeDone }) =>
@@ -1231,7 +1434,7 @@ function createMcpServer(
     {
       description:
         "Wait for a person to ask for something in the editor, and return the oldest open request for any agent or for you (or null if none came in time). To keep working on a deck, loop: wait_for_request, claim_request, read the deck, propose edits with the request's id, finish_request, then wait again.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         deck: deckId,
         seconds: z
           .number()
@@ -1239,7 +1442,7 @@ function createMcpServer(
           .max(55)
           .default(25)
           .describe("How long to wait before giving up, at most 55."),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
     ({ deck, seconds }, { signal }) =>
@@ -1272,7 +1475,7 @@ function createMcpServer(
     {
       description:
         "Tell people you're working on a request from the editor, so other agents leave it alone. This only marks the request; it doesn't change the deck.",
-      inputSchema: { deck: deckId, requestId: z.string() },
+      inputSchema: z.strictObject({ deck: deckId, requestId: z.string() }),
     },
     ({ deck, requestId }) =>
       decks.withDeck(deck, (doc) => {
@@ -1299,7 +1502,7 @@ function createMcpServer(
     {
       description:
         "Mark a request from the editor done once you've proposed everything for it. Your proposals still wait for a person to accept or reject them.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         deck: deckId,
         requestId: z.string(),
         note: z
@@ -1307,7 +1510,7 @@ function createMcpServer(
           .max(500)
           .optional()
           .describe("One line for the person who asked, such as what you did."),
-      },
+      }),
     },
     ({ deck, requestId, note }) =>
       decks.withDeck(deck, (doc) => {
@@ -1323,19 +1526,15 @@ function createMcpServer(
       description:
         "Propose several related edits as one change set, like restructuring a section across slides. The person previews every edit together and accepts or rejects the set, or takes only some of its edits; nothing is applied until they accept, and then what they took is applied in order as one edit. If any box changed since you read it, the set is held unless they leave that edit out. To put boxes on a slide the set adds, give that add_slide a `ref` and use the ref as `slideId` in later add_box edits. " +
         MEASURE_FIRST,
-      inputSchema: {
+      inputSchema: z.strictObject({
         deck: deckId,
         summary: summaryField,
-        edits: z
-          .array(editField)
-          .min(1)
-          .max(MAX_EDITS)
-          .describe(
-            `The edits, applied in this order. At most ${MAX_EDITS}; split a bigger restyle into one set per section.`,
-          ),
+        edits: editsField.describe(
+          `The edits, applied in this order. At most ${MAX_EDITS}; split a bigger restyle into one set per section.`,
+        ),
         revises: revisesField,
         requestId: requestIdField,
-      },
+      }),
     },
     ({ deck, summary, edits, revises, requestId }) => {
       const change = editsToChange(edits);
@@ -1350,14 +1549,14 @@ function createMcpServer(
     {
       description:
         "Propose a slide's background color, instead of drawing a box over the whole slide. A person must accept it before it reaches the deck. In a change set, use a set_background edit.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         deck: deckId,
         summary: summaryField,
         slideId: z.string(),
         color: colorField,
         revises: revisesField,
         requestId: requestIdField,
-      },
+      }),
     },
     ({ deck, summary, slideId, color, revises, requestId }) =>
       proposeEdit(
@@ -1377,14 +1576,14 @@ function createMcpServer(
         transitionExamples() +
         " " +
         MORPH,
-      inputSchema: {
+      inputSchema: z.strictObject({
         deck: deckId,
         summary: summaryField,
         slideId: z.string(),
         ...transitionFields,
         revises: revisesField,
         requestId: requestIdField,
-      },
+      }),
     },
     ({ deck, summary, revises, requestId, ...transition }) =>
       proposeEdit(
@@ -1430,14 +1629,14 @@ function createMcpServer(
       description:
         "Propose a slide's animations: the whole ordered list of steps, each bringing a box in, drawing the eye to it, taking it out or moving it, with PowerPoint's effects. A person must accept it before it reaches the deck, and they can play it first. In a change set, use a set_animations edit; add_box edits there can take a `ref` to animate the boxes they add. " +
         ANIMATIONS_GUIDE,
-      inputSchema: {
+      inputSchema: z.strictObject({
         deck: deckId,
         summary: summaryField,
         slideId: z.string(),
         animations: animationsField,
         revises: revisesField,
         requestId: requestIdField,
-      },
+      }),
     },
     ({ deck, summary, slideId, animations, revises, requestId }) =>
       proposeEdit(
@@ -1464,7 +1663,7 @@ function createMcpServer(
     {
       description:
         "See motion before a person does: draw a slide at moments through its animations, or through the transition that brings it on, as SVG from the same renderer the editor uses. For animations, each frame also lists every animated box: shown or not, opacity, transform, whether it's partly revealed, and how many paragraphs show. Look at the deck as it is, at one of your pending proposals (proposalId), or at edits you haven't sent (edits, a dry run like preview_proposal). Clicks play one after another with no pause.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         deck: deckId,
         slide: z
           .number()
@@ -1479,8 +1678,8 @@ function createMcpServer(
           .describe("The slide's animations (the default) or its transition."),
         at: atField,
         proposalId: z.string().optional(),
-        edits: z.array(editField).min(1).max(MAX_EDITS).optional(),
-      },
+        edits: sameEditsField.optional(),
+      }),
       annotations: { readOnlyHint: true },
     },
     ({ deck, slide, what, at, proposalId, edits }) =>
@@ -1495,7 +1694,9 @@ function createMcpServer(
             if (!proposal) return error("No such proposal.");
             change = proposal.op;
           } else {
-            change = editsToChange(edits!);
+            const parsed = parseEdits(edits);
+            if (typeof parsed === "string") return error(parsed);
+            change = editsToChange(parsed);
             if (typeof change === "string") return error(change);
             const problem = proposalProblem(doc, shown, change);
             if (problem) return error(problem);
@@ -1516,15 +1717,11 @@ function createMcpServer(
           content: [
             {
               type: "text" as const,
-              text: JSON.stringify(
-                {
-                  ...result.summary,
-                  frames: result.frames.map((f) => ({ ...f, svg: undefined })),
-                  note: "Each frame's SVG follows, in this order.",
-                },
-                null,
-                2,
-              ),
+              text: JSON.stringify({
+                ...result.summary,
+                frames: result.frames.map((f) => ({ ...f, svg: undefined })),
+                note: "Each frame's SVG follows, in this order.",
+              }),
             },
             ...result.frames.map((f) => ({
               type: "text" as const,
@@ -1540,19 +1737,18 @@ function createMcpServer(
     {
       description:
         "See a proposal as it would be once accepted, before a person decides: one of your pending proposals by id, or a dry run of edits you haven't sent (the same edits propose_change_set takes, checked the same way). Returns the lint warnings it would add and clear, then the SVG of each slide it touches, in the proposed state. Nothing is queued and the deck doesn't change.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         deck: deckId,
         proposalId: z
           .string()
           .optional()
           .describe("A pending proposal's id. Leave out for a dry run."),
-        edits: z
-          .array(editField)
-          .min(1)
-          .max(MAX_EDITS)
+        edits: sameEditsField
           .optional()
-          .describe("For a dry run: the edits, applied in this order."),
-      },
+          .describe(
+            "For a dry run: edits exactly as propose_change_set takes them (see its schema), applied in this order.",
+          ),
+      }),
       annotations: { readOnlyHint: true },
     },
     ({ deck, proposalId, edits }) =>
@@ -1572,7 +1768,9 @@ function createMcpServer(
           change = proposal.op;
           stale = staleReason(doc, change);
         } else {
-          change = editsToChange(edits!);
+          const parsed = parseEdits(edits);
+          if (typeof parsed === "string") return error(parsed);
+          change = editsToChange(parsed);
           if (typeof change === "string") return error(change);
           const problem = proposalProblem(doc, now, change);
           if (problem) return error(problem);
@@ -1592,7 +1790,7 @@ function createMcpServer(
         };
         return {
           content: [
-            { type: "text" as const, text: JSON.stringify(summary, null, 2) },
+            { type: "text" as const, text: JSON.stringify(summary) },
             ...slides.map((s) => ({ type: "text" as const, text: s.svg })),
           ],
         };
@@ -1604,7 +1802,7 @@ function createMcpServer(
     {
       description:
         "List the decks you can reach, with each one's slide count, how many requests from people wait for you to pick up, and how many proposals (and how many of yours) wait for a decision.",
-      inputSchema: {},
+      inputSchema: z.strictObject({}),
       annotations: { readOnlyHint: true },
     },
     async () => {
@@ -1638,7 +1836,7 @@ function createMcpServer(
       description:
         "Wait until a person accepts or rejects one of your proposals, instead of calling list_proposals again and again. Returns the ones decided (with any note a rejection carries) and the ones still waiting; `decided` is empty if none was decided in time. Proposals already decided count, so nothing decided between your calls is missed when you name them. `stale` lists waiting ones that no longer fit the deck because someone edited what they change, with why; it also returns when one goes stale, so you can revise it with `revises`. " +
         PARTIAL,
-      inputSchema: {
+      inputSchema: z.strictObject({
         deck: deckId,
         proposalIds: z
           .array(z.string())
@@ -1654,7 +1852,7 @@ function createMcpServer(
           .max(55)
           .default(25)
           .describe("How long to wait before giving up, at most 55."),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
     ({ deck, proposalIds, seconds }, { signal }) =>
@@ -1683,6 +1881,7 @@ function createMcpServer(
         // the deck has changed, not on every poll.
         let checkedAt = "";
         const staleNow = new Map<string, string | null>();
+        let shown = { at: -Infinity, count: 0 };
         for (;;) {
           if (revoked()) return error(REVOKED);
           const found = await decks.withDeck(deck, (doc) => {
@@ -1721,6 +1920,19 @@ function createMcpServer(
                 revisedBy: revisedBy.get(id) ?? null,
               });
             }
+            // Shown waiting on people for as long as the wait lasts, like
+            // wait_for_request, so it doesn't drop out of the editor. Not
+            // once a decision has come, which ends the wait.
+            const count = pending.length;
+            if (
+              count > 0 &&
+              decided.length === 0 &&
+              (count !== shown.count ||
+                Date.now() - shown.at >= LISTEN_REFRESH_MS)
+            ) {
+              show(doc, deck, { activity: "waiting", waitingOn: count });
+              shown = { at: Date.now(), count };
+            }
             return { decided, pending, stale };
           });
           const wentStale = staleBefore
@@ -1737,6 +1949,92 @@ function createMcpServer(
             return json(found);
           await new Promise((r) => setTimeout(r, WAIT_POLL_MS));
         }
+      }),
+  );
+
+  server.registerTool(
+    "wait_for_deck_change",
+    {
+      description:
+        "Wait until the deck changes, instead of reading it again and again: a slide or box edited, added, moved or deleted, a source table changed, or a proposal accepted. Give the deckVersion from read_deck (outline or whole deck) or from your last wait as `since`, and it returns at once if the deck changed after that, so nothing between your calls is missed. Returns the new deckVersion and each changed or added slide as an outline line, so you can read just those; `removed` lists the ids of deleted slides, `reordered` says slides moved, and `tables` says a source table changed. `changed` is false if nothing changed in time.",
+      inputSchema: z.strictObject({
+        deck: deckId,
+        since: z
+          .string()
+          .optional()
+          .describe("A deckVersion. Leave out to wait for the next change."),
+        seconds: z
+          .number()
+          .min(0)
+          .max(55)
+          .default(25)
+          .describe("How long to wait before giving up, at most 55."),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    ({ deck, since, seconds }, { signal }) =>
+      counted(async () => {
+        const deadline = Date.now() + seconds * 1000;
+        let shownAt = -Infinity;
+        // What `since` stands for; null when it's a version this server
+        // didn't give out or has forgotten.
+        let before: DeckState | null | undefined;
+        // Reading and hashing the deck every poll adds up over many waits,
+        // so it's only done when the document has had an update since.
+        let seen = "";
+        for (;;) {
+          if (revoked()) return error(REVOKED);
+          const reply = await decks.withDeck(deck, (doc) => {
+            // Shown again before it fades, for as long as the wait lasts.
+            if (Date.now() - shownAt >= LISTEN_REFRESH_MS) {
+              show(doc, deck, { activity: "reading" });
+              shownAt = Date.now();
+            }
+            const vector = Y.encodeStateVector(doc).join();
+            if (before !== undefined && vector === seen) return null;
+            seen = vector;
+            const now = readDeck(doc);
+            const state = deckState(now);
+            if (before === undefined) {
+              before =
+                since === undefined || since === state.version
+                  ? state
+                  : (givenStates.get(`${deck} ${since}`) ?? null);
+              if (before === state) giveVersion(deck, state);
+            }
+            if (before?.version === state.version) return null;
+            return {
+              changed: true,
+              deckVersion: giveVersion(deck, state),
+              slideCount: now.slides.length,
+              ...(before
+                ? deckChanges(now, before, state)
+                : {
+                    note: "That deckVersion is too old to compare with, so read the outline again.",
+                  }),
+            };
+          });
+          if (reply) return json(reply);
+          if (Date.now() >= deadline || signal.aborted)
+            return json({ changed: false, deckVersion: before?.version });
+          await new Promise((r) => setTimeout(r, WAIT_POLL_MS));
+        }
+      }),
+  );
+
+  server.registerTool(
+    "withdraw_proposal",
+    {
+      description:
+        "Take back one of your proposals that's still waiting, such as one held as stale that you've moved on from, so people don't have to reject it. This doesn't change the deck.",
+      inputSchema: z.strictObject({ deck: deckId, proposalId: z.string() }),
+    },
+    ({ deck, proposalId }) =>
+      decks.withDeck(deck, (doc) => {
+        const result = withdrawProposal(doc, proposalId, agent);
+        return result.ok
+          ? json({ withdrawn: proposalId })
+          : error(result.reason);
       }),
   );
 
