@@ -6,13 +6,15 @@ on:
 
 jobs:
   test:
-    # The IU mirror has no runners, so a job there would wait in the queue forever.
-    if: github.server_url == 'https://github.com'
-    runs-on: ubuntu-latest
+    # The IU mirror has no hosted runners, so there it runs on a runner
+    # registered from a team member's own machine.
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'redline-iu' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # The IU runner uses the Node already installed on its machine.
+      - if: github.server_url == 'https://github.com'
+        uses: actions/setup-node@v4
         with:
           # package.json names no engine, so this follows the current LTS.
           node-version: lts/*
@@ -29,6 +31,6 @@ jobs:
           FUZZ_SEEDS: "100"
           FUZZ_OPS: "2000"
       - run: npm run coverage
-      # ubuntu-latest comes with Google Chrome.
+      # ubuntu-latest comes with Google Chrome, and so does the IU runner's machine.
       - name: Browser tests
         run: npm run test:browser
