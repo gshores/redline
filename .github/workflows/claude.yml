@@ -16,9 +16,9 @@ on:
 jobs:
   claude:
     # Only people with write access, so a stranger's comment can't spend the
-    # token.
+    # token. Not on the IU mirror, which has no runners or Claude app.
     if: |
-      (
+      github.server_url == 'https://github.com' && (
         (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
         (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
         (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||

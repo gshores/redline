@@ -9,8 +9,10 @@ on:
 
 jobs:
   review:
-    # Not drafts, and not forks, whose code shouldn't get the token.
+    # Not drafts, and not forks, whose code shouldn't get the token. Not on the
+    # IU mirror, which has no runners or Claude app.
     if: |
+      github.server_url == 'https://github.com' &&
       !github.event.pull_request.draft &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
